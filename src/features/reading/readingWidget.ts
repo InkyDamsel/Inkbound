@@ -177,7 +177,7 @@ const readingWidgetPace = (book: UserBookRecord, sessions: ReadingSession[]) => 
     } else if (plan.unitsPerDay !== null) {
       paceLabel = plan.isAudiobook
         ? `${formatMinutes(plan.unitsPerDay)} to finish on time`
-        : `${plan.unitsPerDay} pages/day to finish on time`;
+        : plan.dailyPageLabel ?? undefined;
       paceDetail = `${plan.isDueToday ? 'Due today' : `${plan.daysRemaining} day${plan.daysRemaining === 1 ? '' : 's'} left`}${plan.remainingUnits !== null ? ` · ${plan.remainingUnits} ${plan.isAudiobook ? 'minutes' : 'pages'} remaining` : ''}`;
     }
   }
@@ -259,6 +259,9 @@ export async function syncReadingWidget(
       && (stored.title ?? '') === (snapshot.title ?? '')
       && (stored.author ?? '') === (snapshot.author ?? '')
       && (stored.progressLabel ?? '') === (snapshot.progressLabel ?? '')
+      && stored.sessionMode === snapshot.sessionMode
+      && Boolean(stored.timerRunning) === Boolean(snapshot.timerRunning)
+      && (stored.paceLabel ?? '') === (snapshot.paceLabel ?? '')
     );
 
     if (!matchesCanonical) {
