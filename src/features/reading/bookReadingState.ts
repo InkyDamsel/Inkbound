@@ -1,5 +1,6 @@
 import type { Edition, ReadingCompletion, ReadingStatus, UserBookRecord } from '../../types';
 import { localDateKey } from './sessionAnalytics';
+import { canonicalReadingDateKey } from './inkboundActivity';
 
 export interface BookReadingState {
   status: ReadingStatus;
@@ -103,7 +104,14 @@ export function withReadingStatus(book: UserBookRecord, status: ReadingStatus, d
       dateStarted: book.dateStarted,
       dateFinished: date,
     };
-    return book.status === 'finished' ? finishedBook : appendReadingCompletion(finishedBook, date, 'manual');
+    if (book.status !== 'finished') return appendReadingCompletion({ ...finishedBook, dateFinished: book.dateFinished }, date, 'manual');
+    const history = getReadingCompletions(book);
+    const matching = history.filter((entry) => entry.date === book.dateFinished);
+    if (matching.length !== 1 || book.dateFinished === date) return { ...finishedBook, dateFinished: book.dateFinished ?? date };
+    return {
+      ...finishedBook,
+      readingCompletions: history.map((entry) => entry.id === matching[0].id ? { ...entry, date } : entry),
+    };
   }
 
   if (status === 'tbr' || status === 'wishlist') {
@@ -151,7 +159,10 @@ export function getEffectiveRereadCount(book: UserBookRecord): number {
 export function countCompletedReadsInPeriod(book: UserBookRecord, start: string, end: string): number {
   const completions = getReadingCompletions(book);
   if (completions.length > 0) {
-    return completions.filter((entry) => entry.date >= start && entry.date <= end).length;
+    return completions.filter((entry) => {
+      const date = canonicalReadingDateKey(entry.date);
+      return date !== null && date >= start && date <= end;
+    }).length;
   }
   return 0;
 }
