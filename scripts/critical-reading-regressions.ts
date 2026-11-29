@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import type { ReadingSession, UserBookRecord } from '../src/types';
 import {
   getActiveEdition,
+  countCompletedReadsInPeriod,
   getAverageBookProgress,
   getBookReadingState,
   reconcileFinishedBookProgress,
@@ -538,6 +539,27 @@ const session = (overrides: Partial<ReadingSession>): ReadingSession => ({
   assert.doesNotMatch(handler, /dateFinished\s*:/, 'Progress edits must preserve historical finish dates');
   assert.doesNotMatch(handler, /reachedEnd|withReadingStatus\(/, 'Reaching 100% must not automatically finish a book');
   assert.ok(appSource.includes('const handleUpdateStatus ='), 'Explicit status changes must remain available');
+}
+
+// Annual reporting counts dated completion events, not unique titles or undated rereads.
+{
+  const book: UserBookRecord = {
+    ...baseBook(), status: 'finished', dateFinished: '2026-12-31',
+    rereadCount: 5,
+    readingCompletions: [
+      { id: 'old', date: '2025-12-31', source: 'manual' },
+      { id: 'first', date: '2026-01-01', source: 'manual' },
+      { id: 'last', date: '2026-12-31T23:00:00Z', source: 'manual' },
+      { id: 'invalid', date: '2026-02-30', source: 'manual' },
+    ],
+  };
+  const before = JSON.stringify(book);
+  assert.equal(countCompletedReadsInPeriod(book, '2026-01-01', '2026-12-31'), 2);
+  assert.equal(countCompletedReadsInPeriod(book, '2025-01-01', '2025-12-31'), 1);
+  assert.equal(countCompletedReadsInPeriod(book, '2026-12-01', '2026-12-31'), 1);
+  assert.equal(JSON.stringify(book), before, 'Reporting must not mutate history');
+  assert.equal(countCompletedReadsInPeriod({ ...book, readingCompletions: undefined }, '2026-01-01', '2026-12-31'), 1);
+  assert.equal(countCompletedReadsInPeriod({ ...book, readingCompletions: undefined, dateFinished: undefined }, '2026-01-01', '2026-12-31'), 0);
 }
 
 console.log('Inkbound critical reading regressions passed.');
