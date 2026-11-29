@@ -1,8 +1,8 @@
 import { httpsCallable } from 'firebase/functions';
 import { Format } from '../../../types';
-import { auth, functions } from '../../../lib/firebase';
+import { appCheck, auth, functions } from '../../../lib/firebase';
 import { isNativeRuntime } from '../../../platform/runtimePlatform';
-import { getNativeAppCheckToken } from '../../../platform/runtimeNativeAppCheck';
+import { getToken } from 'firebase/app-check';
 import { requireCatalogResponse } from './catalogRequestDeadline';
 import { readRuntimeJson } from '../../../platform/runtimeStorage';
 import { searchInkboundTrustedCatalog } from '../../catalog/metadataContributions';
@@ -306,20 +306,38 @@ async function requestProtectedGoogleBooks(
   if (!functions || !auth) {
     throw new Error('Protected Google Books search requires initialized Firebase services.');
   }
-  // Verify native attestation explicitly. A native token failure must surface
-  // as a failed protected catalog, not silently replace Google with another provider.
-  if (isNativeRuntime()) {
-    await requireCatalogResponse('Native device verification', getNativeAppCheckToken(false), 8000);
-  }
-  // Guest libraries are fully functional and local-only. Firebase App Check
-  // protects the callable independently of an optional signed-in account.
+  // Guest libraries remain supported: wait for Auth restoration, not sign-in.
+  const native = isNativeRuntime();
+  const verifyNative = async (forceRefresh: boolean) => {
+    if (!appCheck) throw new Error('Native Firebase App Check is not initialized.');
+    await requireCatalogResponse('Native Firebase verification', Promise.all([
+      auth!.authStateReady(),
+      getToken(appCheck, forceRefresh),
+    ]), 8000);
+    if (signal?.aborted) throw new DOMException('Search aborted', 'AbortError');
+  };
   const callable = httpsCallable<
     { query: string; provider: 'google-books'; startIndex?: number; maxResults?: number },
     GoogleVolumesResponse
   >(functions, 'searchHardcoverBooks', { timeout: PRIMARY_SEARCH_DEADLINE_MS });
-  const response = await callable({ query, provider: 'google-books', startIndex, maxResults });
-  if (signal?.aborted) throw new DOMException('Search aborted', 'AbortError');
-  return response.data;
+  const request = { query, provider: 'google-books' as const, startIndex, maxResults };
+  try {
+    if (native) await verifyNative(false);
+    const response = await callable(request);
+    if (signal?.aborted) throw new DOMException('Search aborted', 'AbortError');
+    return response.data;
+  } catch (error) {
+    if (!native || signal?.aborted) throw error;
+    const code = (error as { code?: string } | null)?.code;
+    console.warn('[Inkbound Google Books] Native protected request failed', { code });
+    // Only retry explicit authentication rejection; never retry quota or
+    // network failures, and never fall back to an unprotected endpoint.
+    if (code !== 'functions/unauthenticated') throw error;
+    await verifyNative(true);
+    const response = await callable(request);
+    if (signal?.aborted) throw new DOMException('Search aborted', 'AbortError');
+    return response.data;
+  }
 }
 
 async function requestDirectGoogleBooks(
