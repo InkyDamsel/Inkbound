@@ -34,7 +34,13 @@ assert.match(catalog, /boundedCatalogRequest\(\s*'Trusted catalog'/, 'Trusted fa
 assert.match(catalog, /timeout: PRIMARY_SEARCH_DEADLINE_MS/, 'Protected Firebase callable must have a network timeout.');
 assert.match(catalog, /partial: Boolean\(googleError \|\| supplementUnavailable\)/, 'Author pages must report degraded provider status.');
 assert.match(catalog, /if \(googleError && startIndex > 0\) throw/, 'Failed author pages must remain retryable.');
-assert.match(catalog, /getNativeAppCheckToken\(false\)/, 'Native search must validate App Check instead of silently substituting providers.');
+const protectedGoogle = section(catalog, 'async function requestProtectedGoogleBooks(', 'async function requestDirectGoogleBooks(');
+assert.match(protectedGoogle, /getToken\(appCheck, forceRefresh\)/, 'Native search must validate Firebase SDK App Check.');
+assert.match(protectedGoogle, /auth!\.authStateReady\(\)/, 'Native search must await Auth restoration without requiring sign-in.');
+assert.match(protectedGoogle, /if \(!appCheck\) throw/, 'Missing App Check must fail closed.');
+assert.match(protectedGoogle, /if \(native\) await verifyNative\(false\);\s*const response = await callable\(request\)/, 'Native verification must precede the callable.');
+assert.match(protectedGoogle, /if \(code !== 'functions\/unauthenticated'\) throw error;\s*await verifyNative\(true\);\s*const response = await callable\(request\)/, 'Only explicit authentication rejection permits one refreshed retry.');
+assert.doesNotMatch(protectedGoogle, /requestDirectGoogleBooks|fetch\(/, 'Protected requests must not bypass App Check.');
 assert.match(modal, /Retry author catalog/, 'Users must be able to retry a partial author catalog.');
 const openLibrary = readFileSync('src/features/book-search/data/openLibraryApi.ts', 'utf8');
 assert.match(openLibrary, /creditedKeys\.includes\(authorKey\)/, 'Open Library author results must verify the work author reference.');
