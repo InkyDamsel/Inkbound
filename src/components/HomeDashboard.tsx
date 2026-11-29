@@ -12,7 +12,7 @@ import {
   Target,
 } from 'lucide-react';
 import { ReadingSession, ReadingStatus, UserBookRecord } from '../types';
-import { getBookReadingState, getReadingCompletions } from '../features/reading/bookReadingState';
+import { getBookReadingState, countCompletedReadsInPeriod } from '../features/reading/bookReadingState';
 import { getEffectivePagesReadForPeriod } from '../features/reading/readingPageTotals';
 import { getAnnualReadingGoal, setAnnualReadingGoal } from '../features/reading/readingPreferences';
 import { getSessionDurationMinutes } from '../features/reading/sessionAnalytics';
@@ -77,18 +77,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   );
   const currentBook = selectPrimaryCurrentlyReadingBook(books, sessions) ?? null;
   const finishedBooks = books.filter(hasTrustworthyFinishedHistory);
-  const finishedThisYear = finishedBooks.filter((book) => book.dateFinished?.startsWith(yearPrefix));
-  // Count completed reading events, not just unique titles. Legacy rereadCount
-  // may exceed the recorded completion list; never add both representations.
-  const completedReadsInPeriod = (prefix: string) => books.reduce((total, book) => {
-    const dated = getReadingCompletions(book).filter((entry) => entry.date.startsWith(prefix));
-    if (dated.length > 0) return total + dated.length;
-    // Legacy records without individual reread dates cannot be attributed to
-    // a particular month/year. Count only their dated original completion.
-    return total + (book.dateFinished?.startsWith(prefix) && hasTrustworthyFinishedHistory(book) ? 1 : 0);
-  }, 0);
-  const annualCompletedReads = completedReadsInPeriod(yearPrefix);
-  const monthlyCompletedReads = completedReadsInPeriod(monthPrefix);
+  const annualCompletedReads = books.reduce((sum, book) => sum + countCompletedReadsInPeriod(book, `${yearPrefix}01-01`, `${yearPrefix}12-31`), 0);
+  const monthlyCompletedReads = books.reduce((sum, book) => sum + countCompletedReadsInPeriod(book, monthStart, monthEnd), 0);
   const recentlyFinished = [...finishedBooks]
     .filter((book) => Boolean(book.dateFinished))
     .sort((a, b) => (b.dateFinished ?? '').localeCompare(a.dateFinished ?? ''))
