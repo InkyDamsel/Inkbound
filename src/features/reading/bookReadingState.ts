@@ -1,5 +1,6 @@
 import type { Edition, ReadingCompletion, ReadingStatus, UserBookRecord } from '../../types';
 import { localDateKey } from './sessionAnalytics';
+import { canonicalReadingDateKey } from './inkboundActivity';
 
 export interface BookReadingState {
   status: ReadingStatus;
@@ -151,7 +152,10 @@ export function getEffectiveRereadCount(book: UserBookRecord): number {
 export function countCompletedReadsInPeriod(book: UserBookRecord, start: string, end: string): number {
   const completions = getReadingCompletions(book);
   if (completions.length > 0) {
-    return completions.filter((entry) => entry.date >= start && entry.date <= end).length;
+    return completions.filter((entry) => {
+      const date = canonicalReadingDateKey(entry.date);
+      return date !== null && date >= start && date <= end;
+    }).length;
   }
   return 0;
 }
