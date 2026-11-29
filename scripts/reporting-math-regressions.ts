@@ -4,6 +4,8 @@ import { getEffectivePagesReadForPeriod } from '../src/features/reading/readingP
 import { hasTrustworthyFinishedHistory } from '../src/features/reading/inkboundActivity';
 import { getAverageBookRating } from '../src/features/reading/readingReportStats';
 
+import { withReadingStatus, countCompletedReadsInPeriod } from '../src/features/reading/bookReadingState';
+
 const book = (overrides: Partial<UserBookRecord> = {}): UserBookRecord => ({
   id: 'book-1',
   work: {
@@ -167,6 +169,16 @@ const pageSession = (
 
   assert.equal(getAverageBookRating(rated), 4.75);
   assert.equal(getAverageBookRating([book({ rating: undefined })]), null);
+}
+
+{
+  const first = withReadingStatus(book({ status: 'currently-reading', dateFinished: undefined }), 'finished', '2026-08-20');
+  const corrected = withReadingStatus(first, 'finished', '2025-12-31');
+  assert.equal(countCompletedReadsInPeriod(corrected, '2026-01-01', '2026-12-31'), 0);
+  assert.equal(countCompletedReadsInPeriod(corrected, '2025-01-01', '2025-12-31'), 1);
+  const reread = withReadingStatus(withReadingStatus(corrected, 'currently-reading'), 'finished', '2026-09-01');
+  assert.equal(countCompletedReadsInPeriod(reread, '2026-01-01', '2026-12-31'), 1);
+  assert.equal(countCompletedReadsInPeriod(reread, '2025-01-01', '2025-12-31'), 1);
 }
 
 console.log('Inkbound reporting math regressions passed.');
