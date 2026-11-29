@@ -76,7 +76,7 @@ export const StatisticsScreen: React.FC<StatisticsScreenProps> = ({ books, sessi
   const completedThisYear = finishedBooks.filter((book) => book.dateFinished?.startsWith(`${currentYear}-`));
   const annualGoalPercent = Math.min(
     100,
-    Math.round((completedThisYear.length / annualGoal) * 100),
+    annualGoal > 0 ? Math.round((completedReadsThisYear / annualGoal) * 100) : 0,
   );
   const currentStreak = getReadingStreak(sessions);
 
@@ -106,7 +106,7 @@ export const StatisticsScreen: React.FC<StatisticsScreenProps> = ({ books, sessi
         count: filteredBooks.reduce((sum, book) => sum + countCompletedReadsInPeriod(book, `${prefix}01`, `${prefix}31`), 0),
       };
     });
-  }, [completedThisYear, currentYear]);
+  }, [filteredBooks, currentYear]);
 
   const formatCounts = filteredBooks.reduce<Record<string, number>>((counts, book) => {
     const format = getActiveEdition(book)?.format ?? 'unknown';
@@ -156,14 +156,14 @@ export const StatisticsScreen: React.FC<StatisticsScreenProps> = ({ books, sessi
         </h2>
 
         <StatisticsSummaryGrid
-          completedBooks={completedThisYear.length}
+          completedBooks={completedReadsThisYear}
           totalPagesRead={totalPagesRead}
           totalAudioMinutes={totalAudioMinutes}
           currentStreak={currentStreak}
         />
 
         <StatisticsGoalOverview
-          completedBooks={completedThisYear.length}
+          completedBooks={completedReadsThisYear}
           annualGoal={annualGoal}
           annualGoalPercent={annualGoalPercent}
           monthlyData={monthlyData}
