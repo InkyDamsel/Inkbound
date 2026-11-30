@@ -116,12 +116,12 @@ public class ReadingWidgetProvider extends AppWidgetProvider {
             // Compact widgets hide only supplemental details and loan metadata.
             Bundle size = manager.getAppWidgetOptions(appWidgetId);
             int minHeight = size.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0);
-            boolean compact = minHeight > 0 && minHeight < 120;
+            boolean compact = minHeight > 0 && minHeight < 132;
             boolean showTimer = (active || paused || finished) && !showingAlternate;
-            boolean showSupplemental = minHeight <= 0 || minHeight >= (showTimer ? 150 : 130);
+            boolean showSupplemental = minHeight <= 0 || minHeight >= (showTimer ? 162 : 142);
             boolean multipleBooks = readingBooks.length() > 1;
             int minWidth = size.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0);
-            views.setViewVisibility(R.id.widget_brand, multipleBooks && minWidth > 0 && minWidth < (showTimer ? 250 : 210) ? View.GONE : View.VISIBLE);
+            views.setViewVisibility(R.id.widget_brand, multipleBooks && minWidth > 0 && minWidth < (showTimer ? 300 : 250) ? View.GONE : View.VISIBLE);
             if (minWidth > 0 && minWidth < 250 && !dueTitle.isEmpty()) {
                 views.setTextViewText(R.id.widget_due, dueTitle + (dueLabel.isEmpty() ? "" : " · " + dueLabel));
             }
