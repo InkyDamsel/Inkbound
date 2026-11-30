@@ -116,17 +116,24 @@ public class ReadingWidgetProvider extends AppWidgetProvider {
             // Compact widgets hide only supplemental details and loan metadata.
             Bundle size = manager.getAppWidgetOptions(appWidgetId);
             int minHeight = size.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0);
-            boolean compact = minHeight > 0 && minHeight < 160;
+            boolean compact = minHeight > 0 && minHeight < 120;
+            boolean showTimer = (active || paused || finished) && !showingAlternate;
+            boolean showSupplemental = minHeight <= 0 || minHeight >= (showTimer ? 150 : 130);
             boolean multipleBooks = readingBooks.length() > 1;
+            int minWidth = size.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0);
+            views.setViewVisibility(R.id.widget_brand, multipleBooks && minWidth > 0 && minWidth < (showTimer ? 250 : 210) ? View.GONE : View.VISIBLE);
+            if (minWidth > 0 && minWidth < 250 && !dueTitle.isEmpty()) {
+                views.setTextViewText(R.id.widget_due, dueTitle + (dueLabel.isEmpty() ? "" : " · " + dueLabel));
+            }
             views.setViewVisibility(R.id.widget_book_navigation, multipleBooks ? View.VISIBLE : View.GONE);
-            views.setTextViewText(R.id.widget_book_position, (selectedIndex + 1) + " of " + readingBooks.length());
+            views.setTextViewText(R.id.widget_book_position, (selectedIndex + 1) + "/" + readingBooks.length());
             views.setOnClickPendingIntent(R.id.widget_previous_book, navigationIntent(context, appWidgetId, -1));
             views.setOnClickPendingIntent(R.id.widget_next_book, navigationIntent(context, appWidgetId, 1));
-            views.setViewVisibility(R.id.widget_timer, (active || paused || finished) && !compact && !showingAlternate ? View.VISIBLE : View.GONE);
+            views.setViewVisibility(R.id.widget_timer, showTimer ? View.VISIBLE : View.GONE);
             views.setViewVisibility(R.id.widget_progress, hasBook && !progress.isEmpty() ? View.VISIBLE : View.GONE);
             views.setViewVisibility(R.id.widget_pace, hasBook && !paceLabel.isEmpty() ? View.VISIBLE : View.GONE);
             views.setViewVisibility(R.id.widget_pace_detail, hasBook && !compact && !paceDetail.isEmpty() ? View.VISIBLE : View.GONE);
-            views.setViewVisibility(R.id.widget_due, !compact && !dueTitle.isEmpty() ? View.VISIBLE : View.GONE);
+            views.setViewVisibility(R.id.widget_due, showSupplemental && !dueTitle.isEmpty() ? View.VISIBLE : View.GONE);
             // Session mode belongs to the timer's book, not every book in the roster.
             // An alternate currently-reading book must retain its own Start button.
             // Only the book owning an active/paused/finished timer hides Start.
