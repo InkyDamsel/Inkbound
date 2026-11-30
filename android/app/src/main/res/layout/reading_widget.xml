@@ -4,7 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="14dp"
+    android:padding="8dp"
     android:background="@drawable/reading_widget_background">
 
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
@@ -17,70 +17,72 @@
         android:textColor="#C79AB2"
         android:textSize="11sp"
         android:textStyle="bold"
-        android:letterSpacing="0.18" />
-        <TextView android:id="@+id/widget_start" android:layout_width="48dp" android:layout_height="48dp" android:gravity="center" android:text="▶" android:textColor="#D8B56D" android:textSize="19sp" android:contentDescription="Start reading" android:visibility="gone" />
-        <TextView android:id="@+id/widget_resume" android:layout_width="48dp" android:layout_height="48dp" android:gravity="center" android:text="▶" android:textColor="#D8B56D" android:textSize="19sp" android:contentDescription="Resume reading" android:visibility="gone" />
-        <TextView android:id="@+id/widget_pause" android:layout_width="48dp" android:layout_height="48dp" android:gravity="center" android:text="Ⅱ" android:textColor="#D8B56D" android:textSize="19sp" android:contentDescription="Pause reading" android:visibility="gone" />
-        <TextView android:id="@+id/widget_stop" android:layout_width="48dp" android:layout_height="48dp" android:gravity="center" android:text="■" android:textColor="#D8B56D" android:textSize="19sp" android:contentDescription="Finish reading session" android:visibility="gone" />
-    </LinearLayout>
-
+        android:letterSpacing="0.05"
+        android:maxLines="1"
+        android:ellipsize="end" />
     <LinearLayout
         android:id="@+id/widget_book_navigation"
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:visibility="gone">
         <TextView
             android:id="@+id/widget_previous_book"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
             android:gravity="center"
             android:background="@android:color/transparent"
             android:clickable="true"
             android:focusable="true"
             android:text="‹"
             android:textColor="#D8B56D"
-            android:textSize="32sp"
+            android:textSize="23sp"
             android:includeFontPadding="false"
             android:contentDescription="Previous currently reading book" />
         <TextView
             android:id="@+id/widget_book_position"
-            android:layout_width="0dp"
+            android:layout_width="30dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
             android:gravity="center"
             android:textColor="#D8B56D"
             android:textSize="11sp" />
         <TextView
             android:id="@+id/widget_next_book"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
             android:gravity="center"
             android:background="@android:color/transparent"
             android:clickable="true"
             android:focusable="true"
             android:text="›"
             android:textColor="#D8B56D"
-            android:textSize="32sp"
+            android:textSize="23sp"
             android:includeFontPadding="false"
             android:contentDescription="Next currently reading book" />
+    </LinearLayout>
+        <TextView android:id="@+id/widget_start" android:layout_width="36dp" android:layout_height="36dp" android:gravity="center" android:text="▶" android:textColor="#D8B56D" android:textSize="19sp" android:contentDescription="Start reading" android:visibility="gone" />
+        <TextView android:id="@+id/widget_resume" android:layout_width="36dp" android:layout_height="36dp" android:gravity="center" android:text="▶" android:textColor="#D8B56D" android:textSize="19sp" android:contentDescription="Resume reading" android:visibility="gone" />
+        <TextView android:id="@+id/widget_pause" android:layout_width="36dp" android:layout_height="36dp" android:gravity="center" android:text="Ⅱ" android:textColor="#D8B56D" android:textSize="19sp" android:contentDescription="Pause reading" android:visibility="gone" />
+        <TextView android:id="@+id/widget_stop" android:layout_width="36dp" android:layout_height="36dp" android:gravity="center" android:text="■" android:textColor="#D8B56D" android:textSize="19sp" android:contentDescription="Finish reading session" android:visibility="gone" />
     </LinearLayout>
 
     <TextView
         android:id="@+id/widget_title"
+        android:includeFontPadding="false"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="7dp"
+        android:layout_marginTop="2dp"
         android:maxLines="1"
         android:ellipsize="end"
         android:text="Inkbound"
         android:textColor="#F6EDF0"
-        android:textSize="17sp"
+        android:textSize="15sp"
         android:textStyle="bold" />
 
     <TextView
         android:id="@+id/widget_author"
+        android:includeFontPadding="false"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:maxLines="1"
@@ -90,17 +92,19 @@
 
     <TextView
         android:id="@+id/widget_progress"
+        android:includeFontPadding="false"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="2dp"
         android:textColor="#B7A8B1"
         android:textSize="11sp" />
 
     <TextView
         android:id="@+id/widget_pace"
+        android:includeFontPadding="false"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="2dp"
         android:maxLines="1"
         android:ellipsize="end"
         android:textColor="#F4E6D9"
@@ -110,6 +114,7 @@
 
     <TextView
         android:id="@+id/widget_pace_detail"
+        android:includeFontPadding="false"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="1dp"
@@ -123,19 +128,20 @@
         android:id="@+id/widget_timer"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="2dp"
         android:text="00:00"
         android:textColor="#F4E6D9"
-        android:textSize="24sp"
+        android:textSize="16sp"
         android:textStyle="bold"
         android:fontFamily="monospace"
         android:visibility="gone" />
 
     <TextView
         android:id="@+id/widget_due"
+        android:includeFontPadding="false"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="2dp"
         android:maxLines="1"
         android:ellipsize="end"
         android:textColor="#D8B56D"
@@ -144,9 +150,10 @@
 
     <TextView
         android:id="@+id/widget_empty"
+        android:includeFontPadding="false"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="2dp"
         android:text="Start a book in Inkbound to see it here."
         android:textColor="#A997A3"
         android:textSize="12sp"
