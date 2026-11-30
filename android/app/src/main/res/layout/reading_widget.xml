@@ -29,8 +29,8 @@
         android:visibility="gone">
         <TextView
             android:id="@+id/widget_previous_book"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:gravity="center"
             android:background="@android:color/transparent"
             android:clickable="true"
@@ -42,15 +42,15 @@
             android:contentDescription="Previous currently reading book" />
         <TextView
             android:id="@+id/widget_book_position"
-            android:layout_width="30dp"
+            android:layout_width="24dp"
             android:layout_height="wrap_content"
             android:gravity="center"
             android:textColor="#D8B56D"
             android:textSize="11sp" />
         <TextView
             android:id="@+id/widget_next_book"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:gravity="center"
             android:background="@android:color/transparent"
             android:clickable="true"
@@ -61,10 +61,10 @@
             android:includeFontPadding="false"
             android:contentDescription="Next currently reading book" />
     </LinearLayout>
-        <TextView android:id="@+id/widget_start" android:layout_width="36dp" android:layout_height="36dp" android:gravity="center" android:text="▶" android:textColor="#D8B56D" android:textSize="19sp" android:contentDescription="Start reading" android:visibility="gone" />
-        <TextView android:id="@+id/widget_resume" android:layout_width="36dp" android:layout_height="36dp" android:gravity="center" android:text="▶" android:textColor="#D8B56D" android:textSize="19sp" android:contentDescription="Resume reading" android:visibility="gone" />
-        <TextView android:id="@+id/widget_pause" android:layout_width="36dp" android:layout_height="36dp" android:gravity="center" android:text="Ⅱ" android:textColor="#D8B56D" android:textSize="19sp" android:contentDescription="Pause reading" android:visibility="gone" />
-        <TextView android:id="@+id/widget_stop" android:layout_width="36dp" android:layout_height="36dp" android:gravity="center" android:text="■" android:textColor="#D8B56D" android:textSize="19sp" android:contentDescription="Finish reading session" android:visibility="gone" />
+        <TextView android:id="@+id/widget_start" android:layout_width="48dp" android:layout_height="48dp" android:gravity="center" android:text="▶" android:textColor="#D8B56D" android:textSize="19sp" android:contentDescription="Start reading" android:visibility="gone" />
+        <TextView android:id="@+id/widget_resume" android:layout_width="48dp" android:layout_height="48dp" android:gravity="center" android:text="▶" android:textColor="#D8B56D" android:textSize="19sp" android:contentDescription="Resume reading" android:visibility="gone" />
+        <TextView android:id="@+id/widget_pause" android:layout_width="48dp" android:layout_height="48dp" android:gravity="center" android:text="Ⅱ" android:textColor="#D8B56D" android:textSize="19sp" android:contentDescription="Pause reading" android:visibility="gone" />
+        <TextView android:id="@+id/widget_stop" android:layout_width="48dp" android:layout_height="48dp" android:gravity="center" android:text="■" android:textColor="#D8B56D" android:textSize="19sp" android:contentDescription="Finish reading session" android:visibility="gone" />
     </LinearLayout>
 
     <TextView
