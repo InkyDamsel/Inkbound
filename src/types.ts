@@ -101,6 +101,8 @@ export interface UserBookRecord {
   work: BookWork;
   activeEditionId: string;
   editions: Edition[];
+  /** Explicit reader removals; missing editions alone are never deletion intent. */
+  removedEditionIds?: string[];
   status: ReadingStatus;
   customReadingStatusId?: string;
   ownership: OwnershipStatus;
