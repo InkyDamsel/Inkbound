@@ -562,4 +562,27 @@ const session = (overrides: Partial<ReadingSession>): ReadingSession => ({
   assert.equal(countCompletedReadsInPeriod({ ...book, readingCompletions: undefined, dateFinished: undefined }, '2026-01-01', '2026-12-31'), 0);
 }
 
+// Metadata-only operations must preserve reading history and edition identity.
+{
+  const book: UserBookRecord = {
+    ...baseBook(), status: 'finished', dateFinished: '2026-10-30',
+    readingCompletions: [{ id: 'historical', date: '2026-10-30', source: 'manual' }],
+  };
+  const updated = withBookOwnership(book, 'owned');
+  assert.deepEqual(updated.readingCompletions, book.readingCompletions);
+  assert.equal(updated.dateFinished, book.dateFinished);
+  assert.deepEqual(updated.editions, book.editions);
+  const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const batch = app.slice(app.indexOf('const handleApplyBatchChanges'), app.indexOf('const handleDeleteSelected'));
+  assert.match(batch, /changes.status !== book.status/);
+  assert.match(batch, /if \(changes.status && \(statusChanged/);
+  const details = fs.readFileSync(new URL('../src/components/BookDetailsModalCore.tsx', import.meta.url), 'utf8');
+  const editionUpdate = details.slice(details.indexOf('const deriveBookForActiveEdition'), details.indexOf('const updateBook ='));
+  assert.doesNotMatch(editionUpdate, /withReadingStatus\(/);
+  const removal = details.slice(details.indexOf('const removeInactiveEdition'), details.indexOf('const addEdition ='));
+  assert.match(removal, /book.editions.length <= 1/);
+  assert.match(removal, /edition.id === activeEdition.id/);
+  assert.doesNotMatch(removal, /onDeleteBook|withReadingStatus/);
+}
+
 console.log('Inkbound critical reading regressions passed.');
