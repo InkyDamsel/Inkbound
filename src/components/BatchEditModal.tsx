@@ -50,8 +50,6 @@ type DateMode = 'keep' | 'set' | 'clear';
 
 export const BatchEditModal: React.FC<BatchEditModalProps> = ({ selectedBookIds, books, onClose, onApplyBatchChanges, onDeleteSelected }) => {
   const selectedBooks = books.filter((book) => selectedBookIds.includes(book.id));
-  const first = selectedBooks[0];
-  const uniform = <T,>(read: (book: UserBookRecord) => T) => first && selectedBooks.every((book) => read(book) === read(first));
   const customOwnershipCategories = useMemo(() => readCustomOwnershipCategories(), []);
   const customReadingStatuses = useMemo(() => readCustomReadingStatuses(), []);
   const allTags = useMemo(
@@ -70,21 +68,10 @@ export const BatchEditModal: React.FC<BatchEditModalProps> = ({ selectedBookIds,
     () => [...new Set(selectedBooks.flatMap((book) => book.collections ?? []).map((collection) => collection.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
     [selectedBooks],
   );
-  const initialStatus = uniform((book) => book.status)
-    ? first.status === 'custom' && uniform((book) => book.customReadingStatusId)
-      ? `custom:${first.customReadingStatusId ?? ''}`
-      : first.status
-    : 'multiple';
-
-  const initialOwnership = uniform((book) => book.ownership)
-    ? first.ownership === 'custom' && uniform((book) => book.customOwnershipCategoryId)
-      ? `custom:${first.customOwnershipCategoryId ?? ''}`
-      : first.ownership
-    : 'multiple';
-
-  const [status, setStatus] = useState<string>(initialStatus);
-  const [ownership, setOwnership] = useState<string>(initialOwnership);
-  const [priority, setPriority] = useState<string>(uniform((book) => book.priority) ? first.priority : 'multiple');
+  // Batch edits are opt-in, even when all selected books share a value.
+  const [status, setStatus] = useState<string>('keep');
+  const [ownership, setOwnership] = useState<string>('keep');
+  const [priority, setPriority] = useState<string>('keep');
   const [format, setFormat] = useState('keep');
   const [rating, setRating] = useState('keep');
   const [spiceLevel, setSpiceLevel] = useState('keep');
