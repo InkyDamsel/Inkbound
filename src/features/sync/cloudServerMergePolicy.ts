@@ -64,10 +64,8 @@ function mergeServerMetadataIntoBook(localBook: UserBookRecord, serverBook: User
     };
   });
 
-  // This merge is only used for a trusted pending whole-book upsert.
-  // Its edition membership is authoritative; server metadata may enrich
-  // matching IDs but must not resurrect editions removed by the reader.
-  // Unmatched server editions are not imported into a pending local edit.
+  // Missing editions are not deletion intent. Preserve concurrent additions.
+  serverEditions.forEach((edition) => mergedEditions.push(edition));
 
   const localSummary = localBook.work.summary?.trim();
   const localSummaryMissing = !localSummary || localSummary.toLowerCase() === 'summary unavailable.';
