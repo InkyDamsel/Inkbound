@@ -375,11 +375,10 @@ if (!applicationEntry.includes('prepareLargeBrowserStorageForStartup();')) {
 if (/if \(!isNativeRuntime\(\)\) prepareLargeBrowserStorageForStartup\(\)/.test(applicationEntry)) {
   violations.push('applicationEntry.tsx: Android must not bypass canonical large-storage startup protection');
 }
-if (!applicationEntry.includes('void hydrateLargeBrowserStorage()') ||
-    !applicationEntry.includes('hydrateDeferredLargeBrowserStorage()') ||
-    !applicationEntry.includes(".catch((error) => {") ||
-    !applicationEntry.includes('Startup halted to protect existing library data.')) {
-  violations.push('applicationEntry.tsx: every runtime must hydrate canonical storage and fail closed on hydration errors');
+// Journal recovery belongs between initial and deferred hydration. The catch
+// must return before the application mounts, including when restore replay fails.
+if (!/try\s*\{[\s\S]*?await hydrateLargeBrowserStorage\(\);\s*await recoverRuntimeStorageBatch\(\);\s*await hydrateDeferredLargeBrowserStorage\(\);[\s\S]*?\}\s*catch \(error\) \{[\s\S]*?Startup halted to protect existing library data\.[\s\S]*?return;\s*\}\s*root\.render\([\s\S]*?<InkboundApplication\s*\/>/.test(applicationEntry)) {
+  violations.push('applicationEntry.tsx: every runtime must hydrate canonical storage, replay interrupted restores, and fail closed before App mounts');
 }
 
 const adaptiveSync = read('src/features/sync/AdaptiveCloudPersistenceBridge.tsx');

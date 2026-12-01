@@ -5,6 +5,7 @@ export interface TrustedSyncMutation<T> {
   data?: T;
   clientUpdatedAt: string;
   capturedAfterCloudReconcile: true;
+  backupRestoreId?: string;
 }
 
 /**

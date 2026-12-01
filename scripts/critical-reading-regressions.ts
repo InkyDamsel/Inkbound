@@ -516,7 +516,8 @@ const session = (overrides: Partial<ReadingSession>): ReadingSession => ({
   assert.match(auxiliarySyncSource, /legacyOnlyCloudNames/);
   assert.match(costSafeSource, /INKBOUND_CORE_RECONCILED_EVENT/);
   assert.match(costSafeSource, /let coreReconciled = false/);
-  assert.match(costSafeSource, /if \(!coreReconciled\) return Promise\.resolve\(\)/);
+  assert.match(costSafeSource, /const isCurrent = \(\) => !disposed && isCurrentBackupRestoreRevision\(restoreRevision\)/);
+  assert.match(costSafeSource, /if \(!isCurrent\(\) \|\| !coreReconciled\) return Promise\.resolve\(\)/);
   assert.match(deltaSource, /notifyCoreCloudReconciled\(uid\)/);
   assert.match(auxiliarySource, /remoteServerMillis: remote\.updatedAt\?\.toMillis\(\) \?\? 0/);
   assert.doesNotMatch(collectionsSource, /setEmoji\([^\n]*slice\(0,\s*4\)/);

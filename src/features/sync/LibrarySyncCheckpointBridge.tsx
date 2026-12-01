@@ -1,3 +1,4 @@
+import { getBackupRestoreRevision, isCurrentBackupRestoreRevision } from './backupRestoreSync';
 import React, { useEffect, useRef } from 'react';
 import {
   collection,
@@ -69,11 +70,15 @@ function clearCheckpoint(uid: string) {
  * Only remove stale cloud documents when a newer, server-confirmed deletion
  * tombstone exists. Never infer deletion from a missing local record.
  */
-async function reconcileShrinkCheckpoint(uid: string): Promise<{ cloudCount: number; matches: boolean; extraIds: string[]; missingIds: string[] }> {
+async function reconcileShrinkCheckpoint(uid: string, isCurrent: () => boolean): Promise<{ cloudCount: number; matches: boolean; extraIds: string[]; missingIds: string[] }> {
   if (!db) throw new Error('Cloud unavailable');
+  const invalidated = { cloudCount: 0, matches: false, extraIds: [], missingIds: [] };
+  if (!isCurrent()) return invalidated;
   const localIds = new Set(readBooks().map((book) => book.id));
   const cloud = await getDocs(collection(db, 'users', uid, 'books'));
+  if (!isCurrent()) return invalidated;
   const tombstones = await getDocs(collection(db, 'users', uid, 'syncTombstones'));
+  if (!isCurrent()) return invalidated;
   const deletedAt = new Map<string, number>();
   tombstones.docs.forEach((entry) => {
     const value = entry.data() as { kind?: string; recordId?: string; deletedAt?: { toMillis(): number } };
@@ -106,28 +111,31 @@ async function reconcileShrinkCheckpoint(uid: string): Promise<{ cloudCount: num
  * This pass compares IDs once, uploads only the missing local records, then lets
  * normal checkpoint verification mark the backup complete.
  */
-async function repairMissingGrowthRecords(uid: string, checkpoint: LocalCheckpoint): Promise<number> {
-  if (!db || checkpoint.direction !== 'grow') return 0;
+async function repairMissingGrowthRecords(uid: string, checkpoint: LocalCheckpoint, isCurrent: () => boolean): Promise<number> {
+  if (!db || !isCurrent() || checkpoint.direction !== 'grow') return 0;
 
   const localBooks = readBooks();
   if (localBooks.length < checkpoint.expectedBookCount) return 0;
 
   const booksRef = collection(db, 'users', uid, 'books');
   const cloudSnapshot = await getDocs(booksRef);
+  if (!isCurrent()) return 0;
   const cloudIds = new Set(cloudSnapshot.docs.map((item) => item.id));
   // Legacy growth repair must not resurrect an explicitly deleted book.
   // Compare server timestamps so a genuinely newer re-add can still survive.
   const tombstones = await getDocs(collection(db, 'users', uid, 'syncTombstones'));
+  if (!isCurrent()) return 0;
   const deletedBookMillis = new Map(tombstones.docs
     .map((item) => item.data() as { kind?: string; recordId?: string; deletedAt?: { toMillis(): number } })
     .filter((item) => item.kind === 'books' && item.recordId && item.deletedAt)
     .map((item) => [item.recordId!, item.deletedAt!.toMillis()] as const));
-  const missingBooks = localBooks.filter((book) => book?.id && !cloudIds.has(book.id) && !deletedBookMillis.has(book.id));
+  const missingBooks = localBooks.filter((book) => book?.id && !book.backupRestoredAt && !cloudIds.has(book.id) && !deletedBookMillis.has(book.id));
   if (missingBooks.length === 0) return 0;
 
   const clientUpdatedAt = new Date().toISOString();
   let uploaded = 0;
   for (let index = 0; index < missingBooks.length; index += REPAIR_BATCH_SIZE) {
+    if (!isCurrent()) return uploaded;
     const batch = missingBooks.slice(index, index + REPAIR_BATCH_SIZE);
     const results = await Promise.allSettled(batch.map((book) => setDoc(
       doc(db!, 'users', uid, 'books', book.id),
@@ -138,6 +146,7 @@ async function repairMissingGrowthRecords(uid: string, checkpoint: LocalCheckpoi
       },
       { merge: true },
     )));
+    if (!isCurrent()) return uploaded;
     uploaded += results.filter((result) => result.status === 'fulfilled').length;
     results.forEach((result) => {
       if (result.status === 'rejected') {
@@ -164,16 +173,21 @@ export const LibrarySyncCheckpointBridge: React.FC = () => {
   useEffect(() => {
     if (!user || !db) return undefined;
     const uid = user.uid;
+    let disposed = false;
+    const restoreRevision = getBackupRestoreRevision();
+    const isCurrent = () => !disposed && isCurrentBackupRestoreRevision(restoreRevision);
     const manifestRef = doc(db, 'users', uid, 'syncState', 'library');
     lastObservedBookCount.current = readBookCount();
 
     const verifyCheckpoint = async () => {
+      if (!isCurrent()) return;
       const checkpoint = readCheckpoint(uid);
       if (!navigator.onLine) return;
       try {
         // Counts alone cannot establish a complete backup. Compare actual
         // record IDs before advancing any checkpoint or manifest.
         const cloudSnapshot = await getDocs(collection(db!, 'users', uid, 'books'));
+        if (!isCurrent()) return;
         const localIds = new Set(readBooks().map((book) => book.id).filter(Boolean));
         let cloudIds = new Set(cloudSnapshot.docs.map((entry) => entry.id));
         let uploadedBookCount = cloudIds.size;
@@ -181,7 +195,8 @@ export const LibrarySyncCheckpointBridge: React.FC = () => {
           && [...localIds].every((id) => cloudIds.has(id));
         let complete = identitiesMatch;
         if (checkpoint?.direction === 'shrink' && !identitiesMatch) {
-          const verified = await reconcileShrinkCheckpoint(uid);
+          const verified = await reconcileShrinkCheckpoint(uid, isCurrent);
+          if (!isCurrent()) return;
           uploadedBookCount = verified.cloudCount;
           identitiesMatch = verified.matches;
           complete = identitiesMatch;
@@ -198,9 +213,11 @@ export const LibrarySyncCheckpointBridge: React.FC = () => {
           && !repairInFlight.current) {
           repairInFlight.current = true;
           try {
-            const repaired = await repairMissingGrowthRecords(uid, checkpoint);
+            const repaired = await repairMissingGrowthRecords(uid, checkpoint, isCurrent);
+            if (!isCurrent()) return;
             if (repaired > 0) {
               const refreshed = await getDocs(collection(db!, 'users', uid, 'books'));
+              if (!isCurrent()) return;
               cloudIds = new Set(refreshed.docs.map((entry) => entry.id));
               uploadedBookCount = cloudIds.size;
               complete = localIds.size === cloudIds.size && [...localIds].every((id) => cloudIds.has(id));
@@ -224,6 +241,7 @@ export const LibrarySyncCheckpointBridge: React.FC = () => {
           updatedAt: serverTimestamp(),
           ...(complete ? { completedAt: serverTimestamp() } : {}),
         }, { merge: true });
+        if (!isCurrent()) return;
         if (complete && checkpoint) clearCheckpoint(uid);
       } catch (error) {
         console.warn('Inkbound library checkpoint verification will retry later.', error);
@@ -232,6 +250,7 @@ export const LibrarySyncCheckpointBridge: React.FC = () => {
     };
 
     const scheduleVerification = () => {
+      if (!isCurrent()) return;
       if (verifyTimer.current !== undefined) window.clearTimeout(verifyTimer.current);
       verifyTimer.current = window.setTimeout(() => {
         verifyTimer.current = undefined;
@@ -243,6 +262,7 @@ export const LibrarySyncCheckpointBridge: React.FC = () => {
       previousBookCount: number,
       expectedBookCount: number,
     ) => {
+      if (!isCurrent()) return;
       const direction: LibraryCountDirection = expectedBookCount > previousBookCount ? 'grow' : 'shrink';
       const checkpoint: LocalCheckpoint = {
         previousBookCount,
@@ -259,6 +279,7 @@ export const LibrarySyncCheckpointBridge: React.FC = () => {
     };
 
     const handleLocalChange = (event: Event) => {
+      if (!isCurrent()) return;
       const detail = (event as CustomEvent<LocalDataChangedDetail>).detail;
       if (detail?.keys && !detail.keys.includes(BOOKS_KEY)) return;
       const previousCount = lastObservedBookCount.current;
@@ -278,6 +299,7 @@ export const LibrarySyncCheckpointBridge: React.FC = () => {
     scheduleVerification();
 
     return () => {
+      disposed = true;
       window.removeEventListener(INKBOUND_LOCAL_DATA_CHANGED_EVENT, handleLocalChange);
       unsubscribeRuntimeResume();
       if (verifyTimer.current !== undefined) window.clearTimeout(verifyTimer.current);

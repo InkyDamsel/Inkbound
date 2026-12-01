@@ -167,6 +167,10 @@ export function reconcileBooksAfterSessionCollectionChange(
   if (!affectedBookIds.size) return books;
 
   return books.map((book) => {
+    // A reviewed backup is authoritative, including deliberately lower progress
+    // and older completion dates. Explicit session edits still use the normal
+    // mutation helpers; passive cloud/startup repair must not reinterpret it.
+    if (book.backupRestoredAt) return book;
     if (!affectedBookIds.has(book.id)) return book;
 
     const activeEdition = getActiveEdition(book);
@@ -246,6 +250,7 @@ export function reconcileBooksFromExistingSessionEvidence(
 
   let changed = false;
   const nextBooks = books.map((book) => {
+    if (book.backupRestoredAt) return book;
     if (!sessionBookIds.has(book.id)) return book;
     const reconciled = reconcileBookAfterSessionMutation(book, sessions);
     const related = sessions

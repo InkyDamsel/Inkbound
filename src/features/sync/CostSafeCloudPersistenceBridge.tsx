@@ -1,3 +1,4 @@
+import { getBackupRestoreRevision, isCurrentBackupRestoreRevision, isPendingBackupRestore, shouldRemoveSyncUpsertAsNoOp } from './backupRestoreSync';
 import React, { useEffect, useRef } from 'react';
 import {
   doc,
@@ -59,12 +60,14 @@ interface RecordMutation<T> {
   data?: T;
   clientUpdatedAt: string;
   capturedAfterCloudReconcile?: boolean;
+  backupRestoreId?: string;
   explicitDeleteAuthorized?: boolean;
 }
 interface ProfileMutation {
   data: ReaderProfile;
   clientUpdatedAt: string;
   capturedAfterCloudReconcile?: boolean;
+  backupRestoreId?: string;
 }
 interface PendingSyncState {
   books: Record<string, RecordMutation<UserBookRecord>>;
@@ -129,6 +132,10 @@ function captureWorkingChanges<T extends { id: string }>(
     const itemFingerprint = fingerprint(item);
     next.set(item.id, itemFingerprint);
     if (fingerprints.current.get(item.id) !== itemFingerprint) {
+      const pending = mutations[item.id];
+      // A complete restore writes its outbox before notifying this bridge. Keep
+      // that explicit intent, including its operation ID, when the data matches.
+      if (isPendingBackupRestore(pending) && pending?.operation === 'upsert' && stable(pending.data) === stable(item)) return;
       if (baseline[item.id] === itemFingerprint) delete mutations[item.id];
       else mutations[item.id] = createTrustedUpsertMutation(item, now);
     }
@@ -145,6 +152,7 @@ function captureWorkingChanges<T extends { id: string }>(
     // Imported records may exist remotely without having been fingerprinted
     // locally. Explicit reader deletion remains authoritative in that case.
     // Never manufacture deletes from an unmarked array shrink.
+    if (isPendingBackupRestore(mutations[id]) && mutations[id]?.operation === 'delete') return;
     mutations[id] = { ...createTrustedDeleteMutation(now), explicitDeleteAuthorized: true };
   });
 
@@ -158,7 +166,7 @@ function removeNoOpMutations<T>(mutations: Record<string, RecordMutation<T>>, ba
       // the deletion and tombstone, even if the local baseline lacks the ID.
       return;
     }
-    if (mutation.data !== undefined && baseline[id] === fingerprint(mutation.data)) delete mutations[id];
+    if (mutation.data !== undefined && shouldRemoveSyncUpsertAsNoOp(mutation, baseline[id], fingerprint(mutation.data))) delete mutations[id];
   });
 }
 
@@ -227,6 +235,8 @@ export const CostSafeCloudPersistenceBridge: React.FC = () => {
 
     const uid = sync.user.uid;
     let disposed = false;
+    const restoreRevision = getBackupRestoreRevision();
+    const isCurrent = () => !disposed && isCurrentBackupRestoreRevision(restoreRevision);
     let coreReconciled = false;
     let flushTimer: number | undefined;
     let retryTimer: number | undefined;
@@ -254,6 +264,7 @@ export const CostSafeCloudPersistenceBridge: React.FC = () => {
       kind: RecordKind,
       entries: Array<[string, RecordMutation<T>]>,
     ) => {
+      if (!isCurrent()) return;
       const latestPending = readPending(uid);
       const latestBaseline = readBaseline(uid);
       const pendingCollection = kind === 'books' ? latestPending.books : latestPending.sessions;
@@ -276,7 +287,7 @@ export const CostSafeCloudPersistenceBridge: React.FC = () => {
     ): Promise<number> => {
       let failedWrites = 0;
       for (let index = 0; index < entries.length; index += UPLOAD_BATCH_SIZE) {
-        if (disposed) return failedWrites;
+        if (!isCurrent()) return failedWrites;
         const batch = entries.slice(index, index + UPLOAD_BATCH_SIZE);
         const results = await Promise.allSettled(batch.map(async ([id, mutation]) => {
           const target = doc(db!, 'users', uid, kind, id);
@@ -298,6 +309,7 @@ export const CostSafeCloudPersistenceBridge: React.FC = () => {
                 recordId: id,
                 clientUpdatedAt: mutation.clientUpdatedAt,
                 deletedAt: serverTimestamp(),
+                ...(isPendingBackupRestore(mutation) ? { backupRestoredAt: mutation.clientUpdatedAt } : {}),
               },
               { merge: true },
             );
@@ -315,6 +327,7 @@ export const CostSafeCloudPersistenceBridge: React.FC = () => {
           }
         }));
 
+        if (!isCurrent()) return failedWrites;
         const successfulEntries: Array<[string, RecordMutation<T>]> = [];
         results.forEach((result, resultIndex) => {
           if (result.status === 'fulfilled') {
@@ -332,7 +345,7 @@ export const CostSafeCloudPersistenceBridge: React.FC = () => {
     };
 
     const performFlushPending = async (): Promise<boolean> => {
-      if (!navigator.onLine || disposed || !coreReconciled) return false;
+      if (!navigator.onLine || !isCurrent() || !coreReconciled) return false;
       const pending = readPending(uid);
       const baseline = readBaseline(uid);
       // Legacy clients could infer destructive mutations from missing cache records.
@@ -361,18 +374,22 @@ export const CostSafeCloudPersistenceBridge: React.FC = () => {
       writePending(uid, pending);
 
       const failedBookWrites = await uploadRecordEntries<UserBookRecord>('books', Object.entries(pending.books));
+      if (!isCurrent()) return false;
       const failedSessionWrites = await uploadRecordEntries<ReadingSession>('sessions', Object.entries(pending.sessions));
+      if (!isCurrent()) return false;
 
       const latestBeforeProfile = readPending(uid);
       if (pending.profile && stable(latestBeforeProfile.profile) === stable(pending.profile)) {
         try {
           const preparedProfile = await prepareCloudProfile(uid, pending.profile.data);
+          if (!isCurrent()) return false;
           await setDoc(doc(db!, 'users', uid, 'profile', 'current'), {
             data: preparedProfile,
             updatedAt: serverTimestamp(),
             clientUpdatedAt: pending.profile.clientUpdatedAt,
           }, { merge: true });
 
+          if (!isCurrent()) return false;
           const latestPending = readPending(uid);
           if (stable(latestPending.profile) === stable(pending.profile)) {
             const latestBaseline = readBaseline(uid);
@@ -406,7 +423,7 @@ export const CostSafeCloudPersistenceBridge: React.FC = () => {
 
     let flushPending: () => Promise<void>;
     const scheduleRetry = () => {
-      if (disposed || !navigator.onLine || retryTimer !== undefined || !coreReconciled) return;
+      if (!isCurrent() || !navigator.onLine || retryTimer !== undefined || !coreReconciled) return;
       const retryIndex = Math.min(retryAttempt, SYNC_RETRY_DELAYS_MS.length - 1);
       const delay = SYNC_RETRY_DELAYS_MS[retryIndex];
       retryAttempt += 1;
@@ -417,12 +434,12 @@ export const CostSafeCloudPersistenceBridge: React.FC = () => {
     };
 
     flushPending = (): Promise<void> => {
-      if (!coreReconciled) return Promise.resolve();
+      if (!isCurrent() || !coreReconciled) return Promise.resolve();
       flushRequested = true;
       if (flushInFlight) return flushInFlight;
       flushInFlight = (async () => {
         let retryNeeded = false;
-        while (flushRequested && !disposed && coreReconciled) {
+        while (flushRequested && isCurrent() && coreReconciled) {
           flushRequested = false;
           try {
             retryNeeded = (await performFlushPending()) || retryNeeded;
@@ -432,7 +449,7 @@ export const CostSafeCloudPersistenceBridge: React.FC = () => {
           }
         }
 
-        if (retryNeeded && !disposed && coreReconciled) {
+        if (retryNeeded && isCurrent() && coreReconciled) {
           scheduleRetry();
         } else {
           retryAttempt = 0;
@@ -448,7 +465,7 @@ export const CostSafeCloudPersistenceBridge: React.FC = () => {
       explicitDeleteIds: string[] = [],
     ) => {
       if (
-        disposed
+        !isCurrent()
         || !shouldCaptureReaderMutation({
           coreReconciled,
           localClearIntent: runtimeStorage().getItem(localClearIntentKey(uid)) === '1',
@@ -509,7 +526,7 @@ export const CostSafeCloudPersistenceBridge: React.FC = () => {
     };
 
     const scheduleFlush = () => {
-      if (!coreReconciled) return;
+      if (!isCurrent() || !coreReconciled) return;
       if (flushTimer !== undefined) window.clearTimeout(flushTimer);
       flushTimer = window.setTimeout(() => {
         flushTimer = undefined;
@@ -518,6 +535,7 @@ export const CostSafeCloudPersistenceBridge: React.FC = () => {
     };
 
     const handleLocalChange = (event: Event) => {
+      if (!isCurrent()) return;
       const detail = (event as CustomEvent<LocalDataChangedDetail>).detail;
       const trustedReaderIntent = detail?.trustedReaderIntent === true;
 
@@ -535,13 +553,14 @@ export const CostSafeCloudPersistenceBridge: React.FC = () => {
     };
 
     const handleCloudUpdate = (event: Event) => {
+      if (!isCurrent()) return;
       const detail = (event as CustomEvent<CloudDataUpdatedDetail>).detail;
       resetWorkingFingerprints(detail?.keys);
     };
 
     const handleCoreReconciled = (event: Event) => {
       const detail = (event as CustomEvent<CoreCloudReconciledDetail>).detail;
-      if (detail?.uid !== uid || disposed) return;
+      if (detail?.uid !== uid || !isCurrent()) return;
 
       // Whatever is in runtime storage now is the reconciled working copy.
       // Reset fingerprints before accepting new local edits so the reconciliation
@@ -553,7 +572,7 @@ export const CostSafeCloudPersistenceBridge: React.FC = () => {
     };
 
     const resumePendingSync = () => {
-      if (disposed || !navigator.onLine) return;
+      if (!isCurrent() || !navigator.onLine) return;
       // Every foreground/reconnect cycle must reconcile cloud first. A stale
       // device may have durable pending state from before another device advanced
       // the same book; CrossDeviceDeltaSyncBridge decides which intent is newer.
@@ -562,6 +581,7 @@ export const CostSafeCloudPersistenceBridge: React.FC = () => {
     };
 
     const flushBeforeSignOut = (event: Event) => {
+      if (!isCurrent()) return;
       const detail = (event as CustomEvent<BeforeSignOutDetail>).detail;
       if (detail?.uid !== uid) return;
       if (flushTimer !== undefined) {

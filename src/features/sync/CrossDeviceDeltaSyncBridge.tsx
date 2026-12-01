@@ -1,3 +1,4 @@
+import { chooseBackupRestoreRecord, createBackupRestoreReplayMutation, getBackupRestoreRevision, isCurrentBackupRestoreRevision } from './backupRestoreSync';
 import { preserveExistingBookMetadata } from './cloudServerMergePolicy';
 import React, { useEffect, useRef } from 'react';
 import {
@@ -62,17 +63,20 @@ interface TombstoneRecord {
   recordId?: string;
   deletedAt?: Timestamp;
   clientUpdatedAt?: string;
+  backupRestoredAt?: string;
 }
 interface RecordMutation<T> {
   operation: 'upsert' | 'delete';
   data?: T;
   clientUpdatedAt: string;
   capturedAfterCloudReconcile?: boolean;
+  backupRestoreId?: string;
 }
 interface ProfileMutation {
   data: Record<string, unknown>;
   clientUpdatedAt: string;
   capturedAfterCloudReconcile?: boolean;
+  backupRestoreId?: string;
 }
 interface PendingSyncState {
   books: Record<string, RecordMutation<UserBookRecord>>;
@@ -139,10 +143,10 @@ function idsFromStored<T extends { id: string }>(key: string): Set<string> {
   return new Set(readJson<T[]>(key, []).map((item) => item.id));
 }
 
-function upsertById<T extends { id: string }>(current: T[], incoming: T[]): T[] {
+function upsertById<T extends { id: string; backupRestoredAt?: string }>(current: T[], incoming: T[]): T[] {
   if (!incoming.length) return current;
   const next = new Map(current.map((item) => [item.id, item]));
-  incoming.forEach((item) => next.set(item.id, item));
+  incoming.forEach((item) => next.set(item.id, chooseBackupRestoreRecord(next.get(item.id), item) ?? item));
   return [...next.values()];
 }
 
@@ -151,6 +155,8 @@ function upsertBooksById(current: UserBookRecord[], incoming: UserBookRecord[]):
   const next = new Map(current.map((item) => [item.id, item]));
   incoming.forEach((item) => {
     const local = next.get(item.id);
+    const restored = chooseBackupRestoreRecord(local, item);
+    if (restored) { next.set(item.id, restored); return; }
     const withQuotes = mergeIncomingBookQuoteState(local, item);
     const withLoan = mergeIncomingBookLoanState(local, withQuotes);
     const withCover = mergeIncomingManualCoverState(local, withLoan);
@@ -166,7 +172,7 @@ function removeIds<T extends { id: string }>(current: T[], removed: Set<string>)
 
 function cloudRecordWinsPending<T>(
   record: CloudRecord<T>,
-  pending?: { clientUpdatedAt: string; capturedAfterCloudReconcile?: boolean },
+  pending?: { clientUpdatedAt: string; capturedAfterCloudReconcile?: boolean; backupRestoreId?: string },
 ): boolean {
   // Pending mutations from older builds (or created before the reconciliation
   // gate existed) are not proof of fresh reader intent. The saved account copy
@@ -177,17 +183,19 @@ function cloudRecordWinsPending<T>(
     remoteClientUpdatedAt: record.clientUpdatedAt,
     pendingClientUpdatedAt: pending?.clientUpdatedAt,
     pendingCapturedAfterCloudReconcile: pending?.capturedAfterCloudReconcile,
+    pendingBackupRestoreId: pending?.backupRestoreId,
   });
 }
 
 function tombstoneWinsPending(record: TombstoneRecord, pending?: RecordMutation<unknown>): boolean {
-  if (pending && pending.capturedAfterCloudReconcile !== true) return true;
+  if (pending && pending.capturedAfterCloudReconcile !== true && !pending.backupRestoreId) return true;
 
   return shouldRemoteReplacePendingMutation({
     remoteServerMillis: record.deletedAt?.toMillis() ?? 0,
     remoteClientUpdatedAt: record.clientUpdatedAt,
     pendingClientUpdatedAt: pending?.clientUpdatedAt,
     pendingCapturedAfterCloudReconcile: pending?.capturedAfterCloudReconcile,
+    pendingBackupRestoreId: pending?.backupRestoreId,
   });
 }
 
@@ -210,6 +218,8 @@ export const CrossDeviceDeltaSyncBridge: React.FC = () => {
     if (!user || !db) return undefined;
     const uid = user.uid;
     let disposed = false;
+    const restoreRevision = getBackupRestoreRevision();
+    const isCurrent = () => !disposed && isCurrentBackupRestoreRevision(restoreRevision);
     let initialRetryTimer: number | undefined;
     let liveSignalTimer: number | undefined;
 
@@ -222,7 +232,7 @@ export const CrossDeviceDeltaSyncBridge: React.FC = () => {
     );
 
     const pullDeltas = async () => {
-      if (disposed || pullRunning.current || !navigator.onLine || !coreHydrationComplete()) return;
+      if (!isCurrent() || pullRunning.current || !navigator.onLine || !coreHydrationComplete()) return;
 
       pullRunning.current = true;
       try {
@@ -246,16 +256,22 @@ export const CrossDeviceDeltaSyncBridge: React.FC = () => {
           )),
           getDoc(doc(db!, 'users', uid, 'profile', 'current')),
         ]);
-        if (disposed) return;
+        if (!isCurrent()) return;
 
         const pending = readPending(uid);
         const baseline = readBaseline(uid);
+        const books = readJson<UserBookRecord[]>(BOOKS_KEY, []);
+        const sessions = readJson<ReadingSession[]>(SESSIONS_KEY, []);
+        const booksById = new Map(books.map((book) => [book.id, book]));
+        const sessionsById = new Map(sessions.map((session) => [session.id, session]));
         const acceptedBooks: UserBookRecord[] = [];
         const acceptedSessions: ReadingSession[] = [];
         const removedBooks = new Set<string>();
         const removedSessions = new Set<string>();
         const bookUpdateMillis = new Map<string, number>();
         const sessionUpdateMillis = new Map<string, number>();
+        const bookRestoreStamps = new Map(books.map((book) => [book.id, book.backupRestoredAt]));
+        const sessionRestoreStamps = new Map(sessions.map((session) => [session.id, session.backupRestoredAt]));
         let newestMillis = cursor;
 
         bookSnapshot.docs.forEach((item) => {
@@ -265,7 +281,14 @@ export const CrossDeviceDeltaSyncBridge: React.FC = () => {
           const id = record.data?.id;
           if (!id) return;
           bookUpdateMillis.set(id, updatedMillis);
+          bookRestoreStamps.set(id, (chooseBackupRestoreRecord(booksById.get(id), record.data) ?? record.data).backupRestoredAt);
           if (!cloudRecordWinsPending(record, pending.books[id])) return;
+          const local = booksById.get(id);
+          if (local && chooseBackupRestoreRecord(local, record.data) === local) {
+            pending.books[id] = createBackupRestoreReplayMutation(local);
+            baseline.books[id] = fingerprint(record.data);
+            return;
+          }
           delete pending.books[id];
           acceptedBooks.push(record.data);
           baseline.books[id] = fingerprint(record.data);
@@ -278,7 +301,14 @@ export const CrossDeviceDeltaSyncBridge: React.FC = () => {
           const id = record.data?.id;
           if (!id) return;
           sessionUpdateMillis.set(id, updatedMillis);
+          sessionRestoreStamps.set(id, (chooseBackupRestoreRecord(sessionsById.get(id), record.data) ?? record.data).backupRestoredAt);
           if (!cloudRecordWinsPending(record, pending.sessions[id])) return;
+          const local = sessionsById.get(id);
+          if (local && chooseBackupRestoreRecord(local, record.data) === local) {
+            pending.sessions[id] = createBackupRestoreReplayMutation(local);
+            baseline.sessions[id] = fingerprint(record.data);
+            return;
+          }
           delete pending.sessions[id];
           acceptedSessions.push(record.data);
           baseline.sessions[id] = fingerprint(record.data);
@@ -294,6 +324,8 @@ export const CrossDeviceDeltaSyncBridge: React.FC = () => {
             if (!shouldApplyRemoteTombstone({
               tombstoneServerMillis: deletedMillis,
               latestRecordServerMillis: bookUpdateMillis.get(recordId) ?? 0,
+              latestRecordBackupRestoredAt: bookRestoreStamps.get(recordId),
+              tombstoneBackupRestoredAt: record.backupRestoredAt,
             })) return;
             const pendingMutation = pending.books[recordId];
             // A book explicitly saved on this device but not yet acknowledged
@@ -309,6 +341,8 @@ export const CrossDeviceDeltaSyncBridge: React.FC = () => {
             if (!shouldApplyRemoteTombstone({
               tombstoneServerMillis: deletedMillis,
               latestRecordServerMillis: sessionUpdateMillis.get(recordId) ?? 0,
+              latestRecordBackupRestoredAt: sessionRestoreStamps.get(recordId),
+              tombstoneBackupRestoredAt: record.backupRestoredAt,
             })) return;
             const pendingMutation = pending.sessions[recordId];
             if (!tombstoneWinsPending(record, pendingMutation)) return;
@@ -330,8 +364,6 @@ export const CrossDeviceDeltaSyncBridge: React.FC = () => {
           }
         }
 
-        const books = readJson<UserBookRecord[]>(BOOKS_KEY, []);
-        const sessions = readJson<ReadingSession[]>(SESSIONS_KEY, []);
         const nextBooks = removeIds(upsertBooksById(books, acceptedBooks), removedBooks);
         const nextSessions = removeIds(upsertById(sessions, acceptedSessions), removedSessions);
         const changedKeys: Array<typeof BOOKS_KEY | typeof SESSIONS_KEY | typeof PROFILE_KEY> = [];
@@ -372,7 +404,7 @@ export const CrossDeviceDeltaSyncBridge: React.FC = () => {
     };
 
     const scheduleLivePull = () => {
-      if (disposed || !coreHydrationComplete()) return;
+      if (!isCurrent() || !coreHydrationComplete()) return;
       if (liveSignalTimer !== undefined) window.clearTimeout(liveSignalTimer);
       liveSignalTimer = window.setTimeout(() => {
         liveSignalTimer = undefined;

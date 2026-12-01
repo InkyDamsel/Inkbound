@@ -1,3 +1,4 @@
+import { getBackupRestoreRevision, isCurrentBackupRestoreRevision } from './backupRestoreSync';
 import React, { useEffect, useRef } from 'react';
 import type { UserBookRecord } from '../../types';
 import { useAccountSync } from '../../context/AccountSyncContext';
@@ -51,6 +52,8 @@ export const LegacyBookCoverMigrationBridge: React.FC = () => {
   useEffect(() => {
     if (!user) return undefined;
     let disposed = false;
+    const restoreRevision = getBackupRestoreRevision();
+    const isCurrent = () => !disposed && isCurrentBackupRestoreRevision(restoreRevision);
 
     const currentAccountLibraryIsVerified = () =>
       getCloudDataRevision() > 0
@@ -58,7 +61,7 @@ export const LegacyBookCoverMigrationBridge: React.FC = () => {
 
     const migrate = async () => {
       if (
-        disposed
+        !isCurrent()
         || running.current
         || !navigator.onLine
         || !currentAccountLibraryIsVerified()
@@ -77,10 +80,12 @@ export const LegacyBookCoverMigrationBridge: React.FC = () => {
         const replacements = new Map<string, string>();
 
         for (const candidate of candidates) {
-          if (disposed || !navigator.onLine || !currentAccountLibraryIsVerified()) break;
+          if (!isCurrent() || !navigator.onLine || !currentAccountLibraryIsVerified()) break;
           try {
             const file = await dataUrlToFile(candidate.coverUrl, candidate.editionId);
+            if (!isCurrent()) return;
             const uploadedUrl = await prepareBookCoverImage(file);
+            if (!isCurrent()) return;
             if (!uploadedUrl.startsWith('data:image/')) {
               replacements.set(`${candidate.bookId}:${candidate.editionId}`, uploadedUrl);
             }
@@ -89,7 +94,7 @@ export const LegacyBookCoverMigrationBridge: React.FC = () => {
           }
         }
 
-        if (disposed || replacements.size === 0 || !currentAccountLibraryIsVerified()) return;
+        if (!isCurrent() || replacements.size === 0 || !currentAccountLibraryIsVerified()) return;
         const currentBooks = readBooks();
         let changed = false;
         const nextBooks = currentBooks.map((book) => ({

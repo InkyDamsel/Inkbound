@@ -44,6 +44,12 @@ import { findLibraryBookForCandidate, type SeriesDetectiveCandidate } from './fe
 import { ResponsiveShell } from './layout/shell/ResponsiveShell';
 import { ResponsiveContainer } from './layout/responsive/ResponsiveContainer';
 import { usePersistentState } from './hooks/usePersistentState';
+import { useAccountSync } from './context/AccountSyncContext';
+import { auth } from './lib/firebase';
+import { applyBatchLibraryChanges } from './features/library/batchLibraryEdit';
+import { downloadBackupRestoreSafetyCopy, hasBackupRestoreSafetyCopy, restoreInkboundBackup } from './features/export/backupRestore';
+import type { BackupRestoreMode, ValidatedInkboundBackup } from './features/export/backupRestoreValidation';
+import { BACKUP_RESTORE_STATE_EVENT, isBackupRestoreInProgress } from './features/sync/backupRestoreSync';
 import {
   analyzeImportDuplicates,
   buildRepairQueueItems,
@@ -96,6 +102,7 @@ import {
   getRuntimeStorage,
   readRuntimeValue,
   removeRuntimeValue,
+  RuntimeStorageRecoveryRequiredError,
   writeRuntimeValue,
 } from './platform/runtimeStorage';
 import { Check, Flame, RotateCcw, Target } from 'lucide-react';
@@ -195,6 +202,22 @@ function markDaytimeMaintenanceRun() {
 }
 
 export default function App() {
+  const { user, isAuthReady, status: accountStatus } = useAccountSync();
+  const ownerUid = user?.uid ?? null;
+  const ownerUidRef = useRef(ownerUid);
+  ownerUidRef.current = ownerUid;
+  const [restoreBusy, setRestoreBusy] = useState(isBackupRestoreInProgress);
+  const [restoreRecoveryError, setRestoreRecoveryError] = useState<string | null>(null);
+  const [hasRestoreSafetyBackup, setHasRestoreSafetyBackup] = useState(() => hasBackupRestoreSafetyCopy(ownerUid));
+  useEffect(() => {
+    const refreshRestoreState = () => {
+      setRestoreBusy(isBackupRestoreInProgress());
+      setHasRestoreSafetyBackup(hasBackupRestoreSafetyCopy(ownerUidRef.current));
+    };
+    window.addEventListener(BACKUP_RESTORE_STATE_EVENT, refreshRestoreState);
+    refreshRestoreState();
+    return () => window.removeEventListener(BACKUP_RESTORE_STATE_EVENT, refreshRestoreState);
+  }, [ownerUid]);
   const [activeTab, setActiveTab] = usePersistentState<NavTab>('inkbound_active_tab', 'home');
   const [isDarkMode, setIsDarkMode] = useState(() => {
     const savedTheme = readRuntimeValue(THEME_STORAGE_KEY);
@@ -339,13 +362,17 @@ export default function App() {
   }, [books]);
 
   useEffect(() => {
+    if (isBackupRestoreInProgress()) return;
     document.documentElement.classList.toggle('dark', isDarkMode);
     document.documentElement.dataset.theme = isDarkMode ? 'dark' : 'light';
     writeRuntimeValue(THEME_STORAGE_KEY, isDarkMode ? 'dark' : 'light');
-  }, [isDarkMode]);
+  }, [isDarkMode, restoreBusy]);
 
   useEffect(() => {
     const handleLargeStorageWriteFailure = (event: Event) => {
+      // The restore transaction owns rollback; exposing an intermediate version
+      // here would turn a failed multi-key save into a mixed in-memory library.
+      if (isBackupRestoreInProgress()) return;
       const key = (event as CustomEvent<{ key?: string }>).detail?.key;
       if (key !== BOOKS_STORAGE_KEY) return;
       const restoredBooks = readStoredCollection<UserBookRecord[]>(BOOKS_STORAGE_KEY, LEGACY_BOOKS_STORAGE_KEY, booksRef.current);
@@ -365,6 +392,18 @@ export default function App() {
     const refreshCanonicalCollections = (event: Event) => {
       const detail = (event as CustomEvent<CloudDataUpdatedDetail>).detail;
       const keys = detail?.keys ?? [];
+      if (isBackupRestoreInProgress() && detail?.source !== 'backup-restore') return;
+
+      if (detail?.source === 'backup-restore') {
+        const restoredBooks = readStoredCollection<UserBookRecord[]>(BOOKS_STORAGE_KEY, LEGACY_BOOKS_STORAGE_KEY, []);
+        const restoredSessions = readStoredCollection<ReadingSession[]>(SESSIONS_STORAGE_KEY, LEGACY_SESSIONS_STORAGE_KEY, []);
+        booksRef.current = restoredBooks;
+        sessionsRef.current = restoredSessions;
+        setBooks(restoredBooks);
+        setSessions(restoredSessions);
+        setIsDarkMode(readRuntimeValue(THEME_STORAGE_KEY) !== 'light');
+        return;
+      }
 
       let nextBooks = booksRef.current;
       let nextSessions = sessionsRef.current;
@@ -405,6 +444,7 @@ export default function App() {
     options?: { deletedBookIds?: string[] },
   ): UserBookRecord[] => {
     const current = booksRef.current;
+    if (isBackupRestoreInProgress()) return current;
     const next = typeof update === 'function' ? update(current) : update;
     if (!replaceCanonicalLibrary(next, options)) {
       console.error('[Inkbound persistence] Canonical library write failed; keeping the previous in-memory library.', {
@@ -427,6 +467,7 @@ export default function App() {
     options?: { deletedSessionIds?: string[] },
   ): ReadingSession[] => {
     const current = sessionsRef.current;
+    if (isBackupRestoreInProgress()) return current;
     const next = typeof update === 'function' ? update(current) : update;
     if (!replaceCanonicalSessions(next, options)) {
       console.error('[Inkbound persistence] Canonical session write failed; keeping the previous in-memory sessions.', {
@@ -463,6 +504,8 @@ export default function App() {
   };
 
   const processImportEnrichmentQueue = async (foregroundTargetBookIds?: string[]) => {
+    if (isBackupRestoreInProgress()) return;
+    const startingRunId = importQueueRunId;
     const forceRetry = Boolean(foregroundTargetBookIds?.length);
     if (forceRetry) {
       const requestedCount = foregroundTargetBookIds!.length;
@@ -472,6 +515,7 @@ export default function App() {
         const lockAge = importQueueProcessingStartedAt ? Date.now() - importQueueProcessingStartedAt : IMPORT_QUEUE_LOCK_LEASE_MS + 1;
         if (lockAge > IMPORT_QUEUE_LOCK_LEASE_MS) { importQueueRunId += 1; isImportQueueProcessing = false; importQueueProcessingStartedAt = 0; break; }
         await new Promise<void>((resolve) => window.setTimeout(resolve, 100));
+        if (isBackupRestoreInProgress() || startingRunId !== importQueueRunId) return;
       }
       foregroundImportRetryPending = false;
     } else if (isImportQueueProcessing || foregroundImportRetryPending) return;
@@ -482,7 +526,8 @@ export default function App() {
     }
     if (!forceRetry && isImportEnrichmentPaused()) return;
 
-    const initialQueue = readImportEnrichmentQueue();
+    const protectedIds = new Set(booksRef.current.filter((book) => book.backupRestoredAt).map((book) => book.id));
+    const initialQueue = readImportEnrichmentQueue().filter((item) => !protectedIds.has(item.targetBookId));
     if (initialQueue.length === 0) {
       if (forceRetry) writeImportEnrichmentRetryProgress({ status: 'complete', completed: 0, total: 0, matched: 0, covers: 0, summaries: 0, message: 'There are no missing book details left in the retry queue.', updatedAt: new Date().toISOString() });
       return;
@@ -554,7 +599,12 @@ export default function App() {
   };
 
   useEffect(() => {
-    const repairedQueue = buildRepairQueueItems(books, readImportEnrichmentQueue());
+    if (isBackupRestoreInProgress()) return;
+    const restoredIds = new Set(books.filter((book) => book.backupRestoredAt).map((book) => book.id));
+    const repairedQueue = buildRepairQueueItems(
+      books.filter((book) => !book.backupRestoredAt),
+      readImportEnrichmentQueue().filter((item) => !restoredIds.has(item.targetBookId)),
+    );
     writeImportEnrichmentQueue(repairedQueue);
     if (!isTimerOpen) void processImportEnrichmentQueue();
   }, [books, isTimerOpen]);
@@ -681,40 +731,15 @@ export default function App() {
   const handleUpdatePriority = (bookId: string, priority: Priority) => commitCanonicalBooks((current) => current.map((book) => (book.id === bookId ? { ...book, priority } : book)));
 
   const handleApplyBatchChanges = (changes: BatchEditChanges) => {
-    setPreviousBooksState(books); setPreviousSessionsState(null); const today = localDateKey();
-    commitCanonicalBooks((current) => current.map((book) => {
-      if (!selectedBookIds.includes(book.id)) return book;
-      let updatedBook: UserBookRecord = { ...book };
-      if (changes.format) updatedBook.editions = updatedBook.editions.map((edition) => edition.id === updatedBook.activeEditionId ? { ...edition, format: changes.format! } : edition);
-      // A metadata edit must not replay an existing reading-status transition.
-      const statusChanged = changes.status !== undefined && (
-        changes.status !== book.status ||
-        (changes.status === 'custom' && changes.customReadingStatusId !== book.customReadingStatusId)
-      );
-      if (changes.status && (statusChanged || (changes.status === 'finished' && typeof changes.dateFinished === 'string'))) {
-        updatedBook = changes.status === 'custom' && changes.customReadingStatusId
-          ? withCustomReadingStatus(updatedBook, changes.customReadingStatusId)
-          : withReadingStatus(updatedBook, changes.status, typeof changes.dateFinished === 'string' && changes.status === 'finished' ? changes.dateFinished : today);
-      }
-      if (changes.ownership) {
-        updatedBook = withBookOwnership(
-          updatedBook,
-          changes.ownership,
-          changes.ownership === 'custom' ? changes.customOwnershipCategoryId ?? undefined : undefined,
-        );
-      }
-      if (changes.priority) updatedBook.priority = changes.priority;
-      if (changes.rating !== undefined) updatedBook.rating = changes.rating ?? undefined;
-      if (changes.spiceLevel !== undefined) updatedBook.spiceLevel = changes.spiceLevel ?? undefined;
-      if (changes.dateStarted !== undefined) updatedBook.dateStarted = changes.dateStarted ?? undefined;
-      if (changes.dateFinished !== undefined) updatedBook.dateFinished = updatedBook.status === 'finished' ? changes.dateFinished ?? undefined : undefined;
-      if (changes.addTag && !updatedBook.privateTags.includes(changes.addTag)) updatedBook.privateTags = [...updatedBook.privateTags, changes.addTag];
-      if (changes.removeTag) updatedBook.privateTags = updatedBook.privateTags.filter((tag) => tag.toLowerCase() !== changes.removeTag!.toLowerCase());
-      if (changes.addCollection && !updatedBook.collections.includes(changes.addCollection)) updatedBook.collections = [...updatedBook.collections, changes.addCollection];
-      if (changes.removeCollection) updatedBook.collections = updatedBook.collections.filter((collection) => collection.toLowerCase() !== changes.removeCollection!.toLowerCase());
-      return updatedBook;
-    }));
-    const count = selectedBookIds.length; setSelectedBookIds([]); setIsBatchEditOpen(false); showToast(`Applied batch changes to ${count} books.`);
+    const previous = booksRef.current;
+    const next = applyBatchLibraryChanges(previous, selectedBookIds, changes);
+    if (commitCanonicalBooks(next) !== next) return;
+    setPreviousBooksState(previous);
+    setPreviousSessionsState(null);
+    const count = selectedBookIds.length;
+    setSelectedBookIds([]);
+    setIsBatchEditOpen(false);
+    showToast(`Applied batch changes to ${count} books.`);
   };
 
   const handleDeleteSelected = () => { const selectedIds = new Set(selectedBookIds); const count = selectedBookIds.length; const deletedSessionIds = sessionsRef.current.filter((session) => selectedIds.has(session.bookId)).map((session) => session.id); const nextBooks = booksRef.current.filter((book) => !selectedIds.has(book.id)); const nextSessions = sessionsRef.current.filter((session) => !selectedIds.has(session.bookId)); const previousBooks = booksRef.current; const previousSessions = sessionsRef.current; if (commitCanonicalBooks(nextBooks, { deletedBookIds: selectedBookIds }) !== nextBooks) return; if (commitCanonicalSessions(nextSessions, { deletedSessionIds }) !== nextSessions) return; setPreviousBooksState(previousBooks); setPreviousSessionsState(previousSessions); setSelectedBookIds([]); setIsBatchEditOpen(false); showToast(`Deleted ${count} books and their reading sessions.`); };
@@ -840,9 +865,69 @@ export default function App() {
   };
 
   const handleResetData = () => { const emptyBooks: UserBookRecord[] = []; const emptySessions: ReadingSession[] = []; if (commitCanonicalBooks(emptyBooks, { deletedBookIds: booksRef.current.map((book) => book.id) }) !== emptyBooks) return; if (commitCanonicalSessions(emptySessions, { deletedSessionIds: sessionsRef.current.map((session) => session.id) }) !== emptySessions) return; setPreviousBooksState(null); setPreviousSessionsState(null); setSelectedBookForDetails(null); setSelectedBookIds([]); removeRuntimeValue(LEGACY_BOOKS_STORAGE_KEY); removeRuntimeValue(LEGACY_SESSIONS_STORAGE_KEY); removeRuntimeValue(DAYTIME_MAINTENANCE_KEY); writeImportEnrichmentQueue([]); /* Import audit remains durable across library resets. */ writeImportEnrichmentRetryProgress(null); setImportEnrichmentPaused(false); showToast('Cleared books and reading sessions. Your import audit history was preserved.'); };
+  const handleRestoreBackup = async (backup: ValidatedInkboundBackup, mode: BackupRestoreMode) => {
+    const reviewedBooks = books;
+    const reviewedSessions = sessions;
+    const reviewedOwner = ownerUid;
+    const assertCurrent = () => {
+      if (!isAuthReady || ownerUidRef.current !== reviewedOwner
+        || (auth?.currentUser?.uid ?? null) !== reviewedOwner) {
+        throw new Error('Your account changed. Choose the backup again before restoring.');
+      }
+      if (booksRef.current !== reviewedBooks || sessionsRef.current !== reviewedSessions) {
+        throw new Error('Your library changed. Review the updated restore preview before continuing.');
+      }
+      if (isReadingTimerOpen()) throw new Error('Finish or close the active reading timer before restoring a backup.');
+    };
+    assertCurrent();
+    if (accountStatus === 'working') throw new Error('Wait for the current account action to finish before restoring a backup.');
+    // Invalidate every pending metadata request before the storage guard starts.
+    // Results from the superseded library may finish, but cannot write back.
+    importQueueRunId += 1;
+    isImportQueueProcessing = false;
+    importQueueProcessingStartedAt = 0;
+    foregroundImportRetryPending = false;
+    try {
+      const restored = await restoreInkboundBackup({
+        backup, mode, currentBooks: reviewedBooks, currentSessions: reviewedSessions,
+        ownerUid: reviewedOwner, assertCurrent,
+      });
+      booksRef.current = restored.books;
+      sessionsRef.current = restored.sessions;
+      setBooks(restored.books);
+      setSessions(restored.sessions);
+      setIsDarkMode(restored.theme === 'dark');
+      setPreviousBooksState(null);
+      setPreviousSessionsState(null);
+      setSelectedBookIds([]);
+      setSelectedBookForDetails(null);
+      setIsBatchEditOpen(false);
+      setIsAddBookOpen(false);
+      setProgressActivityPrompt(null);
+      setSessionMilestone(null);
+      setToastMessage(null);
+      setHasRestoreSafetyBackup(hasBackupRestoreSafetyCopy(reviewedOwner));
+    } catch (error) {
+      if (error instanceof RuntimeStorageRecoveryRequiredError) {
+        setRestoreRecoveryError('Inkbound needs to recover an interrupted save. Restart to finish recovery before making more changes. Your safety backup is preserved.');
+      }
+      throw error;
+    }
+  };
+  const restoreBlockedReason = !isAuthReady
+    ? 'Wait for your account to finish opening before restoring a backup.'
+    : accountStatus === 'working'
+      ? 'Wait for the current account action to finish before restoring a backup.'
+      : isTimerOpen
+      ? 'Finish or close the active reading timer before restoring a backup.'
+      : ownerUid && readRuntimeValue(SYNC_STORAGE_KEYS.hydrationRequiredOwnerUid) === ownerUid
+        ? 'Wait for this account library to finish opening, then review your backup.'
+        : undefined;
   const currentSelectedBook = selectedBookForDetails ? books.find((book) => book.id === selectedBookForDetails.id) ?? selectedBookForDetails : null;
 
   return (
+    <>
+    <div inert={restoreBusy ? true : undefined} aria-hidden={restoreBusy || undefined}>
     <ResponsiveShell navigation={<Navbar activeTab={activeTab} setActiveTab={setActiveTab} books={books} onSelectBook={setSelectedBookForDetails} onOpenAddBook={() => setIsAddBookOpen(true)} onOpenTimer={() => openTimer()} isDarkMode={isDarkMode} setIsDarkMode={setIsDarkMode} />}>
       <ReadingWidgetSyncBridge books={books} sessions={sessions} onOpenTimer={openTimer} />
       <main className="inkbound-main-content"><ResponsiveContainer width="wide">
@@ -851,7 +936,7 @@ export default function App() {
         {activeTab === 'duplicates' && <DuplicateManagerScreen books={books} onMergeGroup={handleMergeDuplicateGroup} onSelectBook={setSelectedBookForDetails} onUpdateBook={handleUpdateBook} />}
         {activeTab === 'tbr' && <TBRScreen books={books} onSelectBook={setSelectedBookForDetails} onUpdateStatus={handleUpdateStatus} onUpdatePriority={handleUpdatePriority} />}
         {activeTab === 'sessions' && <div className="space-y-8"><ReadingActivityOverview books={books} sessions={sessions} onSelectBook={setSelectedBookForDetails} onUpdateBook={handleUpdateBook} /><ReadingSessionsScreen books={books} sessions={sessions} onOpenTimer={openTimer} onSelectBook={setSelectedBookForDetails} onSaveManualSession={handleSaveManualSession} onSaveManualSessions={handleSaveManualSessions} onUpdateSession={handleUpdateSession} onDeleteSession={handleDeleteSession} /></div>}
-        {activeTab === 'challenges' && <ReadingChallengesScreen books={books} sessions={sessions} />}{activeTab === 'achievements' && <AchievementsScreen books={books} sessions={sessions} />}{activeTab === 'collections' && <CollectionsScreen books={books} onUpdateBook={handleUpdateBook} onSelectBook={setSelectedBookForDetails} />}{activeTab === 'import-history' && <ImportHistoryScreen books={books} onResumeEnrichment={() => void processImportEnrichmentQueue()} onRetryEnrichment={(targetBookIds) => processImportEnrichmentQueue(targetBookIds)} />}{activeTab === 'timeline' && <ReadingTimelineScreen books={books} sessions={sessions} onSelectBook={setSelectedBookForDetails} />}{activeTab === 'memories' && <ReadingMemoriesScreen books={books} sessions={sessions} onSelectBook={setSelectedBookForDetails} />}{activeTab === 'time-capsules' && <ReadingTimeCapsulesScreen books={books} onSelectBook={setSelectedBookForDetails} />}{activeTab === 'photo-memories' && <PhotoMemoriesScreen books={books} onSelectBook={setSelectedBookForDetails} />}{activeTab === 'bookshelf-time' && <BookshelfThroughTimeScreen books={books} sessions={sessions} onSelectBook={setSelectedBookForDetails} />}{activeTab === 'my-dragon' && <MyDragonScreen books={books} sessions={sessions} />}{activeTab === 'personality' && <ReaderPersonalityScreen books={books} sessions={sessions} />}{activeTab === 'insights' && <ReadingInsightsScreen books={books} sessions={sessions} />}{activeTab === 'studio' && <InkboundStudioScreen books={books} sessions={sessions} />}{activeTab === 'wrapped' && <MonthlyWrappedScreen books={books} sessions={sessions} />}{activeTab === 'yearbook' && <YearInBooksScreen books={books} sessions={sessions} onSelectBook={setSelectedBookForDetails} />}{activeTab === 'stats' && <StatisticsScreen books={books} sessions={sessions} />}{activeTab === 'import' && <ImportCenterScreen books={books} onExecuteImport={handleExecuteImport} onUndoLastImport={handleUndoLastBatch} onRetryEnrichment={(targetBookIds) => processImportEnrichmentQueue(targetBookIds)} />}{activeTab === 'settings' && <SettingsScreen books={books} sessions={sessions} isDarkMode={isDarkMode} setIsDarkMode={setIsDarkMode} onResetData={handleResetData} />}{activeTab === 'profile' && <ProfileScreen books={books} sessions={sessions} />}{activeTab === 'admin' && <AdminScreen />}
+        {activeTab === 'challenges' && <ReadingChallengesScreen books={books} sessions={sessions} />}{activeTab === 'achievements' && <AchievementsScreen books={books} sessions={sessions} />}{activeTab === 'collections' && <CollectionsScreen books={books} onUpdateBook={handleUpdateBook} onSelectBook={setSelectedBookForDetails} />}{activeTab === 'import-history' && <ImportHistoryScreen books={books} onResumeEnrichment={() => void processImportEnrichmentQueue()} onRetryEnrichment={(targetBookIds) => processImportEnrichmentQueue(targetBookIds)} />}{activeTab === 'timeline' && <ReadingTimelineScreen books={books} sessions={sessions} onSelectBook={setSelectedBookForDetails} />}{activeTab === 'memories' && <ReadingMemoriesScreen books={books} sessions={sessions} onSelectBook={setSelectedBookForDetails} />}{activeTab === 'time-capsules' && <ReadingTimeCapsulesScreen books={books} onSelectBook={setSelectedBookForDetails} />}{activeTab === 'photo-memories' && <PhotoMemoriesScreen books={books} onSelectBook={setSelectedBookForDetails} />}{activeTab === 'bookshelf-time' && <BookshelfThroughTimeScreen books={books} sessions={sessions} onSelectBook={setSelectedBookForDetails} />}{activeTab === 'my-dragon' && <MyDragonScreen books={books} sessions={sessions} />}{activeTab === 'personality' && <ReaderPersonalityScreen books={books} sessions={sessions} />}{activeTab === 'insights' && <ReadingInsightsScreen books={books} sessions={sessions} />}{activeTab === 'studio' && <InkboundStudioScreen books={books} sessions={sessions} />}{activeTab === 'wrapped' && <MonthlyWrappedScreen books={books} sessions={sessions} />}{activeTab === 'yearbook' && <YearInBooksScreen books={books} sessions={sessions} onSelectBook={setSelectedBookForDetails} />}{activeTab === 'stats' && <StatisticsScreen books={books} sessions={sessions} />}{activeTab === 'import' && <ImportCenterScreen books={books} onExecuteImport={handleExecuteImport} onUndoLastImport={handleUndoLastBatch} onRetryEnrichment={(targetBookIds) => processImportEnrichmentQueue(targetBookIds)} />}{activeTab === 'settings' && <SettingsScreen books={books} sessions={sessions} isDarkMode={isDarkMode} setIsDarkMode={setIsDarkMode} onResetData={handleResetData} onRestoreBackup={handleRestoreBackup} onDownloadRestoreSafetyBackup={() => downloadBackupRestoreSafetyCopy(ownerUid)} hasRestoreSafetyBackup={hasRestoreSafetyBackup} restoreBlockedReason={restoreBlockedReason} />}{activeTab === 'profile' && <ProfileScreen books={books} sessions={sessions} />}{activeTab === 'admin' && <AdminScreen />}
       </ResponsiveContainer></main>
       {currentSelectedBook && <BookDetailsModal libraryBooks={books} book={currentSelectedBook} sessions={sessions} onClose={() => setSelectedBookForDetails(null)} onViewSeries={(book) => { openLibrarySeriesForBook(book.id); setActiveTab('library'); setSelectedBookForDetails(null); }} onUpdateBook={handleUpdateBook} onCorrectProgress={handleCorrectBookProgress} onDeleteBook={handleDeleteBook} onStartSession={(book) => { setSelectedBookForDetails(null); openTimer(book.id); }} onSaveManualSession={handleSaveManualSession} onSaveManualSessions={handleSaveManualSessions} onUpdateSession={handleUpdateSession} onDeleteSession={handleDeleteSession} />}
       {isBatchEditOpen && <BatchEditModal selectedBookIds={selectedBookIds} books={books} onClose={() => setIsBatchEditOpen(false)} onApplyBatchChanges={handleApplyBatchChanges} onDeleteSelected={handleDeleteSelected} onUndoLastBatch={handleUndoLastBatch} />}
@@ -861,5 +946,14 @@ export default function App() {
       {sessionMilestone && <div className="fixed bottom-24 left-1/2 z-[150] w-[min(92vw,560px)] -translate-x-1/2 rounded-2xl border border-[#c5a059]/45 bg-[#1c0f24]/95 p-4 text-[#f4efe6] shadow-2xl backdrop-blur"><div className="flex items-center justify-between gap-4"><div className="flex items-center gap-2"><Flame className="h-5 w-5 text-[#e5c158]" /><div><p className="text-xs font-bold uppercase tracking-wider text-stone-400">Reading streak</p><p className="font-serif text-xl font-bold">{sessionMilestone.streak} day{sessionMilestone.streak === 1 ? '' : 's'}</p></div></div><div className="flex items-center gap-2 text-right"><Target className="h-5 w-5 text-[#e5c158]" /><div><p className="text-xs font-bold uppercase tracking-wider text-stone-400">Today</p><p className="font-serif text-xl font-bold">{sessionMilestone.dailyValue} / {sessionMilestone.dailyGoal} {sessionMilestone.unit}</p><p className="text-xs text-stone-400">{sessionMilestone.dailyValue >= sessionMilestone.dailyGoal ? 'Goal reached!' : `${sessionMilestone.dailyGoal - sessionMilestone.dailyValue} ${sessionMilestone.unit} to go.`} · {sessionMilestone.activityCount} recorded activit{sessionMilestone.activityCount === 1 ? 'y' : 'ies'}</p></div></div></div></div>}
       {toastMessage && <div className="inkbound-toast" role="status"><Check className="h-4 w-4 text-[var(--ink-gold)]" /><span>{toastMessage}</span>{previousBooksState && <button type="button" onClick={handleUndoLastBatch}><RotateCcw className="h-3 w-3" /> Undo</button>}</div>}
     </ResponsiveShell>
+    </div>
+    {restoreBusy && <div className="fixed inset-0 z-[500] grid place-items-center bg-black/75 p-6 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="backup-restore-progress-title">
+      <section className="w-full max-w-md rounded-2xl border border-[var(--ink-border)] bg-[var(--ink-surface)] p-6 text-[var(--ink-ivory)] shadow-2xl">
+        <h2 id="backup-restore-progress-title" className="font-serif text-2xl">{restoreRecoveryError ? 'Recover your saved library' : 'Restoring your backup'}</h2>
+        <p className="mt-3 text-sm leading-6" role="status">{restoreRecoveryError ?? 'Saving your safety backup and restoring your library. Keep Inkbound open until this finishes.'}</p>
+        {restoreRecoveryError && <button type="button" autoFocus className="quiet-shelf-primary-action mt-5 min-h-11 justify-center" onClick={() => window.location.reload()}>Restart Inkbound</button>}
+      </section>
+    </div>}
+    </>
   );
 }

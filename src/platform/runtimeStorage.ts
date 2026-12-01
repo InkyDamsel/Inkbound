@@ -1,4 +1,4 @@
-import { getLargeBrowserStorageKeys } from './largeBrowserStorage';
+import { flushLargeBrowserStorage, getLargeBrowserStorageKeys } from './largeBrowserStorage';
 import { removeRuntimeMediaByPrefix } from './runtimeMediaStorage';
 
 export interface RuntimeStorageAdapter {
@@ -6,6 +6,8 @@ export interface RuntimeStorageAdapter {
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
   getAllKeys(): string[];
+  /** Resolve only when pending writes have reached durable storage. */
+  flush?(): Promise<void>;
 }
 
 export const INKBOUND_RUNTIME_STORAGE_REFRESH_EVENT = 'inkbound:runtime-storage-refresh';
@@ -168,43 +170,164 @@ export function removeRuntimeValuesByPrefix(prefix: string): number {
   return removed;
 }
 
-/** Apply a prepared batch before publishing mutation events. Roll back synchronous
- * adapter failures; this is not a durable transaction across process termination. */
-export function writeRuntimeJsonBatch(entries: readonly {
+export const RUNTIME_STORAGE_JOURNAL_KEY = 'inkbound_backup_restore_journal_v1';
+
+export interface RuntimeStorageBatchEntry {
+  key: string;
+  /** Raw storage representation; null is an explicitly requested removal. */
+  value: string | null;
+  explicitDeleteIds?: string[];
+}
+
+interface RuntimeStorageJournal {
+  version: 1;
+  phase: 'prepared' | 'committed';
+  entries: Array<RuntimeStorageBatchEntry & { previous: string | null }>;
+}
+
+export class RuntimeStorageRecoveryRequiredError extends Error {
+  constructor() {
+    super('Inkbound could not finish recovering the previous library. Close and reopen the app to retry recovery. Your safety backup has been preserved.');
+    this.name = 'RuntimeStorageRecoveryRequiredError';
+  }
+}
+
+export async function flushRuntimeStorage(): Promise<void> {
+  if (activeStorageAdapter.flush) await activeStorageAdapter.flush();
+  else await flushLargeBrowserStorage();
+}
+
+function setRawVerified(adapter: RuntimeStorageAdapter, key: string, value: string | null) {
+  if (value === null) adapter.removeItem(key);
+  else adapter.setItem(key, value);
+  if (adapter.getItem(key) !== value) throw new Error('Inkbound could not verify a saved backup value.');
+}
+
+function readStorageJournal(adapter: RuntimeStorageAdapter): RuntimeStorageJournal | null {
+  const raw = adapter.getItem(RUNTIME_STORAGE_JOURNAL_KEY);
+  if (raw === null) return null;
+  const journal = JSON.parse(raw) as RuntimeStorageJournal;
+  if (journal?.version !== 1 || !['prepared', 'committed'].includes(journal.phase)
+    || !Array.isArray(journal.entries) || journal.entries.some((entry) => !entry
+      || typeof entry.key !== 'string' || !entry.key.startsWith('inkbound_')
+      || entry.key === RUNTIME_STORAGE_JOURNAL_KEY
+      || (entry.previous !== null && typeof entry.previous !== 'string')
+      || (entry.value !== null && typeof entry.value !== 'string'))
+    || new Set(journal.entries.map((entry) => entry.key)).size !== journal.entries.length) {
+    throw new RuntimeStorageRecoveryRequiredError();
+  }
+  return journal;
+}
+
+async function clearStorageJournal(adapter: RuntimeStorageAdapter) {
+  setRawVerified(adapter, RUNTIME_STORAGE_JOURNAL_KEY, null);
+  await flushRuntimeStorage();
+}
+
+async function rollBackStorageJournal(adapter: RuntimeStorageAdapter, journal: RuntimeStorageJournal) {
+  // Attempt every entry even when one adapter operation fails. Keep the journal
+  // until the entire original state is durably restored, so startup can retry.
+  let failed = false;
+  for (const entry of [...journal.entries].reverse()) {
+    try { setRawVerified(adapter, entry.key, entry.previous); } catch { failed = true; }
+  }
+  try { await flushRuntimeStorage(); } catch { failed = true; }
+  if (journal.entries.some((entry) => adapter.getItem(entry.key) !== entry.previous)) failed = true;
+  if (failed) throw new RuntimeStorageRecoveryRequiredError();
+  await clearStorageJournal(adapter);
+}
+
+/** Run after storage hydration and before mounting App or any sync bridge. */
+export async function recoverRuntimeStorageBatch(): Promise<boolean> {
+  const adapter = getRuntimeStorage();
+  const journal = readStorageJournal(adapter);
+  if (!journal) return false;
+  if (journal.phase === 'prepared') await rollBackStorageJournal(adapter, journal);
+  else await clearStorageJournal(adapter);
+  return journal.phase === 'prepared';
+}
+
+/**
+ * One canonical multi-key mutation with a durable undo journal. No listener sees
+ * a success signal before both the records and the commit marker are durable.
+ * A process interruption before that marker rolls back on the next startup.
+ */
+export async function commitRuntimeStorageBatch(
+  entries: readonly RuntimeStorageBatchEntry[],
+  options: { notify?: boolean; verifyBeforeWrite?: () => void; verifyBeforeCommit?: () => void } = {},
+): Promise<void> {
+  const adapter = getRuntimeStorage();
+  if (adapter.getItem(RUNTIME_STORAGE_JOURNAL_KEY) !== null) {
+    throw new RuntimeStorageRecoveryRequiredError();
+  }
+  const keys = new Set<string>();
+  const prepared = entries.map((entry) => {
+    if (!entry.key.startsWith('inkbound_') || entry.key === RUNTIME_STORAGE_JOURNAL_KEY || keys.has(entry.key)) {
+      throw new Error('Invalid or repeated backup storage key.');
+    }
+    keys.add(entry.key);
+    return { ...entry, previous: adapter.getItem(entry.key) };
+  }).filter((entry) => entry.previous !== entry.value);
+  if (!prepared.length) return;
+  const journal: RuntimeStorageJournal = { version: 1, phase: 'prepared', entries: prepared };
+  let journalPrepared = false;
+  let canonicalWritesStarted = false;
+  let commitMarkerAttempted = false;
+  try {
+    setRawVerified(adapter, RUNTIME_STORAGE_JOURNAL_KEY, JSON.stringify(journal));
+    await flushRuntimeStorage();
+    journalPrepared = true;
+    options.verifyBeforeWrite?.();
+    canonicalWritesStarted = true;
+    for (const entry of prepared) setRawVerified(adapter, entry.key, entry.value);
+    await flushRuntimeStorage();
+    for (const entry of prepared) {
+      if (adapter.getItem(entry.key) !== entry.value) throw new Error('Backup save verification failed.');
+    }
+    options.verifyBeforeCommit?.();
+    commitMarkerAttempted = true;
+    setRawVerified(adapter, RUNTIME_STORAGE_JOURNAL_KEY, JSON.stringify({ ...journal, phase: 'committed' }));
+    await flushRuntimeStorage();
+    options.verifyBeforeCommit?.();
+  } catch (error) {
+    if (commitMarkerAttempted) {
+      // The adapter may have persisted 'committed' before its flush failed.
+      // Re-arm recovery durably BEFORE rolling back any canonical entry.
+      try {
+        setRawVerified(adapter, RUNTIME_STORAGE_JOURNAL_KEY, JSON.stringify(journal));
+        await flushRuntimeStorage();
+      } catch { throw new RuntimeStorageRecoveryRequiredError(); }
+    }
+    if (journalPrepared && canonicalWritesStarted) await rollBackStorageJournal(adapter, journal);
+    else {
+      // No canonical entries have been touched. A failed journal save cannot
+      // authorize a restore; cleanup is best effort and startup remains gated.
+      try { await clearStorageJournal(adapter); } catch { throw new RuntimeStorageRecoveryRequiredError(); }
+    }
+    throw error;
+  }
+  // A committed marker is sufficient for crash recovery. Cleanup failure must
+  // never roll back a successfully committed restore or report it as partial.
+  try { await clearStorageJournal(adapter); } catch (error) {
+    console.warn('[Inkbound persistence] Committed restore journal cleanup will retry on startup.', error);
+  }
+  if (options.notify !== false) {
+    for (const entry of prepared) {
+      notifyLocalRuntimeMutation(entry.key, true, entry.explicitDeleteIds);
+      notifyRuntimeStorageChanged(entry.key);
+    }
+  }
+}
+
+export async function writeRuntimeJsonBatch(entries: readonly {
   key: string;
   value: unknown;
   explicitDeleteIds?: string[];
-}[]): void {
-  const adapter = getRuntimeStorage();
-  const keys = new Set<string>();
-  const prepared = entries.map(entry => {
-    if (keys.has(entry.key)) throw new Error('Duplicate restore storage key.');
-    keys.add(entry.key);
-    const serialized = JSON.stringify(entry.value);
-    if (serialized === undefined) throw new Error('Invalid restore value.');
-    return { ...entry, serialized, previous: adapter.getItem(entry.key) };
-  }).filter(entry => entry.previous !== entry.serialized);
-  const attempted: typeof prepared = [];
-  try {
-    for (const entry of prepared) {
-      attempted.push(entry);
-      adapter.setItem(entry.key, entry.serialized);
-      if (adapter.getItem(entry.key) !== entry.serialized) throw new Error('Restore write verification failed.');
-    }
-  } catch (error) {
-    const failures: string[] = [];
-    for (const entry of attempted.reverse()) {
-      try {
-        if (entry.previous === null) adapter.removeItem(entry.key);
-        else adapter.setItem(entry.key, entry.previous);
-        if (adapter.getItem(entry.key) !== entry.previous) failures.push(entry.key);
-      } catch { failures.push(entry.key); }
-    }
-    if (failures.length) throw new Error('Restore rollback failed for: ' + failures.join(', '));
-    throw error;
-  }
-  for (const entry of prepared) {
-    notifyLocalRuntimeMutation(entry.key, true, entry.explicitDeleteIds);
-    notifyRuntimeStorageChanged(entry.key);
-  }
+}[]): Promise<void> {
+  await commitRuntimeStorageBatch(entries.map((entry) => {
+    const value = JSON.stringify(entry.value);
+    if (value === undefined) throw new Error('Invalid backup value.');
+    return { ...entry, value };
+  }));
 }
+

@@ -1,4 +1,4 @@
-import { PropsWithChildren, StrictMode, useEffect, useState, useSyncExternalStore } from 'react';
+import { Fragment, PropsWithChildren, StrictMode, useEffect, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { AppErrorBoundary } from './components/AppErrorBoundary.tsx';
@@ -25,6 +25,8 @@ import { ReadOnlyCloudHydrationBridge } from './features/sync/ReadOnlyCloudHydra
 import { SessionEvidenceRecoveryBridge } from './features/sync/SessionEvidenceRecoveryBridge.tsx';
 import { isolateDevelopmentBrowserStorage } from './features/sync/runtimeStorageIsolation.ts';
 import { ThemePersistenceBridge } from './features/sync/ThemePersistenceBridge.tsx';
+import { BACKUP_RESTORE_STATE_EVENT, getBackupRestoreRevision, isBackupRestoreInProgress } from './features/sync/backupRestoreSync.ts';
+import { recoverRuntimeStorageBatch } from './platform/runtimeStorage.ts';
 import { BreakpointProvider } from './layout/responsive/BreakpointProvider.tsx';
 import {
   hydrateDeferredLargeBrowserStorage,
@@ -176,6 +178,23 @@ const BrowserStorageHydrationGate = ({ children }: PropsWithChildren) => {
   return ready ? <>{children}</> : null;
 };
 
+const BackupRestoreSyncGate = ({ children }: PropsWithChildren) => {
+  const [restoreState, setRestoreState] = useState(() => ({
+    restoring: isBackupRestoreInProgress(), revision: getBackupRestoreRevision(),
+  }));
+  useEffect(() => {
+    const refresh = () => setRestoreState({
+      restoring: isBackupRestoreInProgress(), revision: getBackupRestoreRevision(),
+    });
+    window.addEventListener(BACKUP_RESTORE_STATE_EVENT, refresh);
+    refresh();
+    return () => window.removeEventListener(BACKUP_RESTORE_STATE_EVENT, refresh);
+  }, []);
+  // React can batch a very fast start/failure into one render. The generation
+  // key still remounts fenced effects even when the busy render was skipped.
+  return restoreState.restoring ? null : <Fragment key={restoreState.revision}>{children}</Fragment>;
+};
+
 const InkboundApplication = () => (
   <BreakpointProvider>
     <NativeRuntimeGate>
@@ -184,6 +203,7 @@ const InkboundApplication = () => (
           <AuthSessionGate>
             <SecurityBootstrap />
             <BrowserStorageHydrationGate>
+              <BackupRestoreSyncGate>
               <LibrarySyncCheckpointBridge />
               <AdaptiveCloudPersistenceBridge />
               <CloudServerRefreshBridge />
@@ -198,8 +218,9 @@ const InkboundApplication = () => (
               <PhotoMemoryAutoSyncBridge />
               <LegacyBookCoverMigrationBridge />
               <CanonicalLibraryNormalizationBridge />
+              <ThemePersistenceBridge />
+              </BackupRestoreSyncGate>
             </BrowserStorageHydrationGate>
-            <ThemePersistenceBridge />
             <CloudDataRefreshBoundary>
               <RecoverySafetyBridge />
               <App />
@@ -218,7 +239,6 @@ export async function mountApplication(rootElement: HTMLElement) {
   prepareLargeBrowserStorageForStartup();
 
   isolateDevelopmentBrowserStorage();
-  purgeUnverifiedLegacyImportMetadata();
 
   if (!isNativeRuntime()) {
     window.addEventListener('beforeunload', (event) => {
@@ -236,6 +256,25 @@ export async function mountApplication(rootElement: HTMLElement) {
   }
 
   const root = createRoot(rootElement);
+  root.render(<OpeningScreen message="Opening your saved library..." />);
+  try {
+    // Recover interrupted multi-key restores before App, migrations, or account
+    // sync can observe the saved working copy or write defaults over it.
+    await hydrateLargeBrowserStorage();
+    await recoverRuntimeStorageBatch();
+    await hydrateDeferredLargeBrowserStorage();
+    purgeUnverifiedLegacyImportMetadata();
+  } catch (error) {
+    console.error('[Inkbound persistence] Startup halted to protect existing library data.', error);
+    root.render(
+      <OpeningScreen
+        message="Saved library storage could not be opened. Inkbound has blocked changes to protect your books. Do not clear app data or reinstall. Try restarting the app."
+        actionLabel="Try Again"
+        onAction={() => window.location.reload()}
+      />,
+    );
+    return;
+  }
   root.render(
     <StrictMode>
       <AppErrorBoundary>
@@ -244,18 +283,4 @@ export async function mountApplication(rootElement: HTMLElement) {
     </StrictMode>,
   );
 
-  window.setTimeout(() => {
-    void hydrateLargeBrowserStorage()
-      .then(() => hydrateDeferredLargeBrowserStorage())
-      .catch((error) => {
-        console.error('[Inkbound persistence] Startup halted to protect existing library data.', error);
-        root.render(
-          <OpeningScreen
-            message="Saved library storage could not be opened. Inkbound has blocked changes to protect your books. Do not clear app data or reinstall. Try restarting the app."
-            actionLabel="Try Again"
-            onAction={() => window.location.reload()}
-          />,
-        );
-      });
-  }, 0);
 }

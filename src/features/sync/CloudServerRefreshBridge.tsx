@@ -1,3 +1,4 @@
+import { getBackupRestoreRevision, isCurrentBackupRestoreRevision } from './backupRestoreSync';
 import React, { useEffect, useRef } from 'react';
 import {
   collection,
@@ -15,6 +16,7 @@ import { db } from '../../lib/firebase';
 import { getRuntimeStorage } from '../../platform/runtimeStorage';
 import { canReportCloudLibraryHealthy } from './accountLibraryMigration';
 import { notifyCloudDataUpdated } from './cloudSyncEvents';
+import { shouldApplyRemoteTombstone } from './syncConflictPolicy';
 import {
   INKBOUND_FORCE_CLOUD_REFRESH_EVENT,
   publishCloudSyncHealth,
@@ -40,6 +42,14 @@ const REPAIR_UPLOAD_BATCH_SIZE = 100;
 
 interface CloudRecord<T> {
   data: T;
+  updatedAt?: { toMillis(): number };
+}
+
+interface RestoreTombstone {
+  kind?: string;
+  recordId?: string;
+  deletedAt?: { toMillis(): number };
+  backupRestoredAt?: string;
 }
 
 interface PendingSyncState {
@@ -105,6 +115,8 @@ export const CloudServerRefreshBridge: React.FC = () => {
 
     const uid = user.uid;
     let disposed = false;
+    const restoreRevision = getBackupRestoreRevision();
+    const isCurrent = () => !disposed && isCurrentBackupRestoreRevision(restoreRevision);
     const storage = getRuntimeStorage();
 
     // Older builds paused metadata enrichment as a module-load side effect. That
@@ -123,14 +135,15 @@ export const CloudServerRefreshBridge: React.FC = () => {
     });
 
     const repairIncompleteCloudLibrary = async (expected: number, uploaded: number) => {
-      if (expected <= 0 || uploaded >= expected) return uploaded;
+      if (!isCurrent() || expected <= 0 || uploaded >= expected) return uploaded;
 
       const localBooks = readJson<UserBookRecord[]>(BOOKS_KEY, []);
       if (localBooks.length < expected) return uploaded;
 
       const cloudSnapshot = await getDocs(collection(db!, 'users', uid, 'books'));
+      if (!isCurrent()) return uploaded;
       const cloudIds = new Set(cloudSnapshot.docs.map((item) => item.id));
-      const missingBooks = localBooks.filter((book) => book?.id && !cloudIds.has(book.id));
+      const missingBooks = localBooks.filter((book) => book?.id && !book.backupRestoredAt && !cloudIds.has(book.id));
       if (missingBooks.length === 0) return cloudSnapshot.size;
 
       publishCloudSyncHealth({
@@ -141,7 +154,7 @@ export const CloudServerRefreshBridge: React.FC = () => {
 
       const clientUpdatedAt = new Date().toISOString();
       for (let index = 0; index < missingBooks.length; index += REPAIR_UPLOAD_BATCH_SIZE) {
-        if (disposed) return uploaded;
+        if (!isCurrent()) return uploaded;
         const batch = missingBooks.slice(index, index + REPAIR_UPLOAD_BATCH_SIZE);
         const results = await Promise.allSettled(batch.map((book) => setDoc(
           doc(db!, 'users', uid, 'books', book.id),
@@ -152,6 +165,7 @@ export const CloudServerRefreshBridge: React.FC = () => {
           },
           { merge: true },
         )));
+        if (!isCurrent()) return uploaded;
 
         results.forEach((result) => {
           if (result.status === 'rejected') {
@@ -165,12 +179,16 @@ export const CloudServerRefreshBridge: React.FC = () => {
     };
 
     const verifyCloudLibraryComplete = async () => {
+      const invalidated = { complete: false, expected: 0, uploaded: 0 };
+      if (!isCurrent()) return invalidated;
       const manifestSnapshot = await getDoc(libraryManifestRef);
+      if (!isCurrent()) return invalidated;
       if (!manifestSnapshot.exists()) return { complete: true, expected: 0, uploaded: 0 };
 
       const manifest = manifestSnapshot.data() as LibrarySyncManifest;
       const expected = Math.max(0, manifest.expectedBookCount ?? 0);
       const countSnapshot = await getCountFromServer(collection(db!, 'users', uid, 'books'));
+      if (!isCurrent()) return invalidated;
       let uploaded = countSnapshot.data().count;
 
       // A shrinking library is only complete when the cloud count reaches the
@@ -192,6 +210,7 @@ export const CloudServerRefreshBridge: React.FC = () => {
       // is never replaced wholesale.
       if (!complete && uploaded < expected) {
         uploaded = await repairIncompleteCloudLibrary(expected, uploaded);
+        if (!isCurrent()) return invalidated;
         complete = expected === 0
           ? uploaded === 0
           : manifest.status === 'syncing'
@@ -220,7 +239,7 @@ export const CloudServerRefreshBridge: React.FC = () => {
     };
 
     const refreshFromServer = async () => {
-      if (running.current || disposed || !navigator.onLine) return;
+      if (running.current || !isCurrent() || !navigator.onLine) return;
       running.current = true;
       publishCloudSyncHealth({
         status: 'checking',
@@ -230,7 +249,7 @@ export const CloudServerRefreshBridge: React.FC = () => {
 
       try {
         const syncState = await verifyCloudLibraryComplete();
-        if (disposed) return;
+        if (!isCurrent()) return;
         if (!syncState.complete) {
           publishCloudSyncHealth({
             status: 'error',
@@ -240,20 +259,37 @@ export const CloudServerRefreshBridge: React.FC = () => {
           return;
         }
 
-        const [bookSnapshot, sessionSnapshot, profileSnapshot] = await Promise.all([
+        const [bookSnapshot, sessionSnapshot, profileSnapshot, tombstoneSnapshot] = await Promise.all([
           getDocs(collection(db!, 'users', uid, 'books')),
           getDocs(collection(db!, 'users', uid, 'sessions')),
           getDoc(doc(db!, 'users', uid, 'profile', 'current')),
+          getDocs(collection(db!, 'users', uid, 'syncTombstones')),
         ]);
-        if (disposed) return;
+        if (!isCurrent()) return;
 
         const pending = pendingState();
+        const tombstones = new Map(tombstoneSnapshot.docs.map((item) => {
+          const tombstone = item.data() as RestoreTombstone;
+          return [`${tombstone.kind}/${tombstone.recordId}`, tombstone] as const;
+        }));
+        const recordSurvives = <T extends { id: string; backupRestoredAt?: string }>(kind: string, record: CloudRecord<T>) => {
+          if (!record.data?.id) return false;
+          const tombstone = tombstones.get(`${kind}/${record.data.id}`);
+          return !tombstone || !shouldApplyRemoteTombstone({
+            tombstoneServerMillis: tombstone.deletedAt?.toMillis() ?? 0,
+            tombstoneBackupRestoredAt: tombstone.backupRestoredAt,
+            latestRecordServerMillis: record.updatedAt?.toMillis() ?? 0,
+            latestRecordBackupRestoredAt: record.data.backupRestoredAt,
+          });
+        };
         const serverBooks = bookSnapshot.docs
-          .map((item) => (item.data() as CloudRecord<UserBookRecord>).data)
-          .filter(Boolean);
+          .map((item) => item.data() as CloudRecord<UserBookRecord>)
+          .filter((record) => recordSurvives('books', record))
+          .map((record) => record.data);
         const serverSessions = sessionSnapshot.docs
-          .map((item) => (item.data() as CloudRecord<ReadingSession>).data)
-          .filter(Boolean);
+          .map((item) => item.data() as CloudRecord<ReadingSession>)
+          .filter((record) => recordSurvives('sessions', record))
+          .map((record) => record.data);
 
         if (syncState.expected > 0 && serverBooks.length < syncState.expected) {
           publishCloudSyncHealth({

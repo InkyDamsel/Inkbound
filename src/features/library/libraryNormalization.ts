@@ -15,6 +15,9 @@ import { inferSeriesHintFromTitle } from '../series/seriesLibrary';
  * here before any feature screen can see them.
  */
 export function normalizeLibraryRecord(book: UserBookRecord): UserBookRecord {
+  // Restore validates the snapshot without rewriting its reader-authored state.
+  // Do not replay migrations or infer progress against that explicit choice.
+  if (book.backupRestoredAt) return book;
   let normalized = reconcileFinishedBookProgress(book);
 
   const rating = normalizeBookRating(normalized.rating);

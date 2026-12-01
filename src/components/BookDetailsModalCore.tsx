@@ -6,7 +6,8 @@ import { FORMAT_OPTIONS, PRIORITY_OPTIONS, READING_STATUS_OPTIONS } from '../dom
 import { searchGoogleBooks } from '../features/book-search/data/googleBooksApi';
 import { fetchOpenLibrarySummary } from '../features/book-search/data/openLibraryApi';
 import type { BookSearchEdition, BookSearchWorkGroup } from '../features/book-search/model/bookSearch';
-import { getActiveEdition, getBookReadingState, getEffectiveRereadCount, getReadingCompletions, withReadingStatus } from '../features/reading/bookReadingState';
+import { getActiveEdition, getBookReadingState, getEffectiveRereadCount, getReadingCompletions, withFinishedDate, withReadingStatus } from '../features/reading/bookReadingState';
+import { removeInactiveBookEdition } from '../features/library/bookEditionMutations';
 import { deriveProgressFromPercentage } from '../features/reading/progressActivity';
 import { addSavedQuote, createSavedQuote, deleteSavedQuote, setFavoriteSavedQuote, updateSavedQuote } from '../features/reading/bookQuotes';
 import {
@@ -261,11 +262,7 @@ export const BookDetailsModal: React.FC<BookDetailsModalProps> = ({ book, librar
 
 
   const updateFinishedDate = (dateFinished?: string) => {
-    if (!dateFinished) {
-      updateBook({ dateFinished: undefined });
-      return;
-    }
-    onUpdateBook({ ...withReadingStatus(book, 'finished', dateFinished), dateFinished });
+    onUpdateBook(withFinishedDate(book, dateFinished));
   };
 
   const correctProgressPercentage = (percentage: number) => {
@@ -415,11 +412,7 @@ export const BookDetailsModal: React.FC<BookDetailsModalProps> = ({ book, librar
     if (book.editions.length <= 1 || edition.id === activeEdition.id) return;
     if (!window.confirm('Remove this edition only? Your book and reading history will be kept.')) return;
     stopAutomaticEnrichmentForBook(book.id);
-    onUpdateBook({
-      ...book,
-      editions: book.editions.filter(item => item.id !== edition.id),
-      removedEditionIds: [...new Set([...(book.removedEditionIds ?? []), edition.id])],
-    });
+    onUpdateBook(removeInactiveBookEdition(book, edition.id));
   };
 
   const addEdition = () => {

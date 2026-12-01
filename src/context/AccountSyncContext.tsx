@@ -24,6 +24,7 @@ import { PHOTO_MEMORY_SYNC_QUEUE_KEY } from '../features/memories/photoMemorySyn
 import { synchronizeProfileMedia } from '../features/profile/profileMediaCloudSync';
 import { AUXILIARY_ACCOUNT_KEYS, getAuxiliaryBaselineKey, getAuxiliaryPendingKey } from '../features/sync/auxiliaryAccountSyncConfig';
 import { flushCloudDataBeforeSignOut } from '../features/sync/cloudSyncEvents';
+import { BACKUP_RESTORE_STATE_EVENT, isBackupRestoreInProgress } from '../features/sync/backupRestoreSync';
 import {
   LEGACY_SYNC_STORAGE_KEYS,
   SYNC_STORAGE_KEYS,
@@ -60,6 +61,19 @@ const SIGNED_IN_DATA_KEYS = [
   LEGACY_SYNC_STORAGE_KEYS.books,
   LEGACY_SYNC_STORAGE_KEYS.sessions,
 ] as const;
+
+async function waitForBackupRestoreToFinish(): Promise<void> {
+  if (!isBackupRestoreInProgress()) return;
+  await new Promise<void>((resolve) => {
+    const check = () => {
+      if (isBackupRestoreInProgress()) return;
+      window.removeEventListener(BACKUP_RESTORE_STATE_EVENT, check);
+      resolve();
+    };
+    window.addEventListener(BACKUP_RESTORE_STATE_EVENT, check);
+    check();
+  });
+}
 
 function clearSignedInDataFromDevice(uid: string) {
   // Keep the clear-intent flag set while removal events fire so persistence
@@ -153,7 +167,7 @@ export const AccountSyncProvider: React.FC<React.PropsWithChildren> = ({ childre
     let checking = false;
     const verifyRemoteAccount = async () => {
       const current = auth.currentUser;
-      if (!current || checking) return;
+      if (!current || checking || isBackupRestoreInProgress()) return;
       checking = true;
       try {
         await current.reload();
@@ -161,8 +175,9 @@ export const AccountSyncProvider: React.FC<React.PropsWithChildren> = ({ childre
         const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : '';
         // Only an explicit deleted-account response permits local account cleanup.
         // Network, App Check, and temporary token failures must never erase device data.
-        if (code === 'auth/user-not-found' && auth.currentUser?.uid === current.uid) {
+        if (code === 'auth/user-not-found' && auth.currentUser?.uid === current.uid && !isBackupRestoreInProgress()) {
           await signOut(auth);
+          await waitForBackupRestoreToFinish();
           await clearPhotoMemoriesFromDevice();
           clearSignedInDataFromDevice(current.uid);
           setLastSyncedAt(null);
@@ -190,7 +205,7 @@ export const AccountSyncProvider: React.FC<React.PropsWithChildren> = ({ childre
   const resendVerificationEmail = async () => { if (!auth?.currentUser) return; try { setStatus('working'); await requestBrandedVerificationEmail(); setStatus('success'); setMessage('Verification email sent.'); } catch (error) { setStatus('error'); setMessage(friendlyAuthMessage(error, 'Inkbound could not send the verification email.')); } };
   const synchronizePhotosWithFeedback = async (workingMessage: string) => { if (!user) { setStatus('error'); setMessage('Sign in before updating Photo Memories across devices.'); return; } try { setStatus('working'); setMessage(workingMessage); await synchronizePhotoMemories(user.uid); const syncedAt = new Date().toISOString(); writeRuntimeValue(LAST_SYNC_STORAGE_KEY, syncedAt); setLastSyncedAt(syncedAt); setStatus('success'); setMessage('Your Photo Memories are up to date on your Inkbound devices.'); } catch { setStatus('error'); setMessage('Inkbound could not update Photo Memories right now. It will try again automatically.'); } };
   const uploadSnapshot = async () => synchronizePhotosWithFeedback('Updating Photo Memories...'); const restoreSnapshot = async () => synchronizePhotosWithFeedback('Checking Photo Memories across your devices...');
-  const value = useMemo<AccountSyncContextValue>(() => ({ user, isConfigured: isFirebaseConfigured, isAuthReady, status, message, lastSyncedAt, canSignInWithApple: runtimeSupportsAppleSignIn(), signInWithGoogle, signInWithApple, signInWithEmail, createEmailAccount, sendPasswordReset, linkEmailPassword, resendVerificationEmail, signOutAccount: async () => { if (!auth) return; const signingOutUid = user?.uid ?? auth.currentUser?.uid; if (signingOutUid) { setStatus('working'); setMessage('Saving your latest changes before signing out...'); await flushCloudDataBeforeSignOut(signingOutUid); try { await flushPhotoMemorySyncQueue(signingOutUid); } catch (error) { console.warn('Inkbound could not finish the Photo Memories queue before sign-out.', error); } try { await synchronizeProfileMedia(signingOutUid); } catch (error) { console.warn('Inkbound could not finish the profile media queue before sign-out.', error); } await flushCloudDataBeforeSignOut(signingOutUid); } try { await signOut(auth); if (signingOutUid) { await clearPhotoMemoriesFromDevice(); clearSignedInDataFromDevice(signingOutUid); } } finally { if (signingOutUid) removeRuntimeValue(localClearIntentKey(signingOutUid)); } setLastSyncedAt(null); setStatus('idle'); setMessage('Signed out. Account data was removed from this device.'); }, uploadSnapshot, restoreSnapshot }), [isAuthReady, lastSyncedAt, message, status, user]);
+  const value = useMemo<AccountSyncContextValue>(() => ({ user, isConfigured: isFirebaseConfigured, isAuthReady, status, message, lastSyncedAt, canSignInWithApple: runtimeSupportsAppleSignIn(), signInWithGoogle, signInWithApple, signInWithEmail, createEmailAccount, sendPasswordReset, linkEmailPassword, resendVerificationEmail, signOutAccount: async () => { if (!auth) return; if (isBackupRestoreInProgress()) throw new Error('Wait for your backup restore to finish before signing out.'); const signingOutUid = user?.uid ?? auth.currentUser?.uid; if (signingOutUid) { setStatus('working'); setMessage('Saving your latest changes before signing out...'); await flushCloudDataBeforeSignOut(signingOutUid); try { await flushPhotoMemorySyncQueue(signingOutUid); } catch (error) { console.warn('Inkbound could not finish the Photo Memories queue before sign-out.', error); } try { await synchronizeProfileMedia(signingOutUid); } catch (error) { console.warn('Inkbound could not finish the profile media queue before sign-out.', error); } await flushCloudDataBeforeSignOut(signingOutUid); } if (isBackupRestoreInProgress()) throw new Error('Wait for your backup restore to finish before signing out.'); try { await signOut(auth); await waitForBackupRestoreToFinish(); if (signingOutUid) { await clearPhotoMemoriesFromDevice(); clearSignedInDataFromDevice(signingOutUid); } } finally { if (signingOutUid) removeRuntimeValue(localClearIntentKey(signingOutUid)); } setLastSyncedAt(null); setStatus('idle'); setMessage('Signed out. Account data was removed from this device.'); }, uploadSnapshot, restoreSnapshot }), [isAuthReady, lastSyncedAt, message, status, user]);
   return <AccountSyncContext.Provider value={value}>{children}</AccountSyncContext.Provider>;
 };
 export const useAccountSync = () => { const context = useContext(AccountSyncContext); if (!context) throw new Error('useAccountSync must be used within AccountSyncProvider.'); return context; };

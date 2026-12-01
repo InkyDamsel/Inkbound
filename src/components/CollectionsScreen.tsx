@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, CheckSquare, FolderHeart, Pencil, Plus, Search, Trash2, Undo2, X } from 'lucide-react';
 import type { ReadingStatus, UserBookRecord } from '../types';
+import type { CollectionDefinition, CollectionKind } from '../features/collections/collectionDefinitions';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { ResponsiveGrid } from '../layout/responsive';
 import {
@@ -21,7 +22,6 @@ import {
   migrateLegacySmartCollectionRule,
   smartCollectionMatches,
   smartCollectionOperatorOptions,
-  type LegacySmartCollectionRule,
   type SmartCollectionField,
   type SmartCollectionMatchMode,
   type SmartCollectionRule,
@@ -30,27 +30,8 @@ import { BookCover } from './BookCover';
 import { CollectionBannerAdjuster } from './CollectionBannerAdjuster';
 import { PaginationControls } from './PaginationControls';
 
-type CollectionKind = 'manual' | 'smart';
 type SortMode = 'title' | 'author' | 'rating' | 'progress' | 'recent';
 type CollectionSortMode = LibrarySectionSortMode | 'custom';
-
-interface CollectionDefinition {
-  id: string;
-  name: string;
-  description: string;
-  emoji?: string;
-  bannerUrl?: string;
-  accent: string;
-  createdAt: string;
-  updatedAt?: string;
-  kind?: CollectionKind;
-  /** Legacy single-rule shape retained for existing synced collections. */
-  rule?: LegacySmartCollectionRule;
-  rules?: SmartCollectionRule[];
-  matchMode?: SmartCollectionMatchMode;
-  coverBookId?: string;
-  sortOrder?: number;
-}
 
 interface CollectionsScreenProps {
   books: UserBookRecord[];

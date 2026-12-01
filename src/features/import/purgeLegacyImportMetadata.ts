@@ -15,6 +15,7 @@ function isImportedBook(book: UserBookRecord): boolean {
 }
 
 function shouldPurgeLegacyMetadata(book: UserBookRecord): boolean {
+  if (book.backupRestoredAt) return false;
   if (!isImportedBook(book) || book.importMetadataVerified === true) return false;
   const activeEdition = book.editions.find((edition) => edition.id === book.activeEditionId) ?? book.editions[0];
   return Boolean(activeEdition && EXTERNAL_METADATA_SOURCES.has(String(activeEdition.externalSource ?? '')));

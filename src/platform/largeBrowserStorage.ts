@@ -1,5 +1,5 @@
 import { notifyCloudDataUpdated } from '../features/sync/cloudSyncEvents';
-import { SYNC_STORAGE_KEYS } from '../features/sync/storageKeys';
+import { CANONICAL_SYNC_COLLECTION_KEYS, SYNC_STORAGE_KEYS } from '../features/sync/storageKeys';
 
 const DB_NAME = 'inkbound-large-storage';
 const STORE_NAME = 'entries';
@@ -10,6 +10,9 @@ export const LARGE_BROWSER_STORAGE_HYDRATED_EVENT = 'inkbound:large-browser-stor
 export const LARGE_BROWSER_STORAGE_WRITE_FAILED_EVENT = 'inkbound:large-browser-storage-write-failed';
 
 const exactManagedKeys = new Set([
+  ...CANONICAL_SYNC_COLLECTION_KEYS,
+  SYNC_STORAGE_KEYS.theme,
+  'inkbound_backup_restore_journal_v1',
   SYNC_STORAGE_KEYS.books,
   SYNC_STORAGE_KEYS.importEnrichmentQueue,
   'inkbound_import_history_v1',
@@ -18,13 +21,22 @@ const exactManagedKeys = new Set([
 ]);
 
 const managedPrefixes = [
+  'inkbound_backup_restore_safety_',
+  'inkbound_auxiliary_pending_',
+  'inkbound_auxiliary_baseline_',
   'inkbound_pending_sync_',
   'inkbound_sync_baseline_',
   'inkbound_account_library_migration_snapshot_',
 ];
 
-const STARTUP_EXACT_KEYS = new Set<string>([SYNC_STORAGE_KEYS.books]);
+const STARTUP_EXACT_KEYS = new Set<string>([
+  ...CANONICAL_SYNC_COLLECTION_KEYS,
+  SYNC_STORAGE_KEYS.theme,
+  'inkbound_backup_restore_journal_v1',
+]);
 const STARTUP_PREFIXES = [
+  'inkbound_auxiliary_pending_',
+  'inkbound_auxiliary_baseline_',
   'inkbound_pending_sync_',
   'inkbound_sync_baseline_',
 ];

@@ -1,3 +1,4 @@
+import { getBackupRestoreRevision, isCurrentBackupRestoreRevision } from './backupRestoreSync';
 import React, { useEffect, useRef } from 'react';
 import { collection, doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import type { UserBookRecord } from '../../types';
@@ -80,6 +81,7 @@ function restoreLedgerAssignments(ledgerEntries: ManualCoverLedgerEntry[]): bool
   let changed = false;
 
   const nextBooks = books.map((book) => {
+    if (book.backupRestoredAt) return book;
     const ledger = ledgerByBookId.get(book.id);
     if (!ledger?.coverUrl?.trim()) return book;
 
@@ -145,9 +147,13 @@ export const ManualCoverLedgerBridge: React.FC = () => {
   useEffect(() => {
     if (!user || !db) return undefined;
     const uid = user.uid;
+    let disposed = false;
+    const restoreRevision = getBackupRestoreRevision();
+    const isCurrent = () => !disposed && isCurrentBackupRestoreRevision(restoreRevision);
     persistedSignatures.current = readPersistedSignatures(uid);
 
     const persist = async () => {
+      if (!isCurrent()) return;
       if (running.current) {
         rerunRequested.current = true;
         return;
@@ -158,6 +164,7 @@ export const ManualCoverLedgerBridge: React.FC = () => {
         let baselineChanged = false;
 
         for (const assignment of assignments) {
+          if (!isCurrent()) return;
           const signature = `${assignment.editionId}|${assignment.coverUrl}`;
           if (persistedSignatures.current.get(assignment.bookId) === signature) continue;
 
@@ -166,6 +173,8 @@ export const ManualCoverLedgerBridge: React.FC = () => {
             clientUpdatedAt: new Date().toISOString(),
             updatedAt: serverTimestamp(),
           }, { merge: true });
+
+          if (!isCurrent()) return;
 
           persistedSignatures.current.set(assignment.bookId, signature);
           baselineChanged = true;
@@ -176,7 +185,7 @@ export const ManualCoverLedgerBridge: React.FC = () => {
         console.error('Inkbound could not persist the manual cover ledger.', error);
       } finally {
         running.current = false;
-        if (rerunRequested.current) {
+        if (isCurrent() && rerunRequested.current) {
           rerunRequested.current = false;
           void persist();
         }
@@ -195,6 +204,7 @@ export const ManualCoverLedgerBridge: React.FC = () => {
     const unsubscribeLedger = onSnapshot(
       collection(db, 'users', uid, 'manualCoverAssignments'),
       (snapshot) => {
+        if (!isCurrent()) return;
         const entries = snapshot.docs
           .map((item) => item.data() as ManualCoverLedgerEntry)
           .filter((entry) => Boolean(entry.bookId && entry.editionId && entry.coverUrl));
@@ -207,6 +217,7 @@ export const ManualCoverLedgerBridge: React.FC = () => {
     window.addEventListener(INKBOUND_LOCAL_DATA_CHANGED_EVENT, onLocalChange);
     window.addEventListener(INKBOUND_CLOUD_DATA_EVENT, onCloudChange);
     return () => {
+      disposed = true;
       window.removeEventListener(INKBOUND_LOCAL_DATA_CHANGED_EVENT, onLocalChange);
       window.removeEventListener(INKBOUND_CLOUD_DATA_EVENT, onCloudChange);
       unsubscribeLedger();

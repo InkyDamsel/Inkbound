@@ -14,7 +14,7 @@
     "lint": "tsc --noEmit",
     "test:series:integration": "node scripts/series-detective-integration-guards.mjs && tsx scripts/series-detective-search-boundary-regressions.ts && tsx scripts/series-detective-recovery-regressions.ts",
     "test:custom-library-order": "tsx scripts/custom-library-order-regressions.ts",
-    "test:critical": "npm run test:custom-library-order && npm run test:critical:reading && npm run test:critical:reporting && npm run test:critical:catalog && npm run test:critical:sync && npm run test:critical:importer",
+    "test:critical": "npm run test:custom-library-order && npm run test:critical:reading && npm run test:critical:reporting && npm run test:critical:catalog && npm run test:critical:sync && npm run test:critical:importer && npm run test:critical:backup",
     "verify:source-of-truth": "npm run verify:source-boundary && npm run verify:domain-taxonomy",
     "verify:parity": "node scripts/verify-cross-platform-parity.mjs",
     "verify:production-env": "node scripts/verify-production-env.mjs",
@@ -69,7 +69,8 @@
     "ios:release:prepare": "npm run release:verify && npm run ios:sync",
     "test:search:behavior": "tsx scripts/catalog-deadline-regressions.ts",
     "test:book-details:layout": "tsx scripts/book-details-layout-contracts.ts",
-    "test:series:native-gate": "node scripts/series-detective-native-release-gate.mjs"
+    "test:series:native-gate": "node scripts/series-detective-native-release-gate.mjs",
+    "test:critical:backup": "node --import tsx scripts/backup-restore-validation-regressions.ts && node --import tsx scripts/backup-restore-storage-regressions.ts && node --import tsx scripts/backup-restore-service-regressions.ts && node --import tsx scripts/backup-restore-sync-regressions.ts && node --import tsx scripts/backup-integrity-regressions.ts"
   },
   "dependencies": {
     "@capacitor-firebase/app-check": "8.3.0",

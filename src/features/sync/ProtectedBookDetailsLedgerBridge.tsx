@@ -1,3 +1,4 @@
+import { getBackupRestoreRevision, isCurrentBackupRestoreRevision } from './backupRestoreSync';
 import React, { useEffect, useRef } from 'react';
 import { collection, doc, onSnapshot, serverTimestamp, setDoc, type QuerySnapshot, type DocumentData } from 'firebase/firestore';
 import type { Edition, UserBookRecord } from '../../types';
@@ -131,6 +132,8 @@ function usableSummary(value: string | undefined): boolean {
  * field we can identify without confusing an intentional edit with a gap.
  */
 function applyProtectedDetails(book: UserBookRecord, details: ProtectedBookDetails): UserBookRecord {
+  // A selected backup is an exact canonical snapshot, not a recovery gap.
+  if (book.backupRestoredAt) return book;
   const protectedWork = details.work;
   if (!protectedWork) return book;
   const usableAuthor = (value?: string) =>
@@ -159,11 +162,13 @@ export const ProtectedBookDetailsLedgerBridge: React.FC = () => {
     if (!user || !db) return undefined;
     const uid = user.uid;
     let disposed = false;
+    const restoreRevision = getBackupRestoreRevision();
+    const isCurrent = () => !disposed && isCurrentBackupRestoreRevision(restoreRevision);
     baseline.current = signaturesFor(readBooks());
 
     const restoreProtectedDetails = (snapshot: QuerySnapshot<DocumentData>) => {
       try {
-        if (disposed || snapshot.empty) return;
+        if (!isCurrent() || snapshot.empty) return;
 
         const protectedById = new Map(
           snapshot.docs
@@ -204,6 +209,7 @@ export const ProtectedBookDetailsLedgerBridge: React.FC = () => {
     };
 
     const captureLocalChanges = async () => {
+      if (!isCurrent()) return;
       if (running.current) {
         rerunRequested.current = true;
         return;
@@ -216,6 +222,7 @@ export const ProtectedBookDetailsLedgerBridge: React.FC = () => {
 
         const acknowledgedSignatures = new Map(baseline.current);
         for (const book of books) {
+          if (!isCurrent()) return;
           const previousSignature = baseline.current.get(book.id);
           const currentSignature = currentSignatures.get(book.id);
           // A newly added book must be backed up too. Otherwise its first
@@ -228,6 +235,7 @@ export const ProtectedBookDetailsLedgerBridge: React.FC = () => {
             clientUpdatedAt: new Date().toISOString(),
             updatedAt: serverTimestamp(),
           }, { merge: false });
+          if (!isCurrent()) return;
           // Advance the acknowledged baseline only after Firestore confirms the write.
           acknowledgedSignatures.set(book.id, currentSignature!);
         }
@@ -237,7 +245,7 @@ export const ProtectedBookDetailsLedgerBridge: React.FC = () => {
         console.error('Inkbound could not persist protected book details.', error);
       } finally {
         running.current = false;
-        if (rerunRequested.current) {
+        if (isCurrent() && rerunRequested.current) {
           rerunRequested.current = false;
           void captureLocalChanges();
         }

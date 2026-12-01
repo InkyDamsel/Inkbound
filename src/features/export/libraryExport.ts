@@ -1,10 +1,24 @@
 import { getActiveEdition } from '../reading/bookReadingState';
 import { resolveEffectiveSeriesMetadata } from '../series/seriesLibrary';
 import type { SeriesOverrides } from '../series/seriesOverrides';
-import { readCustomOwnershipCategories } from '../ownership/customOwnershipCategories';
+import { readCustomOwnershipCategories, type CustomOwnershipCategory } from '../ownership/customOwnershipCategories';
+import type { CustomReadingStatus } from '../reading/customReadingStatuses';
+import type { CollectionDefinition } from '../collections/collectionDefinitions';
+import type { CustomLibraryOrders } from '../library/customLibraryOrder';
+import { ACCOUNT_DATA_STORAGE_KEYS } from '../sync/storageKeys';
+import { getRuntimeStorage } from '../../platform/runtimeStorage';
 import type { ReadingSession, UserBookRecord } from '../../types';
 
 const csvCell = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`;
+
+/** Missing optional data is an older backup, but unreadable saved data is not empty. */
+function readBackupValue<T>(key: string, fallback: T): T {
+  const raw = getRuntimeStorage().getItem(key);
+  if (raw === null) return fallback;
+  try { return JSON.parse(raw) as T; } catch {
+    throw new Error('Inkbound could not read saved organization data. The backup was not created; existing data was preserved.');
+  }
+}
 
 export interface InkboundExportPreferences {
   annualGoal: string;
@@ -19,16 +33,23 @@ export function buildInkboundBackup(
   seriesOverrides: SeriesOverrides,
   preferences: InkboundExportPreferences,
 ) {
-  const customOwnershipCategories = readCustomOwnershipCategories();
+  const customOwnershipCategories = readBackupValue<CustomOwnershipCategory[]>(ACCOUNT_DATA_STORAGE_KEYS.customOwnershipCategories, []);
   return {
-    schemaVersion: 3,
-    app: 'Inkbound',
+    schemaVersion: 3 as const,
+    app: 'Inkbound' as const,
     exportDate: new Date().toISOString(),
     preferences,
     books,
     sessions,
     ownershipOrganization: {
       customCategories: customOwnershipCategories,
+    },
+    readingOrganization: {
+      customStatuses: readBackupValue<CustomReadingStatus[]>(ACCOUNT_DATA_STORAGE_KEYS.customReadingStatuses, []),
+    },
+    collectionOrganization: {
+      definitions: readBackupValue<CollectionDefinition[]>(ACCOUNT_DATA_STORAGE_KEYS.collectionDefinitions, []),
+      customOrders: readBackupValue<CustomLibraryOrders>(ACCOUNT_DATA_STORAGE_KEYS.customLibraryOrders, {}),
     },
     seriesOrganization: {
       overrides: seriesOverrides,

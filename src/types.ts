@@ -98,6 +98,8 @@ export interface ReadingCompletion {
 
 export interface UserBookRecord {
   id: string;
+  /** Explicit backup restore generation; older cloud/recovery records cannot override it. */
+  backupRestoredAt?: string;
   work: BookWork;
   activeEditionId: string;
   editions: Edition[];
@@ -153,6 +155,8 @@ export type ReadingActivitySource = 'timer' | 'manual-session' | 'progress-confi
 
 export interface ReadingSession {
   id: string;
+  /** Shares the restore generation of its restored library snapshot. */
+  backupRestoredAt?: string;
   bookId: string;
   editionId?: string;
   activitySource?: ReadingActivitySource;

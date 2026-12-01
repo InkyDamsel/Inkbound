@@ -1,3 +1,4 @@
+import { chooseBackupRestoreRecord, createBackupRestoreReplayMutation, getBackupRestoreRevision, isCurrentBackupRestoreRevision } from './backupRestoreSync';
 import React, { useEffect, useRef } from 'react';
 import {
   collection,
@@ -55,12 +56,14 @@ interface TombstoneRecord {
   recordId?: string;
   deletedAt?: Timestamp;
   clientUpdatedAt?: string;
+  backupRestoredAt?: string;
 }
 interface RecordMutation<T> {
   operation: 'upsert' | 'delete';
   data?: T;
   clientUpdatedAt: string;
   capturedAfterCloudReconcile?: boolean;
+  backupRestoreId?: string;
 }
 interface PendingSyncState {
   books: Record<string, RecordMutation<UserBookRecord>>;
@@ -69,6 +72,7 @@ interface PendingSyncState {
     data: Record<string, unknown>;
     clientUpdatedAt: string;
     capturedAfterCloudReconcile?: boolean;
+    backupRestoreId?: string;
   };
 }
 interface SyncBaseline {
@@ -109,6 +113,8 @@ function mergeIncomingUserOwnedBookState(
   current: UserBookRecord | undefined,
   incoming: UserBookRecord,
 ): UserBookRecord {
+  const restored = chooseBackupRestoreRecord(current, incoming);
+  if (restored) return restored;
   const withQuotes = mergeIncomingBookQuoteState(current, incoming);
   const withLoan = mergeIncomingBookLoanState(current, withQuotes);
   return mergeIncomingManualCoverState(current, withLoan);
@@ -119,12 +125,14 @@ async function uploadMissingMigrationRecords<T extends { id: string }>(
   kind: RecordKind,
   items: T[],
   cloudIds: ReadonlySet<string>,
+  isCurrent: () => boolean,
 ): Promise<number> {
   const missing = items.filter((item) => item?.id && !cloudIds.has(item.id));
   if (missing.length === 0) return 0;
 
   const clientUpdatedAt = new Date().toISOString();
   for (let index = 0; index < missing.length; index += MIGRATION_UPLOAD_BATCH_SIZE) {
+    if (!isCurrent()) return 0;
     const batch = missing.slice(index, index + MIGRATION_UPLOAD_BATCH_SIZE);
     const results = await Promise.allSettled(batch.map((item) => setDoc(
       doc(db!, 'users', uid, kind, item.id),
@@ -135,6 +143,7 @@ async function uploadMissingMigrationRecords<T extends { id: string }>(
       },
       { merge: true },
     )));
+    if (!isCurrent()) return 0;
     const failed = results.filter((result) => result.status === 'rejected');
     if (failed.length > 0) {
       failed.forEach((result) => {
@@ -171,28 +180,30 @@ function writeJson(key: string, value: unknown) {
 
 function remoteWinsPending<T>(
   record: CloudRecord<T>,
-  pending?: { clientUpdatedAt: string; capturedAfterCloudReconcile?: boolean },
+  pending?: { clientUpdatedAt: string; capturedAfterCloudReconcile?: boolean; backupRestoreId?: string },
 ): boolean {
-  if (pending && pending.capturedAfterCloudReconcile !== true) return true;
+  if (pending && pending.capturedAfterCloudReconcile !== true && !pending.backupRestoreId) return true;
   return shouldRemoteReplacePendingMutation({
     remoteServerMillis: record.updatedAt?.toMillis() ?? 0,
     remoteClientUpdatedAt: record.clientUpdatedAt,
     pendingClientUpdatedAt: pending?.clientUpdatedAt,
     pendingCapturedAfterCloudReconcile: pending?.capturedAfterCloudReconcile,
+    pendingBackupRestoreId: pending?.backupRestoreId,
   });
 }
 
 function tombstoneWinsPending(record: TombstoneRecord, pending?: RecordMutation<unknown>): boolean {
-  if (pending && pending.capturedAfterCloudReconcile !== true) return true;
+  if (pending && pending.capturedAfterCloudReconcile !== true && !pending.backupRestoreId) return true;
   return shouldRemoteReplacePendingMutation({
     remoteServerMillis: record.deletedAt?.toMillis() ?? 0,
     remoteClientUpdatedAt: record.clientUpdatedAt,
     pendingClientUpdatedAt: pending?.clientUpdatedAt,
     pendingCapturedAfterCloudReconcile: pending?.capturedAfterCloudReconcile,
+    pendingBackupRestoreId: pending?.backupRestoreId,
   });
 }
 
-function reconcileCollection<T extends { id: string }>(
+function reconcileCollection<T extends { id: string; backupRestoredAt?: string }>(
   localItems: T[],
   cloudRecords: Array<CloudRecord<T>>,
   tombstones: TombstoneRecord[],
@@ -228,7 +239,14 @@ function reconcileCollection<T extends { id: string }>(
     }
 
     const previous = next.get(item.id);
-    const applied = mergeIncoming ? mergeIncoming(previous, item) : item;
+    const restored = chooseBackupRestoreRecord(previous, item);
+    if (previous && restored === previous) {
+      pending[item.id] = createBackupRestoreReplayMutation(previous);
+      baseline[item.id] = fingerprint(item);
+      stats.pendingLocalProtected += 1;
+      return;
+    }
+    const applied = restored ?? (mergeIncoming ? mergeIncoming(previous, item) : item);
     if (!previous || fingerprint(previous) !== fingerprint(applied)) stats.cloudRecordsApplied += 1;
     delete pending[item.id];
     next.set(item.id, applied);
@@ -254,6 +272,8 @@ function reconcileCollection<T extends { id: string }>(
     if (!shouldApplyRemoteTombstone({
       tombstoneServerMillis: deletedMillis,
       latestRecordServerMillis: latestCloudMillis.get(id) ?? 0,
+      latestRecordBackupRestoredAt: next.get(id)?.backupRestoredAt,
+      tombstoneBackupRestoredAt: record.backupRestoredAt,
     })) return;
 
     const localPending = pending[id];
@@ -291,8 +311,11 @@ export const FullCloudReconciliationBridge: React.FC<{ onComplete: () => void }>
     if (!user || !db) return undefined;
     const uid = user.uid;
     let disposed = false;
+    const restoreRevision = getBackupRestoreRevision();
+    const isCurrent = () => !disposed && isCurrentBackupRestoreRevision(restoreRevision);
 
     const finishIfAlreadyComplete = () => {
+      if (!isCurrent()) return false;
       const savedVersion = storage().getItem(fullReconciliationVersionKey(uid));
       const migrationVersion = storage().getItem(accountLibraryMigrationVersionKey(uid));
       if (
@@ -308,7 +331,7 @@ export const FullCloudReconciliationBridge: React.FC<{ onComplete: () => void }>
     };
 
     const reconcile = async () => {
-      if (disposed || running.current || !navigator.onLine || finishIfAlreadyComplete()) return;
+      if (!isCurrent() || running.current || !navigator.onLine || finishIfAlreadyComplete()) return;
       running.current = true;
       const startedAt = new Date().toISOString();
       console.info('[Inkbound sync] Full reconciliation started.', {
@@ -323,7 +346,7 @@ export const FullCloudReconciliationBridge: React.FC<{ onComplete: () => void }>
           getDocs(collection(db!, 'users', uid, 'syncTombstones')),
           getDoc(doc(db!, 'users', uid, 'profile', 'current')),
         ]);
-        if (disposed) return;
+        if (!isCurrent()) return;
 
         const pending = readJson<PendingSyncState>(syncPendingStateKey(uid), { books: {}, sessions: {} });
         const baseline = readJson<SyncBaseline>(syncBaselineStateKey(uid), { books: {}, sessions: {} });
@@ -345,7 +368,7 @@ export const FullCloudReconciliationBridge: React.FC<{ onComplete: () => void }>
               sessions: localSessions,
             });
             await flushLargeBrowserStorage();
-            if (disposed) return;
+            if (!isCurrent()) return;
             if (!storage().getItem(snapshotKey)) {
               throw new Error('Account migration stopped because Inkbound could not create a durable local recovery snapshot.');
             }
@@ -399,17 +422,17 @@ export const FullCloudReconciliationBridge: React.FC<{ onComplete: () => void }>
         }
 
         const [uploadedBooks, uploadedSessions] = await Promise.all([
-          uploadMissingMigrationRecords(uid, 'books', nextBooks, initialCloudBookIds),
-          uploadMissingMigrationRecords(uid, 'sessions', nextSessions, initialCloudSessionIds),
+          uploadMissingMigrationRecords(uid, 'books', nextBooks, initialCloudBookIds, isCurrent),
+          uploadMissingMigrationRecords(uid, 'sessions', nextSessions, initialCloudSessionIds, isCurrent),
         ]);
-        if (disposed) return;
+        if (!isCurrent()) return;
 
         // A delete can leave a stale physical cloud document beside its tombstone.
         // Remove ONLY records with an explicit, newer server-confirmed tombstone;
         // never infer deletion from a missing local ID or a count difference.
         const reconciledBookIds = snapshotIds(nextBooks);
         const reconciledSessionIds = snapshotIds(nextSessions);
-        const pruneTombstonedRecords = async <T extends { id: string }>(
+        const pruneTombstonedRecords = async <T extends { id: string; backupRestoredAt?: string }>(
           kind: RecordKind,
           records: Array<CloudRecord<T>>,
           deletionRecords: TombstoneRecord[],
@@ -430,6 +453,8 @@ export const FullCloudReconciliationBridge: React.FC<{ onComplete: () => void }>
               && shouldApplyRemoteTombstone({
                 tombstoneServerMillis: tombstone!.deletedAt!.toMillis(),
                 latestRecordServerMillis: record.updatedAt?.toMillis() ?? 0,
+                latestRecordBackupRestoredAt: record.data.backupRestoredAt,
+                tombstoneBackupRestoredAt: tombstone!.backupRestoredAt,
               });
           });
           await Promise.all(stale.map((record) => deleteDoc(doc(db!, 'users', uid, kind, record.data.id))));
@@ -439,13 +464,13 @@ export const FullCloudReconciliationBridge: React.FC<{ onComplete: () => void }>
           pruneTombstonedRecords('books', cloudBooks, bookTombstones, reconciledBookIds, pending.books),
           pruneTombstonedRecords('sessions', cloudSessions, sessionTombstones, reconciledSessionIds, pending.sessions),
         ]);
-        if (disposed) return;
+        if (!isCurrent()) return;
 
         const [verifiedBookSnapshot, verifiedSessionSnapshot] = await Promise.all([
           uploadedBooks > 0 || prunedBooks > 0 ? getDocs(collection(db!, 'users', uid, 'books')) : Promise.resolve(null),
           uploadedSessions > 0 || prunedSessions > 0 ? getDocs(collection(db!, 'users', uid, 'sessions')) : Promise.resolve(null),
         ]);
-        if (disposed) return;
+        if (!isCurrent()) return;
 
         // If reconciliation uploaded nothing, the initial full snapshots are
         // already the verified cloud state. Do not bill a second full-library
@@ -500,6 +525,8 @@ export const FullCloudReconciliationBridge: React.FC<{ onComplete: () => void }>
           completedAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         }, { merge: true });
+
+        if (!isCurrent()) return;
 
         // The manifest write itself awaits the network. Recheck immediately
         // before any local overwrite or sync baseline acknowledgement.
@@ -596,7 +623,7 @@ export const FullCloudReconciliationBridge: React.FC<{ onComplete: () => void }>
         // Ensure reconciled books, sessions, pending mutations, and baselines
         // reach durable storage before acknowledging migration completion.
         await flushLargeBrowserStorage();
-        if (disposed) return;
+        if (!isCurrent()) return;
         // These markers are deliberately last. A failed upload/read-back leaves
         // the local working copy and recovery snapshot intact and forces retry.
         storage().setItem(accountLibraryMigrationVersionKey(uid), ACCOUNT_LIBRARY_MIGRATION_VERSION);
@@ -605,6 +632,7 @@ export const FullCloudReconciliationBridge: React.FC<{ onComplete: () => void }>
         notifyCloudDataUpdated(changedKeys.length ? changedKeys : [BOOKS_KEY, SESSIONS_KEY, PROFILE_KEY]);
         onComplete();
       } catch (error) {
+        if (!isCurrent()) return;
         const failedAt = new Date().toISOString();
         const diagnostic = {
           version: FULL_RECONCILIATION_VERSION,

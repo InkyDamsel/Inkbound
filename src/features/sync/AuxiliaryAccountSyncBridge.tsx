@@ -1,3 +1,4 @@
+import { getBackupRestoreRevision, isCurrentBackupRestoreRevision, isPendingBackupRestore } from './backupRestoreSync';
 import React, { useEffect, useRef } from 'react';
 import {
   collection,
@@ -45,6 +46,7 @@ interface CloudAuxiliaryRecord {
 interface PendingAuxiliaryMutation {
   data: unknown;
   clientUpdatedAt: string;
+  backupRestoreId?: string;
 }
 
 type PendingState = Partial<Record<AuxiliaryAccountKeyName, PendingAuxiliaryMutation>>;
@@ -131,6 +133,7 @@ function isMeaningful(value: unknown): boolean {
 }
 
 function remoteWinsConflict(remote: CloudAuxiliaryRecord, pending: PendingAuxiliaryMutation): boolean {
+  if (isPendingBackupRestore(pending)) return false;
   return shouldRemoteChangeReplacePending({
     remoteServerMillis: remote.updatedAt?.toMillis() ?? 0,
     remoteClientUpdatedAt: remote.clientUpdatedAt,
@@ -152,6 +155,8 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
     if (!sync.user || !db) return undefined;
     const uid = sync.user.uid;
     let disposed = false;
+    const restoreRevision = getBackupRestoreRevision();
+    const isCurrent = () => !disposed && isCurrentBackupRestoreRevision(restoreRevision);
     // Older Inkbound builds used the runtime storage key itself as the Firestore
     // auxiliary document id (for example inkbound_collection_definitions).
     // Track current-format docs so legacy records are used only as a migration
@@ -159,7 +164,7 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
     const canonicalCloudNames = new Set<AuxiliaryAccountKeyName>();
 
     const captureLocalChanges = () => {
-      if (!hydrated.current || disposed) return;
+      if (!hydrated.current || !isCurrent()) return;
       const pending = readPending(uid);
       const now = new Date().toISOString();
 
@@ -168,6 +173,10 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
         if (value === undefined) return;
         const fingerprint = stable(value);
         if (fingerprints.current[name] === fingerprint) return;
+        if (isPendingBackupRestore(pending[name]) && stable(pending[name]?.data) === fingerprint) {
+          fingerprints.current[name] = fingerprint;
+          return;
+        }
         pending[name] = { data: value, clientUpdatedAt: now };
         fingerprints.current[name] = fingerprint;
       });
@@ -176,7 +185,7 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
     };
 
     const flushPending = async () => {
-      if (flushRunning.current || disposed || !navigator.onLine) return;
+      if (flushRunning.current || !isCurrent() || !navigator.onLine) return;
       const pending = readPending(uid);
       const entries = Object.entries(pending) as Array<[AuxiliaryAccountKeyName, PendingAuxiliaryMutation]>;
       if (entries.length === 0) return;
@@ -185,7 +194,8 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
       try {
         const baseline = readBaseline(uid);
         await Promise.all(entries.map(async ([name, mutation]) => {
-          if (baseline[name] === stable(mutation.data)) return;
+          if (!isCurrent()) return;
+          if (!isPendingBackupRestore(mutation) && baseline[name] === stable(mutation.data)) return;
           await setDoc(
             doc(db!, 'users', uid, 'auxiliary', name),
             {
@@ -196,6 +206,8 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
             { merge: true },
           );
         }));
+
+        if (!isCurrent()) return;
 
         const latestPending = readPending(uid);
         entries.forEach(([name, mutation]) => {
@@ -218,6 +230,7 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
     };
 
     const initialize = async () => {
+      if (!isCurrent()) return;
       const previousOwnerUid = storage().getItem(ACCOUNT_OWNER_UID_KEY);
       const ownerChanged = Boolean(previousOwnerUid && previousOwnerUid !== uid);
       const sameAccountLocalData = !previousOwnerUid || previousOwnerUid === uid;
@@ -248,7 +261,7 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
       } catch {
         // Offline startup remains usable. Existing durable pending mutations stay authoritative.
       }
-      if (disposed) return;
+      if (!isCurrent()) return;
 
       const cloudByName = new Map<AuxiliaryAccountKeyName, CloudAuxiliaryRecord>();
       const legacyOnlyCloudNames = new Set<AuxiliaryAccountKeyName>();
@@ -274,6 +287,7 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
       // source. This is a copy-forward repair, not a recreation of user data.
       if (legacyOnlyCloudNames.size > 0) {
         await Promise.allSettled([...legacyOnlyCloudNames].map(async (name) => {
+          if (!isCurrent() || isPendingBackupRestore(pending[name])) return;
           const record = cloudByName.get(name);
           if (!record) return;
           await setDoc(
@@ -285,8 +299,10 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
             },
             { merge: true },
           );
+          if (!isCurrent()) return;
           canonicalCloudNames.add(name);
         }));
+        if (!isCurrent()) return;
       }
 
       const nextBaseline: BaselineState = { ...baseline };
@@ -359,7 +375,7 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
     };
 
     void initialize().catch(() => {
-      if (disposed) return;
+      if (!isCurrent()) return;
       hydrated.current = true;
       (Object.entries(AUXILIARY_ACCOUNT_KEYS) as Array<[AuxiliaryAccountKeyName, string]>).forEach(([name, key]) => {
         const value = readLocalValue(key);
@@ -370,7 +386,7 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
     const unsubscribeCloud = onSnapshot(
       collection(db, 'users', uid, 'auxiliary'),
       (snapshot) => {
-        if (!hydrated.current) return;
+        if (!hydrated.current || !isCurrent()) return;
         const pending = readPending(uid);
         const baseline = readBaseline(uid);
         let baselineChanged = false;

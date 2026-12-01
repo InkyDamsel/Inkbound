@@ -13,26 +13,9 @@ import {
 import { readCustomOwnershipCategories } from '../features/ownership/customOwnershipCategories';
 import { readCustomReadingStatuses } from '../features/reading/customReadingStatuses';
 import type { Format, OwnershipStatus, Priority, ReadingStatus, UserBookRecord } from '../types';
+import type { BatchEditChanges } from '../features/library/batchLibraryEdit';
+export type { BatchEditChanges } from '../features/library/batchLibraryEdit';
 import { IconStepRating } from './reading/IconStepRating';
-
-export interface BatchEditChanges {
-  status?: ReadingStatus;
-  customReadingStatusId?: string | null;
-  ownership?: OwnershipStatus;
-  customOwnershipCategoryId?: string | null;
-  format?: Format;
-  priority?: Priority;
-  rating?: number | null;
-  spiceLevel?: number | null;
-  dateStarted?: string | null;
-  dateFinished?: string | null;
-  loanDueDate?: string | null;
-  addTag?: string;
-  removeTag?: string;
-  addCollection?: string;
-  removeCollection?: string;
-  seriesName?: string | null;
-}
 
 interface BatchEditModalProps {
   selectedBookIds: string[];
@@ -204,12 +187,12 @@ export const BatchEditModal: React.FC<BatchEditModalProps> = ({ selectedBookIds,
             <p className="mt-3 text-[11px] text-stone-500">Changes apply to all {selectedBooks.length} selected items. Setting a finished date also marks those books Finished. Reading history stays intact unless you explicitly change dates or delete items.</p>
           </div>
 
-          {confirmDelete && <div className="space-y-3 rounded-xl border border-rose-500/40 bg-rose-950/90 p-4 text-xs text-white"><p className="font-bold text-rose-200">Delete these {selectedBooks.length} items? Their reading sessions will also be removed. This cannot be undone.</p><div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><button type="button" onClick={() => setConfirmDelete(false)} className="min-h-11 rounded-lg bg-stone-800 px-4 font-bold">Cancel</button><button type="button" onClick={() => { onDeleteSelected(); onClose(); }} className="min-h-11 rounded-lg bg-rose-600 px-4 font-bold">Yes, Delete</button></div></div>}
+          {confirmDelete && <div className="space-y-3 rounded-xl border border-rose-500/40 bg-rose-950/90 p-4 text-xs text-white"><p className="font-bold text-rose-200">Delete these {selectedBooks.length} items? Their reading sessions will also be removed. This cannot be undone.</p><div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><button type="button" onClick={() => setConfirmDelete(false)} className="min-h-11 rounded-lg bg-stone-800 px-4 font-bold">Cancel</button><button type="button" onClick={() => { onDeleteSelected(); }} className="min-h-11 rounded-lg bg-rose-600 px-4 font-bold">Yes, Delete</button></div></div>}
         </div>
 
         <footer className="grid shrink-0 gap-2 border-t border-[#3d2448] px-4 py-3 sm:grid-cols-[auto_1fr] sm:px-5">
           <button type="button" onClick={() => setConfirmDelete(true)} className="flex min-h-11 items-center justify-center gap-1 rounded-xl border border-rose-500/20 px-4 text-xs font-bold text-rose-400 hover:bg-rose-950/60"><Trash2 className="h-4 w-4" /> Delete Selected</button>
-          <div className="grid grid-cols-2 gap-2 sm:justify-self-end"><button type="button" onClick={onClose} className="min-h-11 rounded-xl border border-[#3d2448] px-4 text-xs font-bold text-stone-300 hover:bg-[#25132f]">Cancel</button><button type="button" onClick={() => { if (preview.length) { onApplyBatchChanges(changes); onClose(); } }} disabled={!selectedBooks.length || !preview.length} className="min-h-11 rounded-xl bg-gradient-to-r from-[#c5a059] to-[#d4af37] px-5 text-xs font-bold text-[#120817] disabled:opacity-40">Apply Changes</button></div>
+          <div className="grid grid-cols-2 gap-2 sm:justify-self-end"><button type="button" onClick={onClose} className="min-h-11 rounded-xl border border-[#3d2448] px-4 text-xs font-bold text-stone-300 hover:bg-[#25132f]">Cancel</button><button type="button" onClick={() => { if (preview.length) { onApplyBatchChanges(changes); } }} disabled={!selectedBooks.length || !preview.length} className="min-h-11 rounded-xl bg-gradient-to-r from-[#c5a059] to-[#d4af37] px-5 text-xs font-bold text-[#120817] disabled:opacity-40">Apply Changes</button></div>
         </footer>
       </div>
     </div>

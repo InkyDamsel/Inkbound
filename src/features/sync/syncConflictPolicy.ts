@@ -1,3 +1,5 @@
+import { isPendingBackupRestore } from './backupRestoreSync';
+
 export interface MissingCloudRecordDecision {
   hasCloudRecord: boolean;
   baselineFingerprint?: string;
@@ -65,10 +67,20 @@ export function shouldRemoteChangeReplacePending({
 export function shouldApplyRemoteTombstone({
   tombstoneServerMillis = 0,
   latestRecordServerMillis = 0,
+  latestRecordBackupRestoredAt,
+  tombstoneBackupRestoredAt,
 }: {
   tombstoneServerMillis?: number;
   latestRecordServerMillis?: number;
+  latestRecordBackupRestoredAt?: string;
+  tombstoneBackupRestoredAt?: string;
 }): boolean {
+  const recordRestore = parseClientMillis(latestRecordBackupRestoredAt);
+  const deletionRestore = parseClientMillis(tombstoneBackupRestoredAt);
+  // A replace restore explicitly deleted this ID. An obsolete writer cannot
+  // recreate it by acquiring a later server timestamp for its earlier snapshot.
+  if (deletionRestore && deletionRestore !== recordRestore) return deletionRestore > recordRestore;
+  if (recordRestore > tombstoneServerMillis) return false;
   return latestRecordServerMillis <= tombstoneServerMillis;
 }
 
@@ -85,12 +97,17 @@ export function shouldRemoteReplacePendingMutation({
   remoteClientUpdatedAt,
   pendingClientUpdatedAt,
   pendingCapturedAfterCloudReconcile,
+  pendingBackupRestoreId,
 }: {
   remoteServerMillis?: number;
   remoteClientUpdatedAt?: string;
   pendingClientUpdatedAt?: string;
   pendingCapturedAfterCloudReconcile?: boolean;
+  pendingBackupRestoreId?: string;
 }): boolean {
+  // A selected backup is current, explicit reader intent even though the data
+  // inside it predates cloud records. Keep it until its own upload is confirmed.
+  if (isPendingBackupRestore({ backupRestoreId: pendingBackupRestoreId })) return false;
   if (pendingClientUpdatedAt && pendingCapturedAfterCloudReconcile !== true) return true;
   return shouldRemoteChangeReplacePending({
     remoteServerMillis,

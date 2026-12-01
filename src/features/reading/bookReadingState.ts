@@ -95,24 +95,7 @@ export function getAverageBookProgress(books: UserBookRecord[]): number {
  * those statuses mean the title is not part of the reader's active/read history.
  */
 export function withReadingStatus(book: UserBookRecord, status: ReadingStatus, date = localDateKey()): UserBookRecord {
-  if (status === 'finished') {
-    const finishedBook: UserBookRecord = {
-      ...book,
-      status,
-      customReadingStatusId: undefined,
-      progressPercentage: 100,
-      dateStarted: book.dateStarted,
-      dateFinished: date,
-    };
-    if (book.status !== 'finished') return appendReadingCompletion({ ...finishedBook, dateFinished: book.dateFinished }, date, 'manual');
-    const history = getReadingCompletions(book);
-    const matching = history.filter((entry) => entry.date === book.dateFinished);
-    if (matching.length !== 1 || book.dateFinished === date) return { ...finishedBook, dateFinished: book.dateFinished ?? date };
-    return {
-      ...finishedBook,
-      readingCompletions: history.map((entry) => entry.id === matching[0].id ? { ...entry, date } : entry),
-    };
-  }
+  if (status === 'finished') return withFinishedDate(book, date);
 
   if (status === 'tbr' || status === 'wishlist') {
     return {
@@ -134,6 +117,50 @@ export function withReadingStatus(book: UserBookRecord, status: ReadingStatus, d
   };
 }
 
+/**
+ * Explicit correction of the current finish date. The mirrored date and its
+ * unique completion are one recorded read, so editing it must not add a reread.
+ * Clearing only removes that dated completion; other reads and the reader's
+ * known reread count survive. Ambiguous histories are kept for manual review.
+ */
+export function withFinishedDate(book: UserBookRecord, date?: string): UserBookRecord {
+  const history = getReadingCompletions(book);
+  const storedHistory = book.readingCompletions?.length ? book.readingCompletions : history;
+  const matching = book.dateFinished ? history.filter((entry) => entry.date === book.dateFinished) : [];
+
+  if (!date) {
+    if (matching.length !== 1) return { ...book, dateFinished: undefined };
+    const rereadCount = Math.max(book.rereadCount ?? 0, Math.max(0, history.length - 1));
+    return {
+      ...book,
+      dateFinished: undefined,
+      readingCompletions: storedHistory.filter((entry) => entry.id !== matching[0].id),
+      ...(rereadCount > 0 || book.rereadCount !== undefined ? { rereadCount } : {}),
+    };
+  }
+
+  const finishedBook: UserBookRecord = {
+    ...book,
+    status: 'finished',
+    customReadingStatusId: undefined,
+    progressPercentage: 100,
+    dateFinished: date,
+  };
+  if (book.dateFinished === date) return finishedBook;
+  if (matching.length === 1) {
+    return {
+      ...finishedBook,
+      readingCompletions: storedHistory.map((entry) => entry.id === matching[0].id ? { ...entry, date } : entry),
+    };
+  }
+  // A mirrored date that cannot identify one event is not permission to add a
+  // second read or rewrite several historical events.
+  if (book.dateFinished && history.length) return finishedBook;
+  if (book.status !== 'finished' || !history.length) {
+    return appendReadingCompletion({ ...finishedBook, dateFinished: undefined }, date, 'manual');
+  }
+  return finishedBook;
+}
 
 export function getReadingCompletions(book: UserBookRecord): ReadingCompletion[] {
   const explicit = (book.readingCompletions ?? []).filter((completion) => Boolean(completion.date));

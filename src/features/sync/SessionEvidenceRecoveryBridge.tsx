@@ -1,3 +1,4 @@
+import { getBackupRestoreRevision, isCurrentBackupRestoreRevision } from './backupRestoreSync';
 import React, { useEffect } from 'react';
 import {
   collection,
@@ -72,11 +73,13 @@ export const SessionEvidenceRecoveryBridge: React.FC = () => {
     if (storage.getItem(repairKey(uid)) === REPAIR_VERSION) return undefined;
 
     let disposed = false;
+    const restoreRevision = getBackupRestoreRevision();
+    const isCurrent = () => !disposed && isCurrentBackupRestoreRevision(restoreRevision);
 
     const repair = async () => {
       try {
         const localSessions = readJson<ReadingSession[]>(SYNC_STORAGE_KEYS.sessions, []);
-        if (disposed) return;
+        if (!isCurrent()) return;
 
         const [cloudSessionsSnapshot, sessionTombstonesSnapshot] = await Promise.all([
           getDocs(collection(db!, 'users', uid, 'sessions')),
@@ -85,7 +88,7 @@ export const SessionEvidenceRecoveryBridge: React.FC = () => {
             where('kind', '==', 'sessions'),
           )),
         ]);
-        if (disposed) return;
+        if (!isCurrent()) return;
 
         const cloudIds = new Set(cloudSessionsSnapshot.docs.map((item) => item.id));
         const tombstonedIds = new Set(
@@ -100,6 +103,7 @@ export const SessionEvidenceRecoveryBridge: React.FC = () => {
 
         const recoverable = localSessions.filter((session) => (
           session?.id
+          && !session.backupRestoredAt
           && !cloudIds.has(session.id)
           && !tombstonedIds.has(session.id)
           && baseline.sessions[session.id] === undefined
@@ -116,6 +120,7 @@ export const SessionEvidenceRecoveryBridge: React.FC = () => {
             },
             { merge: true },
           )));
+          if (!isCurrent()) return;
           const failed = results.filter((result) => result.status === 'rejected');
           if (failed.length > 0) {
             throw new Error(`Could not recover ${failed.length} local session(s).`);

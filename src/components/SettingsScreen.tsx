@@ -23,6 +23,7 @@ import { useAccountSync } from '../context/AccountSyncContext';
 import { useUserPlan } from '../context/UserPlanContext';
 import { formatTrialDaysRemaining } from '../features/billing/trialAccess';
 import { buildInkboundBackup, buildLibraryCsv } from '../features/export/libraryExport';
+import type { BackupRestoreMode, ValidatedInkboundBackup } from '../features/export/backupRestoreValidation';
 import { localDateKey } from '../features/reading/sessionAnalytics';
 import {
   SERIES_OVERRIDES_STORAGE_KEY,
@@ -44,6 +45,7 @@ import {
 } from '../platform/runtimeSubscriptionManagement';
 import { removeRuntimeValuesByPrefix, writeRuntimeValue } from '../platform/runtimeStorage';
 import type { ReadingSession, UserBookRecord } from '../types';
+import { BackupRestorePanel } from './BackupRestorePanel';
 
 interface SettingsScreenProps {
   books: UserBookRecord[];
@@ -51,12 +53,16 @@ interface SettingsScreenProps {
   isDarkMode: boolean;
   setIsDarkMode: React.Dispatch<React.SetStateAction<boolean>>;
   onResetData: () => void;
+  onRestoreBackup: (backup: ValidatedInkboundBackup, mode: BackupRestoreMode) => Promise<void>;
+  onDownloadRestoreSafetyBackup: () => Promise<void>;
+  hasRestoreSafetyBackup: boolean;
+  restoreBlockedReason?: string;
 }
 
 const CLEAR_DEVICE_PHRASE = 'CLEAR THIS DEVICE';
 const DELETE_ACCOUNT_PHRASE = 'DELETE MY ACCOUNT';
 
-export const SettingsScreen: React.FC<SettingsScreenProps> = ({ books, sessions, isDarkMode, setIsDarkMode, onResetData }) => {
+export const SettingsScreen: React.FC<SettingsScreenProps> = ({ books, sessions, isDarkMode, setIsDarkMode, onResetData, onRestoreBackup, onDownloadRestoreSafetyBackup, hasRestoreSafetyBackup, restoreBlockedReason }) => {
   const { userPlan, accessSource, trialPremiumUntil, openUpgradeModal } = useUserPlan();
   const { user, signOutAccount } = useAccountSync();
   const [annualGoal, setAnnualGoal] = usePersistentState(ACCOUNT_DATA_STORAGE_KEYS.annualReadingGoal, '25');
@@ -169,7 +175,24 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ books, sessions,
 
       <section className="inkbound-panel rounded-3xl p-6"><h2 className="font-serif text-2xl text-[var(--ink-ivory)]">Reading goals</h2><p className="mt-1 text-sm text-[var(--ink-muted)]">Changes save automatically.</p><ResponsiveGrid minItemWidth={220} maxColumns={3} gap={16} className="mt-5"><label className="text-sm font-semibold text-[var(--ink-ivory)]">Annual reading goal<input type="number" inputMode="numeric" min="1" max="1000" value={annualGoal} onChange={(event) => setAnnualGoal(event.target.value)} className="mt-2 min-h-11 w-full rounded-xl border border-[var(--ink-border)] bg-[var(--ink-surface-soft)] px-3 text-[var(--ink-ivory)] outline-none" /></label><label className="text-sm font-semibold text-[var(--ink-ivory)]">Daily page target<input type="number" inputMode="numeric" min="1" max="5000" value={dailyGoalPages} onChange={(event) => setDailyGoalPages(event.target.value)} className="mt-2 min-h-11 w-full rounded-xl border border-[var(--ink-border)] bg-[var(--ink-surface-soft)] px-3 text-[var(--ink-ivory)] outline-none" /><span className="mt-1 block text-xs font-normal text-[var(--ink-muted)]">Used for print and ebook activity.</span></label><label className="text-sm font-semibold text-[var(--ink-ivory)]">Daily time target in minutes<input type="number" inputMode="numeric" min="1" max="1440" value={dailyGoalMins} onChange={(event) => setDailyGoalMins(event.target.value)} className="mt-2 min-h-11 w-full rounded-xl border border-[var(--ink-border)] bg-[var(--ink-surface-soft)] px-3 text-[var(--ink-ivory)] outline-none" /><span className="mt-1 block text-xs font-normal text-[var(--ink-muted)]">Used for timed reading and audiobook activity.</span></label></ResponsiveGrid></section>
 
-      <section className="inkbound-panel rounded-3xl p-6"><h2 className="font-serif text-2xl text-[var(--ink-ivory)]">Export your data</h2><p className="mt-2 text-sm leading-6 text-[var(--ink-muted)]">Download a complete Inkbound backup, or a spreadsheet-friendly copy of your library. Series corrections, ownership, subscription access, and Collections are included.</p><div className="mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap"><button type="button" onClick={() => void handleExportJSON()} className="quiet-shelf-primary-action justify-center"><Download className="h-4 w-4" /> Complete JSON backup</button><button type="button" onClick={() => void handleExportCSV()} className="quiet-shelf-secondary-action justify-center"><FileSpreadsheet className="h-4 w-4" /> Library CSV</button>{exported && <span className="inline-flex items-center gap-2 px-2 text-sm font-semibold text-emerald-400"><Check className="h-4 w-4" /> Export ready</span>}</div></section>
+      <section className="inkbound-panel rounded-3xl p-6">
+        <h2 className="font-serif text-2xl text-[var(--ink-ivory)]">Backup & Restore</h2>
+        <p className="mt-2 text-sm leading-6 text-[var(--ink-muted)]">Save a portable copy of your Inkbound library and reading history, or restore an earlier JSON backup. Backup and restore are included for every reader.</p>
+        <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+          <button type="button" onClick={() => void handleExportJSON()} className="quiet-shelf-primary-action justify-center"><Download className="h-4 w-4" /> Complete JSON backup</button>
+          <button type="button" onClick={() => void handleExportCSV()} className="quiet-shelf-secondary-action justify-center"><FileSpreadsheet className="h-4 w-4" /> Library CSV</button>
+          {exported && <span className="inline-flex items-center gap-2 px-2 text-sm font-semibold text-emerald-400"><Check className="h-4 w-4" /> Export ready</span>}
+        </div>
+        <BackupRestorePanel
+          books={books}
+          sessions={sessions}
+          accountId={user?.uid ?? null}
+          onRestoreBackup={onRestoreBackup}
+          onDownloadRestoreSafetyBackup={onDownloadRestoreSafetyBackup}
+          hasRestoreSafetyBackup={hasRestoreSafetyBackup}
+          restoreBlockedReason={restoreBlockedReason}
+        />
+      </section>
 
       <section className="rounded-3xl border border-[#c97b7b]/30 bg-[#c97b7b]/5 p-6"><h2 className="font-serif text-2xl text-[#e9b2b2]">Device & account data</h2><p className="mt-2 text-sm leading-6 text-[var(--ink-muted)]">Clearing this device keeps your saved Inkbound account. Deleting your account permanently removes the account and Inkbound data associated with it.</p><div className="mt-5 flex flex-col gap-3 sm:flex-row sm:flex-wrap"><button type="button" onClick={() => { setResetConfirmation(''); setResetDialogOpen(true); }} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-[#c97b7b]/40 px-4 text-sm font-bold text-[#e9b2b2] hover:bg-[#c97b7b]/10"><RotateCcw className="h-4 w-4" /> {user ? 'Clear device & sign out' : 'Clear data on this device'}</button><button type="button" disabled={!user} onClick={() => { setDeleteAccountError(''); setDeleteConfirmation(''); setDeleteAcknowledged(false); setDeleteSubscriptionAcknowledged(false); setDeletePassword(''); setDeleteDialogOpen(true); }} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#a65050] px-4 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-40"><Trash2 className="h-4 w-4" /> Delete account & data</button></div>{!user && <p className="mt-3 text-xs text-[var(--ink-muted)]">Sign in before requesting permanent account deletion.</p>}</section>
 

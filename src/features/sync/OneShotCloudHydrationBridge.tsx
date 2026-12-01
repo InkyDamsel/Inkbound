@@ -1,3 +1,4 @@
+import { chooseBackupRestoreRecord, getBackupRestoreRevision, isCurrentBackupRestoreRevision } from './backupRestoreSync';
 import React, { useEffect } from 'react';
 import { collection, doc, getDoc, getDocs } from 'firebase/firestore';
 import type { ReadingSession, UserBookRecord } from '../../types';
@@ -13,6 +14,7 @@ import { subscribeToRuntimeResume } from '../../platform/runtimeLifecycle';
 import { isNativeRuntime } from '../../platform/runtimePlatform';
 import { getRuntimeStorage, notifyRuntimeStorageChanged } from '../../platform/runtimeStorage';
 import { notifyCloudDataUpdated } from './cloudSyncEvents';
+import { shouldApplyRemoteTombstone } from './syncConflictPolicy';
 import {
   ACCOUNT_LIBRARY_MIGRATION_VERSION,
   accountLibraryMigrationVersionKey,
@@ -26,6 +28,13 @@ import {
 const BOOKS_KEY = SYNC_STORAGE_KEYS.books;
 const SESSIONS_KEY = SYNC_STORAGE_KEYS.sessions;
 const PROFILE_KEY = SYNC_STORAGE_KEYS.profile;
+
+interface RestoreTombstone {
+  kind?: string;
+  recordId?: string;
+  deletedAt?: { toMillis(): number };
+  backupRestoredAt?: string;
+}
 const OWNER_UID_KEY = SYNC_STORAGE_KEYS.localOwnerUid;
 const HYDRATION_REQUIRED_UID_KEY = SYNC_STORAGE_KEYS.hydrationRequiredOwnerUid;
 const LOCAL_HYDRATION_GRACE_MS = 1800;
@@ -82,9 +91,9 @@ function hasEstablishedLocalWorkingCopy(uid: string): boolean {
   }
 }
 
-function mergeById<T extends { id: string }>(localItems: T[], cloudItems: T[]): T[] {
+function mergeById<T extends { id: string; backupRestoredAt?: string }>(localItems: T[], cloudItems: T[]): T[] {
   const merged = new Map(localItems.map((item) => [item.id, item]));
-  cloudItems.forEach((item) => merged.set(item.id, item));
+  cloudItems.forEach((item) => merged.set(item.id, chooseBackupRestoreRecord(merged.get(item.id), item) ?? item));
   return [...merged.values()];
 }
 
@@ -92,6 +101,8 @@ function mergeBooksById(localItems: UserBookRecord[], cloudItems: UserBookRecord
   const merged = new Map(localItems.map((item) => [item.id, item]));
   cloudItems.forEach((item) => {
     const local = merged.get(item.id);
+    const restored = chooseBackupRestoreRecord(local, item);
+    if (restored) { merged.set(item.id, restored); return; }
     const withQuotes = mergeIncomingBookQuoteState(local, item);
     merged.set(item.id, mergeIncomingBookLoanState(local, withQuotes));
   });
@@ -131,6 +142,8 @@ export const OneShotCloudHydrationBridge: React.FC = () => {
     if (!user || !db) return undefined;
     const uid = user.uid;
     let disposed = false;
+    const restoreRevision = getBackupRestoreRevision();
+    const isCurrent = () => !disposed && isCurrentBackupRestoreRevision(restoreRevision);
     let timer: number | undefined;
     let hydrationRunning = false;
     let repairRunning = false;
@@ -140,13 +153,13 @@ export const OneShotCloudHydrationBridge: React.FC = () => {
     // an older cloud book. Repair only missing IDs, never replace local edits,
     // upload device records, or advance the incremental sync cursor.
     const repairMissingCloudBooks = async () => {
-      if (disposed || repairRunning || !isNativeRuntime() || !navigator.onLine) return;
+      if (!isCurrent() || repairRunning || !isNativeRuntime() || !navigator.onLine) return;
       const storage = getRuntimeStorage();
       if (!hasEstablishedLocalWorkingCopy(uid) || storage.getItem(repairKey) === 'complete') return;
       repairRunning = true;
       try {
         await hydrateLargeBrowserStorage();
-        if (disposed || !hasEstablishedLocalWorkingCopy(uid)) return;
+        if (!isCurrent() || !hasEstablishedLocalWorkingCopy(uid)) return;
         // Read deletion evidence alongside the inventory. A cloud document can
         // temporarily coexist with a tombstone on older clients; never restore
         // a record that was explicitly merged away or deleted.
@@ -154,11 +167,11 @@ export const OneShotCloudHydrationBridge: React.FC = () => {
           getDocs(collection(db!, 'users', uid, 'books')),
           getDocs(collection(db!, 'users', uid, 'syncTombstones')),
         ]);
-        if (disposed) return;
-        const deletedBookMillis = new Map(tombstoneSnapshot.docs
-          .map((item) => item.data() as { kind?: string; recordId?: string; deletedAt?: { toMillis(): number } })
+        if (!isCurrent()) return;
+        const deletedBooks = new Map(tombstoneSnapshot.docs
+          .map((item) => item.data() as RestoreTombstone)
           .filter((item) => item.kind === 'books' && item.recordId && item.deletedAt)
-          .map((item) => [item.recordId!, item.deletedAt!.toMillis()] as const));
+          .map((item) => [item.recordId!, item] as const));
 
         // Re-read local state after the network request to retain intervening edits.
         const current = readJson<UserBookRecord[]>(BOOKS_KEY, []);
@@ -171,15 +184,20 @@ export const OneShotCloudHydrationBridge: React.FC = () => {
           const cloudRecord = item.data() as CloudRecord<UserBookRecord>;
           const book = cloudRecord.data;
           if (!book?.id || ids.has(book.id) || pending.books?.[book.id]?.operation === 'delete') continue;
-          const deletedAt = deletedBookMillis.get(book.id);
-          if (deletedAt !== undefined && deletedAt >= (cloudRecord.updatedAt?.toMillis() ?? 0)) continue;
+          const tombstone = deletedBooks.get(book.id);
+          if (tombstone && shouldApplyRemoteTombstone({
+            tombstoneServerMillis: tombstone.deletedAt?.toMillis() ?? 0,
+            tombstoneBackupRestoredAt: tombstone.backupRestoredAt,
+            latestRecordServerMillis: cloudRecord.updatedAt?.toMillis() ?? 0,
+            latestRecordBackupRestoredAt: book.backupRestoredAt,
+          })) continue;
           recovered.push(book);
           ids.add(book.id);
         }
         if (recovered.length > 0) {
           writeJson(BOOKS_KEY, [...current, ...recovered]);
           await flushLargeBrowserStorage();
-          if (disposed) return;
+          if (!isCurrent()) return;
           notifyRuntimeStorageChanged(BOOKS_KEY);
           notifyCloudDataUpdated([BOOKS_KEY]);
         }
@@ -203,7 +221,7 @@ export const OneShotCloudHydrationBridge: React.FC = () => {
     };
 
     const hydrate = async () => {
-      if (disposed || hydrationRunning || !navigator.onLine) return;
+      if (!isCurrent() || hydrationRunning || !navigator.onLine) return;
 
       hydrationRunning = true;
       try {
@@ -212,7 +230,7 @@ export const OneShotCloudHydrationBridge: React.FC = () => {
         // deciding that this device needs another full cloud download.
         if (isNativeRuntime()) {
           await hydrateLargeBrowserStorage();
-          if (disposed) return;
+          if (!isCurrent()) return;
         }
 
         if (hasEstablishedLocalWorkingCopy(uid)) {
@@ -224,15 +242,32 @@ export const OneShotCloudHydrationBridge: React.FC = () => {
         const sessionsRef = collection(db!, 'users', uid, 'sessions');
         const profileRef = doc(db!, 'users', uid, 'profile', 'current');
 
-        const [bookSnapshot, sessionSnapshot, profileSnapshot] = await Promise.all([
+        const [bookSnapshot, sessionSnapshot, profileSnapshot, tombstoneSnapshot] = await Promise.all([
           getDocs(booksRef),
           getDocs(sessionsRef),
           getDoc(profileRef),
+          getDocs(collection(db!, 'users', uid, 'syncTombstones')),
         ]);
-        if (disposed) return;
+        if (!isCurrent()) return;
 
-        const cloudBooks = bookSnapshot.docs.map((item) => (item.data() as CloudRecord<UserBookRecord>).data).filter(Boolean);
-        const cloudSessions = sessionSnapshot.docs.map((item) => (item.data() as CloudRecord<ReadingSession>).data).filter(Boolean);
+        const tombstones = new Map(tombstoneSnapshot.docs.map((item) => {
+          const tombstone = item.data() as RestoreTombstone;
+          return [`${tombstone.kind}/${tombstone.recordId}`, tombstone] as const;
+        }));
+        const recordSurvives = <T extends { id: string; backupRestoredAt?: string }>(kind: string, record: CloudRecord<T>) => {
+          if (!record.data?.id) return false;
+          const tombstone = tombstones.get(`${kind}/${record.data.id}`);
+          return !tombstone || !shouldApplyRemoteTombstone({
+            tombstoneServerMillis: tombstone.deletedAt?.toMillis() ?? 0,
+            tombstoneBackupRestoredAt: tombstone.backupRestoredAt,
+            latestRecordServerMillis: record.updatedAt?.toMillis() ?? 0,
+            latestRecordBackupRestoredAt: record.data.backupRestoredAt,
+          });
+        };
+        const cloudBooks = bookSnapshot.docs.map((item) => item.data() as CloudRecord<UserBookRecord>)
+          .filter((record) => recordSurvives('books', record)).map((record) => record.data);
+        const cloudSessions = sessionSnapshot.docs.map((item) => item.data() as CloudRecord<ReadingSession>)
+          .filter((record) => recordSurvives('sessions', record)).map((record) => record.data);
         const storage = getRuntimeStorage();
         const previousOwnerUid = storage.getItem(OWNER_UID_KEY);
         const sameAccountLocalData = !previousOwnerUid || previousOwnerUid === uid;
@@ -274,7 +309,7 @@ export const OneShotCloudHydrationBridge: React.FC = () => {
         // is still only an in-memory/cache write.
         if (isNativeRuntime()) {
           await flushLargeBrowserStorage();
-          if (disposed) return;
+          if (!isCurrent()) return;
         }
 
         // Delta sync starts immediately after hydration. Seed its cursor from the
@@ -305,14 +340,14 @@ export const OneShotCloudHydrationBridge: React.FC = () => {
         notifyCloudDataUpdated([BOOKS_KEY, SESSIONS_KEY, PROFILE_KEY]);
       } catch (error) {
         console.warn('Inkbound one-time cloud restore could not complete; it will retry when connectivity returns.', error);
-        if (!disposed && hasEstablishedLocalWorkingCopy(uid)) openFromLocal();
+        if (isCurrent() && hasEstablishedLocalWorkingCopy(uid)) openFromLocal();
       } finally {
         hydrationRunning = false;
       }
     };
 
     const retryHydration = () => {
-      if (disposed || hasEstablishedLocalWorkingCopy(uid)) return;
+      if (!isCurrent() || hasEstablishedLocalWorkingCopy(uid)) return;
       void hydrate();
     };
 

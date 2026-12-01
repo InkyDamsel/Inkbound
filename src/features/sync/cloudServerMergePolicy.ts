@@ -1,4 +1,5 @@
 import type { UserBookRecord } from '../../types';
+import { chooseBackupRestoreRecord, isPendingBackupRestore } from './backupRestoreSync';
 import { mergeIncomingBookLoanState } from '../ownership/bookOwnership';
 import { mergeIncomingBookQuoteState } from '../reading/bookQuotePersistence';
 import { mergeIncomingManualCoverState } from './bookUserOwnedPersistence';
@@ -8,9 +9,10 @@ export interface PendingMutation<T> {
   data?: T;
   clientUpdatedAt: string;
   capturedAfterCloudReconcile?: boolean;
+  backupRestoreId?: string;
 }
 
-export function mergeServerCollectionById<T extends { id: string }>(
+export function mergeServerCollectionById<T extends { id: string; backupRestoredAt?: string }>(
   current: T[],
   server: T[],
   pending: Record<string, PendingMutation<T>>,
@@ -28,13 +30,15 @@ export function mergeServerCollectionById<T extends { id: string }>(
     // An explicit server refresh is a reconciliation pass, not a metadata-only
     // lookup. With no pending local intent, the saved account record is the
     // canonical current record for this ID and must replace stale device state.
-    merged.set(item.id, item);
+    merged.set(item.id, chooseBackupRestoreRecord(merged.get(item.id), item) ?? item);
   });
   return [...merged.values()];
 }
 
 /** Explicit removals survive stale snapshots; never remove the last usable edition. */
 export function reconcileEditionRemovals(local: UserBookRecord | undefined, incoming: UserBookRecord): UserBookRecord {
+  const restored = chooseBackupRestoreRecord(local, incoming);
+  if (restored) return restored;
   const removed = [...new Set([...(local?.removedEditionIds ?? []), ...(incoming.removedEditionIds ?? [])])];
   const candidates = new Map(incoming.editions.map(edition => [edition.id, edition]));
   for (const edition of local?.editions ?? []) {
@@ -122,6 +126,8 @@ function mergeServerMetadataIntoBook(localBook: UserBookRecord, serverBook: User
  * incoming author or summary wins when there is no pending local edit.
  */
 export function preserveExistingBookMetadata(local: UserBookRecord | undefined, incoming: UserBookRecord): UserBookRecord {
+  const restored = chooseBackupRestoreRecord(local, incoming);
+  if (restored) return restored;
   if (!local) return reconcileEditionRemovals(undefined, incoming);
   const validAuthor = (value?: string) => Boolean(value?.trim() && value.trim().toLowerCase() !== 'unknown author');
   const validSummary = (value?: string) => Boolean(value?.trim() && !/^summary unavailable[.]?$/i.test(value.trim()));
@@ -152,6 +158,9 @@ export function mergeBooksFromServer(
     if (pendingMutation?.operation === 'delete') return localBook;
 
     if (pendingMutation?.operation === 'upsert' && pendingMutation.data) {
+      if (isPendingBackupRestore(pendingMutation)) return pendingMutation.data;
+      const restored = chooseBackupRestoreRecord(pendingMutation.data, serverBook);
+      if (restored) return restored;
       // Unsynced local intent wins. Server metadata may fill genuine gaps, but
       // never replace the pending reader-owned state.
       return reconcileEditionRemovals(serverBook, reconcileEditionRemovals(pendingMutation.data, mergeServerMetadataIntoBook(pendingMutation.data, serverBook)));
@@ -161,6 +170,8 @@ export function mergeBooksFromServer(
     // record. Preserve only the explicitly protected reader-owned fields whose
     // dedicated merge policies are intentionally stronger than provider/cloud
     // replacement (quotes, loan state, and manual cover choices).
+    const restored = chooseBackupRestoreRecord(localBook, serverBook);
+    if (restored) return restored;
     const withQuotes = mergeIncomingBookQuoteState(localBook, serverBook);
     const withLoan = mergeIncomingBookLoanState(localBook, withQuotes);
     return preserveExistingBookMetadata(localBook, mergeIncomingManualCoverState(localBook, withLoan));
@@ -168,7 +179,12 @@ export function mergeBooksFromServer(
 
   serverById.forEach((serverBook, id) => {
     const pendingMutation = pending[id]?.capturedAfterCloudReconcile === true ? pending[id] : undefined;
-    if (pendingMutation?.operation !== 'delete') merged.push(reconcileEditionRemovals(undefined, serverBook));
+    if (pendingMutation?.operation === 'delete') return;
+    if (pendingMutation?.operation === 'upsert' && pendingMutation.data) {
+      merged.push(pendingMutation.data);
+      return;
+    }
+    merged.push(reconcileEditionRemovals(undefined, serverBook));
   });
 
   return merged;
