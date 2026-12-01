@@ -73,3 +73,27 @@ export function parseInkboundBackup(json: string): ValidatedInkboundBackup {
   }
   return parsed as unknown as ValidatedInkboundBackup;
 }
+
+export type BackupRestoreMode = 'merge' | 'replace';
+
+/** Pure preview: replacement deletions are enumerated, never inferred by persistence. */
+export function planBackupRestore(
+  backup: ValidatedInkboundBackup,
+  currentBooks: UserBookRecord[],
+  currentSessions: ReadingSession[],
+  mode: BackupRestoreMode,
+) {
+  const bookIds = new Set(backup.books.map(book => book.id));
+  const sessionIds = new Set(backup.sessions.map(session => session.id));
+  const deletedBooks = mode === 'replace' ? currentBooks.filter(book => !bookIds.has(book.id)) : [];
+  const deletedSessions = mode === 'replace' ? currentSessions.filter(session => !sessionIds.has(session.id)) : [];
+  // Merge is conservative: existing records win on identity conflicts.
+  const currentBookIds = new Set(currentBooks.map(book => book.id));
+  const currentSessionIds = new Set(currentSessions.map(session => session.id));
+  return {
+    books: mode === 'replace' ? backup.books : [...currentBooks, ...backup.books.filter(book => !currentBookIds.has(book.id))],
+    sessions: mode === 'replace' ? backup.sessions : [...currentSessions, ...backup.sessions.filter(session => !currentSessionIds.has(session.id))],
+    deletedBooks,
+    deletedSessions,
+  };
+}
