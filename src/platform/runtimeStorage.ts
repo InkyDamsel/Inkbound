@@ -167,3 +167,44 @@ export function removeRuntimeValuesByPrefix(prefix: string): number {
   }
   return removed;
 }
+
+/** Apply a prepared batch before publishing mutation events. Roll back synchronous
+ * adapter failures; this is not a durable transaction across process termination. */
+export function writeRuntimeJsonBatch(entries: readonly {
+  key: string;
+  value: unknown;
+  explicitDeleteIds?: string[];
+}[]): void {
+  const adapter = getRuntimeStorage();
+  const keys = new Set<string>();
+  const prepared = entries.map(entry => {
+    if (keys.has(entry.key)) throw new Error('Duplicate restore storage key.');
+    keys.add(entry.key);
+    const serialized = JSON.stringify(entry.value);
+    if (serialized === undefined) throw new Error('Invalid restore value.');
+    return { ...entry, serialized, previous: adapter.getItem(entry.key) };
+  }).filter(entry => entry.previous !== entry.serialized);
+  const attempted: typeof prepared = [];
+  try {
+    for (const entry of prepared) {
+      attempted.push(entry);
+      adapter.setItem(entry.key, entry.serialized);
+      if (adapter.getItem(entry.key) !== entry.serialized) throw new Error('Restore write verification failed.');
+    }
+  } catch (error) {
+    const failures: string[] = [];
+    for (const entry of attempted.reverse()) {
+      try {
+        if (entry.previous === null) adapter.removeItem(entry.key);
+        else adapter.setItem(entry.key, entry.previous);
+        if (adapter.getItem(entry.key) !== entry.previous) failures.push(entry.key);
+      } catch { failures.push(entry.key); }
+    }
+    if (failures.length) throw new Error('Restore rollback failed for: ' + failures.join(', '));
+    throw error;
+  }
+  for (const entry of prepared) {
+    notifyLocalRuntimeMutation(entry.key, true, entry.explicitDeleteIds);
+    notifyRuntimeStorageChanged(entry.key);
+  }
+}
