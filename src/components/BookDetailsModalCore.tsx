@@ -165,9 +165,7 @@ export const BookDetailsModal: React.FC<BookDetailsModalProps> = ({ book, librar
       editions: nextEditions,
     };
     const state = getBookReadingState(candidate);
-    if (state.progressNeedsCorrection) {
-      return withReadingStatus(candidate, 'finished', book.dateFinished ?? book.lastSessionDate ?? localDateKey());
-    }
+    // Edition metadata and selection are not reading completion events.
     return { ...candidate, progressPercentage: state.progressPercentage };
   };
 
