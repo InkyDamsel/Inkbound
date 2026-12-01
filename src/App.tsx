@@ -686,10 +686,15 @@ export default function App() {
       if (!selectedBookIds.includes(book.id)) return book;
       let updatedBook: UserBookRecord = { ...book };
       if (changes.format) updatedBook.editions = updatedBook.editions.map((edition) => edition.id === updatedBook.activeEditionId ? { ...edition, format: changes.format! } : edition);
-      if (changes.status) {
+      // A metadata edit must not replay an existing reading-status transition.
+      const statusChanged = changes.status !== undefined && (
+        changes.status !== book.status ||
+        (changes.status === 'custom' && changes.customReadingStatusId !== book.customReadingStatusId)
+      );
+      if (changes.status && (statusChanged || (changes.status === 'finished' && typeof changes.dateFinished === 'string'))) {
         updatedBook = changes.status === 'custom' && changes.customReadingStatusId
           ? withCustomReadingStatus(updatedBook, changes.customReadingStatusId)
-          : withReadingStatus(updatedBook, changes.status, today);
+          : withReadingStatus(updatedBook, changes.status, typeof changes.dateFinished === 'string' && changes.status === 'finished' ? changes.dateFinished : today);
       }
       if (changes.ownership) {
         updatedBook = withBookOwnership(
