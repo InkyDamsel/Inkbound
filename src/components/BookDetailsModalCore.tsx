@@ -415,7 +415,11 @@ export const BookDetailsModal: React.FC<BookDetailsModalProps> = ({ book, librar
     if (book.editions.length <= 1 || edition.id === activeEdition.id) return;
     if (!window.confirm('Remove this edition only? Your book and reading history will be kept.')) return;
     stopAutomaticEnrichmentForBook(book.id);
-    onUpdateBook({ ...book, editions: book.editions.filter(item => item.id !== edition.id) });
+    onUpdateBook({
+      ...book,
+      editions: book.editions.filter(item => item.id !== edition.id),
+      removedEditionIds: [...new Set([...(book.removedEditionIds ?? []), edition.id])],
+    });
   };
 
   const addEdition = () => {
