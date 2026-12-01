@@ -32,6 +32,7 @@ import {
   getAccountOwnedKeysToClearForOwnerChange,
   getAuxiliaryKeysToClearForOwnerChange,
 } from '../src/features/sync/auxiliaryAccountSyncConfig';
+import { applyBatchLibraryChanges } from '../src/features/library/batchLibraryEdit';
 import { normalizeLibraryRecord } from '../src/features/library/libraryNormalization';
 import { bookMatchesLibrarySearch, normalizeLibrarySearchText } from '../src/features/library/librarySearch';
 import { normalizeBookRating, normalizeSpiceLevel } from '../src/features/reading/bookRating';
@@ -575,8 +576,17 @@ const session = (overrides: Partial<ReadingSession>): ReadingSession => ({
   assert.deepEqual(updated.editions, book.editions);
   const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   const batch = app.slice(app.indexOf('const handleApplyBatchChanges'), app.indexOf('const handleDeleteSelected'));
-  assert.match(batch, /changes.status !== book.status/);
-  assert.match(batch, /if \(changes.status && \(statusChanged/);
+  assert.match(batch, /applyBatchLibraryChanges\(previous, selectedBookIds, changes\)/);
+  assert.match(batch, /commitCanonicalBooks\(next\)/);
+  const metadataOnly = applyBatchLibraryChanges([book], [book.id], { ownership: 'owned' }, '2026-12-01')[0];
+  const unchangedFinished = applyBatchLibraryChanges([book], [book.id], { status: 'finished' }, '2026-12-01')[0];
+  for (const result of [metadataOnly, unchangedFinished]) {
+    assert.equal(result.status, book.status);
+    assert.equal(result.dateFinished, book.dateFinished);
+    assert.deepEqual(result.readingCompletions, book.readingCompletions);
+    assert.equal(result.rereadCount, book.rereadCount);
+    assert.deepEqual(result.editions, book.editions);
+  }
   const details = fs.readFileSync(new URL('../src/components/BookDetailsModalCore.tsx', import.meta.url), 'utf8');
   const editionUpdate = details.slice(details.indexOf('const deriveBookForActiveEdition'), details.indexOf('const updateBook ='));
   assert.doesNotMatch(editionUpdate, /withReadingStatus\(/);
