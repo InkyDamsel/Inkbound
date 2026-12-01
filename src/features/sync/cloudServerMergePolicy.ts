@@ -33,6 +33,20 @@ export function mergeServerCollectionById<T extends { id: string }>(
   return [...merged.values()];
 }
 
+/** Explicit removals survive stale snapshots; never remove the last usable edition. */
+export function reconcileEditionRemovals(local: UserBookRecord | undefined, incoming: UserBookRecord): UserBookRecord {
+  const removed = [...new Set([...(local?.removedEditionIds ?? []), ...(incoming.removedEditionIds ?? [])])];
+  if (!removed.length) return incoming;
+  const editions = incoming.editions.filter(edition => !removed.includes(edition.id));
+  if (!editions.length) return incoming;
+  return {
+    ...incoming,
+    removedEditionIds: removed,
+    editions,
+    activeEditionId: editions.some(edition => edition.id === incoming.activeEditionId) ? incoming.activeEditionId : editions[0].id,
+  };
+}
+
 function preferredText(localValue?: string, serverValue?: string) {
   return localValue?.trim() ? localValue : serverValue;
 }
@@ -106,7 +120,7 @@ export function preserveExistingBookMetadata(local: UserBookRecord | undefined, 
   const validAuthor = (value?: string) => Boolean(value?.trim() && value.trim().toLowerCase() !== 'unknown author');
   const validSummary = (value?: string) => Boolean(value?.trim() && !/^summary unavailable[.]?$/i.test(value.trim()));
   return {
-    ...incoming,
+    ...reconcileEditionRemovals(local, incoming),
     work: {
       ...incoming.work,
       author: validAuthor(incoming.work.author) ? incoming.work.author : validAuthor(local.work.author) ? local.work.author : incoming.work.author,
@@ -134,7 +148,7 @@ export function mergeBooksFromServer(
     if (pendingMutation?.operation === 'upsert' && pendingMutation.data) {
       // Unsynced local intent wins. Server metadata may fill genuine gaps, but
       // never replace the pending reader-owned state.
-      return mergeServerMetadataIntoBook(pendingMutation.data, serverBook);
+      return reconcileEditionRemovals(serverBook, mergeServerMetadataIntoBook(pendingMutation.data, serverBook));
     }
 
     // No local mutation is pending: the account copy is the canonical latest
