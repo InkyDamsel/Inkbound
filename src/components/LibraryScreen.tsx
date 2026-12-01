@@ -188,9 +188,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   const orderedBooks = useMemo(() => sortBy === 'custom'
     ? orderLibraryIds(filteredBooks, customOrders[orderingContext] ?? [])
     : filteredBooks, [filteredBooks, sortBy, customOrders, orderingContext]);
-  const moveCustomBook = (id: string, direction: -1 | 1) => {
-    const currentIndex = orderedBooks.findIndex(book => book.id === id);
-    const target = orderedBooks[currentIndex + direction];
+  const moveCustomBookTo = (id: string, position: number) => {
+    if (!Number.isInteger(position) || position < 1 || position > orderedBooks.length) return;
+    const target = orderedBooks[position - 1];
     if (!target) return;
     const contextBooks = (section === 'rereads' ? rereadBooks : books)
       .filter(book => tagFilter === 'all' || (book.privateTags ?? []).some(tag => normalizeTag(tag) === tagFilter));
@@ -204,6 +204,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         target.id,
       ),
     }));
+  };
+  const moveCustomBook = (id: string, direction: -1 | 1) => {
+    moveCustomBookTo(id, orderedBooks.findIndex(book => book.id === id) + direction + 1);
   };
   const totalPages = Math.max(1, Math.ceil(orderedBooks.length / LIBRARY_PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -286,14 +289,14 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         {sortBy === 'custom' && filteredBooks.length > 0 && (
           <section className="inkbound-panel p-3 sm:p-4" aria-label="Custom book ordering">
             <button type="button" aria-expanded={customOrderExpanded} aria-controls="library-custom-order-controls" onClick={() => setCustomOrderExpanded(expanded => !expanded)} className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg text-left text-sm font-semibold text-[#e2bd66]">
-              <span>Custom order <span className="font-normal text-[#ad9fac]">— {customOrderExpanded ? 'Use the arrows to arrange books. Changes save automatically.' : 'Expand to rearrange books.'}</span></span>
+              <span>Custom order <span className="font-normal text-[#ad9fac]">— {customOrderExpanded ? 'Enter a position or use the arrows. Changes save automatically.' : 'Expand to rearrange books.'}</span></span>
               <ChevronDown className={`h-4 w-4 shrink-0 transition-transform ${customOrderExpanded ? 'rotate-180' : ''}`} />
             </button>
             {customOrderExpanded && <div id="library-custom-order-controls" className="mt-3 grid gap-2 sm:grid-cols-2">
               {paginatedBooks.map((book, index) => {
                 const absoluteIndex = (safePage - 1) * LIBRARY_PAGE_SIZE + index;
                 return <div key={book.id} className="flex min-w-0 items-center gap-2 rounded-xl border border-[#c5a059]/20 bg-[#0d0910] px-3 py-2">
-                  <span className="w-7 shrink-0 text-xs text-[#e2bd66]">{absoluteIndex + 1}.</span>
+                  <input key={absoluteIndex} type="number" min={1} max={orderedBooks.length} step={1} defaultValue={absoluteIndex + 1} aria-label={`Move ${book.work.title} to position`} className="min-h-10 w-16 shrink-0 rounded-lg border border-[#c5a059]/30 bg-transparent px-2 text-xs text-[#e2bd66]" onBlur={event => { const position = event.currentTarget.valueAsNumber; event.currentTarget.value = String(absoluteIndex + 1); moveCustomBookTo(book.id, position); }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { event.currentTarget.value = String(absoluteIndex + 1); event.currentTarget.blur(); } }} />
                   <span className="min-w-0 flex-1 truncate text-sm text-[#f4efe6]" title={book.work.title}>{book.work.title}</span>
                   <button type="button" disabled={absoluteIndex === 0} onClick={() => moveCustomBook(book.id, -1)} className="quiet-shelf-secondary-action min-h-10 min-w-10 justify-center disabled:opacity-30" aria-label={`Move ${book.work.title} up`}>↑</button>
                   <button type="button" disabled={absoluteIndex === orderedBooks.length - 1} onClick={() => moveCustomBook(book.id, 1)} className="quiet-shelf-secondary-action min-h-10 min-w-10 justify-center disabled:opacity-30" aria-label={`Move ${book.work.title} down`}>↓</button>
