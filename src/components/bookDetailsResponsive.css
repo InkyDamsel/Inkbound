@@ -238,3 +238,39 @@
     min-height: 44px;
   }
 }
+
+/* Session-level editing is an essential action, not an optional topbar control. */
+.book-details-modal-host .book-details-session-edit {
+  display: inline-flex !important;
+  visibility: visible !important;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.book-details-modal-host .book-details-session-edit > span {
+  display: inline !important;
+}
+/* Portal the existing session dialogs above Book Details and its companions.
+   Keep their existing scroll container and canonical mutation callbacks. */
+.book-details-session-dialog-layer > div.fixed {
+  z-index: 260;
+}
+.book-details-session-dialog-layer .quiet-shelf-secondary-action,
+.book-details-session-dialog-layer .quiet-shelf-primary-action {
+  display: inline-flex !important;
+  visibility: visible !important;
+  min-height: 44px;
+  width: auto;
+  padding-inline: 1rem;
+  white-space: normal;
+}
+.book-details-session-dialog-layer .quiet-shelf-secondary-action > span,
+.book-details-session-dialog-layer .quiet-shelf-primary-action > span {
+  display: inline !important;
+}
+@media (max-width: 639px) {
+  .book-details-session-dialog-layer .quiet-shelf-primary-action {
+    width: 100%;
+  }
+}

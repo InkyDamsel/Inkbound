@@ -53,6 +53,15 @@ assert.ok(sessionCss.includes('display: grid !important;') && sessionCss.include
 assert.ok(sessionCss.includes('display: inline-flex !important;'),
   'All three compact session controls must remain visible.');
 
+// Per-session Edit must remain visible even when the app shell hides secondary
+// topbar actions. Nested session dialogs must clear Book Details' z-index.
+assert.match(core, /book-details-session-edit quiet-shelf-secondary-action/);
+assert.match(css, /\.book-details-modal-host \.book-details-session-edit\s*\{[^}]*display: inline-flex !important/);
+assert.match(css, /\.book-details-modal-host \.book-details-session-edit > span\s*\{[^}]*display: inline !important/);
+assert.match(core, /createPortal\(\s*<div className="book-details-session-dialog-layer"/);
+assert.match(core, /session=\{editingSession\}[^>]*onSave=\{onUpdateSession\}/);
+assert.match(css, /\.book-details-session-dialog-layer > div\.fixed\s*\{[^}]*z-index: 260/);
+
 // All companion dialogs share the same CTA/footer styling; never depend on a
 // narrow generic .quiet-shelf-primary-action pill in a portal.
 const companionCss = read('src/components/bookDetailsDialogActions.css');
