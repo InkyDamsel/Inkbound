@@ -1,4 +1,4 @@
-import React, { FormEvent, useEffect, useRef, useState } from 'react';
+import React, { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 
 import { BrowserMultiFormatReader } from '@zxing/browser';
 import { BarcodeFormat, DecodeHintType } from '@zxing/library';
@@ -20,6 +20,12 @@ import {
   type AuthorCatalogDiagnostics,
 } from '../features/book-search/data/googleBooksApi';
 import { createBookFromSearchEdition } from '../features/book-search/mapping/bookSearchMapper';
+import { findSearchLibraryPresence, findSearchReferencePresence, indexSearchLibrary, indexSearchReferences } from '../features/library/searchLibraryPresence';
+import { usePersistentState } from '../hooks/usePersistentState';
+import { ACCOUNT_DATA_STORAGE_KEYS, referenceCatalogStorageKey } from '../features/sync/storageKeys';
+import { referenceAccountReady } from '../features/collections/referenceCatalogStorage';
+import { mergeReferenceCatalogs, type ReferenceCatalog } from '../features/collections/referenceCatalog';
+import type { CollectionDefinition } from '../features/collections/collectionDefinitions';
 import { coverAuthorQueries, coverTitleEvidenceHints, damagedTitleFragments, rankAuthorHints, splitTitleRunQueries, isDemotedCoverTitleLine, shortTitleQueries, stripCoverPromoLines, titleAuthorPartQueries, titleSurnameRecoveryQueries } from '../features/book-search/coverTextAnalysis';
 import { collectPrintedIsbnEvidence, isValidCatalogIsbn, sameCatalogIsbn, selectCatalogIsbnFromBarcodes, selectPreferredPrintedIsbn } from '../features/book-search/isbnResolution';
 import { coverApproximatelyMatchesWork, coverMatchesWork, isScannerBatchIdentityConsistent, scannerCoverTitle, scannerEditionKey } from '../features/book-search/scannerVerification';
@@ -52,9 +58,14 @@ interface AddBookModalProps {
   currentBookCount: number;
   initialSearchQuery?: string;
   onClose: () => void;
-  onAddBook: (newBook: UserBookRecord) => void;
+  books: UserBookRecord[];
+  accountUid?: string;
+  onAddBook: (newBook: UserBookRecord) => boolean;
+  onAddSearchBook: (work: BookSearchWorkGroup, edition: BookSearchEdition, newBook: UserBookRecord) => boolean;
+  onAddSearchEdition: (bookId: string, work: BookSearchWorkGroup, edition: BookSearchEdition) => boolean;
+  onViewBook: (bookId: string) => void;
   onAddMultipleBooks?: (newBooks: UserBookRecord[]) => boolean;
-  onRemoveBook?: (book: UserBookRecord) => void;
+  onRemoveBook?: (book: UserBookRecord) => boolean;
 }
 
 type AddBookTab = 'search' | 'scan' | 'manual';
@@ -197,7 +208,7 @@ const today = () => {
 const uniqueId = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 const isCustomOwnershipSelection = (selection: OwnershipSelection): selection is CustomOwnershipSelection => selection.startsWith('custom:');
 
-export const AddBookModal: React.FC<AddBookModalProps> = ({ onClose, onAddBook, onAddMultipleBooks, onRemoveBook, initialSearchQuery = '' }) => {
+export const AddBookModal: React.FC<AddBookModalProps> = ({ books, accountUid, onClose, onAddBook, onAddSearchBook, onAddSearchEdition, onViewBook, onAddMultipleBooks, onRemoveBook, initialSearchQuery = '' }) => {
   const [activeTab, setActiveTab] = useState<AddBookTab>('search');
   const [query, setQuery] = useState(initialSearchQuery);
   const [results, setResults] = useState<BookSearchWorkGroup[]>([]);
@@ -205,7 +216,20 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({ onClose, onAddBook, 
   const [searchError, setSearchError] = useState<string | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
   const [pendingSearchEdition, setPendingSearchEdition] = useState<PendingSearchEdition | null>(null);
+  // Only tracks our own successful adds for the optional accidental-add undo;
+  // the canonical library index owns all presence badges.
   const [addedSearchBooks, setAddedSearchBooks] = useState<Map<string, UserBookRecord>>(() => new Map());
+  const [selectedSearchEditions, setSelectedSearchEditions] = useState<Record<string, string>>({});
+  const libraryIndex = useMemo(() => indexSearchLibrary(books), [books]);
+  const [referenceStore] = usePersistentState<ReferenceCatalog>(referenceCatalogStorageKey(accountUid ?? 'signed-out'), {});
+  const [collectionDefinitions] = usePersistentState<CollectionDefinition[]>(ACCOUNT_DATA_STORAGE_KEYS.collectionDefinitions, []);
+  const referencesReady = referenceAccountReady(accountUid);
+  const referenceIndex = useMemo(() => {
+    if (!referencesReady) return indexSearchReferences({});
+    try { return indexSearchReferences(mergeReferenceCatalogs(referenceStore)); }
+    catch { return indexSearchReferences({}); }
+  }, [referenceStore, referencesReady]);
+  const collectionNames = useMemo(() => new Map(collectionDefinitions.map((collection) => [collection.id, collection.name])), [collectionDefinitions]);
   const [authorPage, setAuthorPage] = useState<AuthorPageState | null>(null);
   const [authorNextStartIndex, setAuthorNextStartIndex] = useState(0);
   const [authorProviderTotal, setAuthorProviderTotal] = useState<number | null>(null);
@@ -1970,15 +1994,14 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({ onClose, onAddBook, 
     const key = searchEditionKey(work, edition);
     if (addedSearchBooks.has(key)) return;
     const book = createBookFromSearchEdition({ work, edition, status: 'tbr' });
-    onAddBook(book);
-    storeAddedSearchBook(work, edition, book);
+    if (onAddSearchBook(work, edition, book)) storeAddedSearchBook(work, edition, book);
   };
 
   const removeAddedSearchBook = (work: BookSearchWorkGroup, edition: BookSearchEdition) => {
     const key = searchEditionKey(work, edition);
     const book = addedSearchBooks.get(key);
     if (!book || !onRemoveBook) return;
-    onRemoveBook(book);
+    if (!onRemoveBook(book)) return;
     setAddedSearchBooks((current) => {
       const next = new Map(current);
       next.delete(key);
@@ -1993,7 +2016,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({ onClose, onAddBook, 
     if (!addedSearchBooks.has(key)) {
       const baseBook = createBookFromSearchEdition({ work, edition, status: 'tbr' });
       const book = applyReadingStatusSelection(baseBook, selectedStatus);
-      onAddBook(book);
+      if (!onAddSearchBook(work, edition, book)) { setPendingSearchEdition(null); return; }
       storeAddedSearchBook(work, edition, book);
     }
     setPendingSearchEdition(null);
@@ -2062,7 +2085,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({ onClose, onAddBook, 
       dateAddedAt: new Date().toISOString(),
     };
 
-    onAddBook(applyReadingStatusSelection(baseBook, statusSelection, addedOn));
+    if (!onAddBook(applyReadingStatusSelection(baseBook, statusSelection, addedOn))) return;
     if (keepOpen) {
       setTitle('');
       setAuthor('');
@@ -2146,11 +2169,16 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({ onClose, onAddBook, 
             {results.length > 0 && (
               <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {visibleSearchResults.map((work) => {
-                  const edition = work.editions[0];
+                  const edition = work.editions.find((candidate) => searchEditionKey(work, candidate) === selectedSearchEditions[work.key]) ?? work.editions[0];
                   if (!edition) return null;
                   const key = searchEditionKey(work, edition);
-                  const addedBook = addedSearchBooks.get(key);
-                  const added = Boolean(addedBook);
+                  const presence = findSearchLibraryPresence(libraryIndex, work, edition);
+                  const justAdded = addedSearchBooks.get(key);
+                  const addedBook = justAdded && books.some((book) => book.id === justAdded.id) ? justAdded : undefined;
+                  const existingBooks = presence.exact.length ? presence.exact : presence.matches;
+                  const added = existingBooks.length > 0 || Boolean(addedBook);
+                  const referenceNames = [...new Set(findSearchReferencePresence(referenceIndex, work).map((entry) => collectionNames.get(entry.collectionId) ?? entry.collectionName))];
+                  const savedFormats = [...new Set(presence.matches.flatMap((book) => book.editions.map((saved) => FORMAT_OPTIONS.find((option) => option.value === saved.format)?.label ?? saved.format)))];
                   return (
                     <article key={work.key} className="flex min-w-0 flex-col rounded-2xl border border-[#c5a059]/18 bg-[#1d1422] p-4">
                       <h3 className="line-clamp-2 font-serif text-xl leading-tight text-[#f4efe6]">{work.title}</h3>
@@ -2170,38 +2198,35 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({ onClose, onAddBook, 
                         ))}
                       </div>
 
+                      {work.editions.length > 1 && <label className="mt-3 block text-xs text-[#ad9fac]">Catalog edition
+                        <select className="inkbound-select mt-1 min-h-11 w-full" value={key} onChange={(event) => setSelectedSearchEditions((current) => ({ ...current, [work.key]: event.target.value }))}>
+                          {work.editions.map((candidate) => <option key={searchEditionKey(work, candidate)} value={searchEditionKey(work, candidate)}>{[FORMAT_OPTIONS.find((option) => option.value === candidate.format)?.label ?? candidate.format, candidate.isbn13 ?? candidate.isbn10, candidate.editionName].filter(Boolean).join(' · ')}</option>)}
+                        </select>
+                      </label>}
+                      {referenceNames.length > 0 && <p className="mt-3 break-words rounded-lg border border-[#c5a059]/20 bg-[#c5a059]/5 px-3 py-2 text-xs text-[#d8c28b]">In reference catalog: {referenceNames.join(', ')}</p>}
                       <div className={`mt-4 flex min-h-36 gap-3 rounded-xl border p-3 ${added ? 'border-[#c5a059]/35 bg-[#17131b]' : 'border-white/7 bg-[#120c15]'}`}>
                         {edition.coverUrl ? <img src={edition.coverUrl} alt="" className="h-28 w-20 shrink-0 rounded object-cover" /> : <span className="grid h-28 w-20 shrink-0 place-items-center rounded bg-gradient-to-br from-[#5c3d62] to-[#171117]"><BookOpen /></span>}
                         <div className="flex min-w-0 flex-1 flex-col text-xs text-[#ad9fac]">
                           <strong className="block text-[#f4efe6]">{FORMAT_OPTIONS.find((option) => option.value === edition.format)?.label ?? edition.format}</strong>
                           {edition.pageCount ? <span className="mt-1 block">{edition.pageCount} pages</span> : <span className="mt-1 block text-[#776b78]">Page count unavailable</span>}
                           <div className="mt-auto pt-3">
-                            {addedBook ? (
-                              <div className="rounded-xl border border-[#c5a059]/20 bg-[#1d1720] px-3 py-2.5">
-                                <div className="flex items-center justify-between gap-2">
-                                  <div className="flex min-w-0 items-center gap-2 font-semibold text-[#e5c158]">
-                                    <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#c5a059]/15"><Check className="h-3.5 w-3.5" /></span>
-                                    <span className="truncate">In your library</span>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => removeAddedSearchBook(work, edition)}
-                                    disabled={!onRemoveBook}
-                                    className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-white/10 text-[#8f8290] transition hover:border-rose-400/50 hover:bg-rose-500/10 hover:text-rose-300 disabled:opacity-40"
-                                    aria-label={`Remove ${work.title} from your library`}
-                                    title="Remove accidental add"
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
-                                </div>
-                                <p className="mt-1.5 pl-8 text-[11px] font-medium text-[#bcaebe]">Added to TBR</p>
-                              </div>
-                            ) : (
-                              <div className="flex flex-col gap-2">
-                                <button type="button" onClick={() => quickAddSearchEdition(work, edition)} className="quiet-shelf-primary-action min-h-10 justify-center px-3">+ Add</button>
-                                <button type="button" onClick={() => chooseSearchEdition(work, edition)} className="min-h-9 text-xs font-bold text-[#d8c28b]">Choose list</button>
+                            {(existingBooks.length > 0 || addedBook) && (
+                              <div className="mb-2 space-y-2 rounded-xl border border-[#c5a059]/20 bg-[#1d1720] p-2.5">
+                                <p className="flex items-center gap-1.5 font-semibold text-[#e5c158]"><Check className="h-4 w-4 shrink-0" /> In your library</p>
+                                <p className="break-words text-[11px] text-[#bcaebe]">{savedFormats.length ? 'Saved formats: ' + savedFormats.join(', ') : 'Saved in this session'}</p>
+                                <p className="text-[11px] text-[#ad9fac]">{presence.exact.length ? 'This edition is already saved' : presence.editionTarget ? 'Different edition available' : addedBook ? 'Saved to your library' : 'Exact edition not confirmed'}</p>
+                                {(existingBooks.length ? existingBooks : addedBook ? [addedBook] : []).map((book) => <button key={book.id} type="button" onClick={() => onViewBook(book.id)} className="inline-flex min-h-10 w-full items-center justify-center rounded-lg border border-[#c5a059]/30 px-2 text-xs font-bold text-[#e5c158]">View book{existingBooks.length > 1 ? ' · ' + book.editions.map((saved) => saved.format).join(', ') : ''}</button>)}
+                                {addedBook && onRemoveBook && <button type="button" onClick={() => removeAddedSearchBook(work, edition)} className="inline-flex min-h-10 w-full items-center justify-center gap-1 text-xs text-[#bcaebe] hover:text-rose-300"><Trash2 className="h-3.5 w-3.5" /> Undo this add</button>}
                               </div>
                             )}
+                            {!presence.exact.length && !addedBook && (presence.editionTarget ? (
+                              <button type="button" onClick={() => onAddSearchEdition(presence.editionTarget!.id, work, edition)} className="quiet-shelf-primary-action min-h-11 w-full justify-center px-3">+ Add edition</button>
+                            ) : (
+                              <div className="flex flex-col gap-2">
+                                <button type="button" onClick={() => quickAddSearchEdition(work, edition)} className="quiet-shelf-primary-action min-h-11 justify-center px-3">{presence.matches.length ? '+ Add separately' : '+ Add'}</button>
+                                <button type="button" onClick={() => chooseSearchEdition(work, edition)} className="min-h-11 text-xs font-bold text-[#d8c28b]">Choose list</button>
+                              </div>
+                            ))}
                           </div>
                         </div>
                       </div>

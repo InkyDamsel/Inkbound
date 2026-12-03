@@ -8,6 +8,7 @@ const checks = [
   'scripts/importer-safety-regressions.ts',
   'scripts/importer-history-regressions.ts',
   'scripts/reference-catalog-regressions.ts',
+  'scripts/search-library-presence-regressions.ts',
 ];
 
 const failures = [];
