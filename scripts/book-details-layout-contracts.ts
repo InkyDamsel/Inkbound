@@ -59,7 +59,13 @@ assert.match(core, /book-details-session-edit quiet-shelf-secondary-action/);
 assert.match(css, /\.book-details-modal-host \.book-details-session-edit\s*\{[^}]*display: inline-flex !important/);
 assert.match(css, /\.book-details-modal-host \.book-details-session-edit > span\s*\{[^}]*display: inline !important/);
 assert.match(core, /createPortal\(\s*<div className="book-details-session-dialog-layer"/);
-assert.match(core, /session=\{editingSession\}[^>]*onSave=\{onUpdateSession\}/);
+// A JSX arrow callback contains ">" before the closing tag. Bound the
+// match by the component's self-closing delimiter instead of a single ">".
+const sessionEditors = core.match(/<SessionEditorModal\b(?:(?!\/>)[\s\S])*\/>/g) ?? [];
+const editSessionEditor = sessionEditors.find((editor) => /session=\{editingSession\}/.test(editor));
+assert.ok(editSessionEditor, 'Book Details must render the existing session editor for the selected session.');
+assert.match(editSessionEditor, /onSave=\{onUpdateSession\}/, 'Editing must reuse the canonical session update handler.');
+assert.match(editSessionEditor, /onDelete=\{onDeleteSession\}/, 'Editing must reuse the canonical session delete handler.');
 assert.match(css, /\.book-details-session-dialog-layer > div\.fixed\s*\{[^}]*z-index: 260/);
 
 // All companion dialogs share the same CTA/footer styling; never depend on a
