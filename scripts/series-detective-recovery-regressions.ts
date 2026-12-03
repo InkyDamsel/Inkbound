@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { UserBookRecord } from '../src/types';
 import { buildSeriesLibrary, canonicalSeriesIdentity, seriesNamesAreCompatible } from '../src/features/series/seriesLibrary';
-import { summarizeSeriesRoster, type SeriesRosterEntry } from '../src/features/series/seriesDetectiveRoster';
+import { buildSeriesRoster, summarizeSeriesRoster, type SeriesRosterEntry } from '../src/features/series/seriesDetectiveRoster';
 // Discovery from search has no owned numbered anchor: probe opening volumes.
 const unanchoredPlan = planSeriesDiscoveryQueries({ seriesName: 'Sample Chronicles', author: 'A. Reader', knownPositions: [] });
 assert.deepEqual(unanchoredPlan.targetPositions, [1, 2, 3, 4, 5]);
@@ -24,8 +24,10 @@ assert.ok(!distantPlan.targetPositions.includes(1000000000));
 
 import { planSeriesDiscoveryQueries, MAX_GAP_QUERY_TARGETS, FORWARD_QUERY_TARGETS } from '../src/features/series/seriesDetectiveQueryPlan';
 import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, detectiveCandidatePublishers, isDetectiveRosterNoise, isDetectiveSeriesTitleCandidate } from '../src/features/series/seriesDetectiveBranding';
-import { parseDetectiveOpenLibrarySeries } from '../src/features/series/seriesDetectiveOpenLibraryApi';
+import { mapDetectiveOpenLibraryCandidate, parseDetectiveOpenLibrarySeries } from '../src/features/series/seriesDetectiveOpenLibraryApi';
 import { assessDetectiveClaims, membershipClaim, canPersistDetectiveMembership, verifiedDetectiveWritePosition } from '../src/features/series/seriesDetectiveClaims';
+import { assembleDetectiveCandidates, classifySeriesCandidates } from '../src/features/series/seriesDetectiveDiscovery';
+import { createBookFromSeriesDetectiveCandidate } from '../src/features/series/seriesDetectiveToLibrary';
 import type { DetectiveMergeCandidate } from '../src/features/series/seriesDetectiveMerge';
 import { mergeDetectiveCandidates } from '../src/features/series/seriesDetectiveMerge';
 import {
@@ -1200,5 +1202,116 @@ assert.equal(assessDetectiveClaims('Wellard Asylum', conflictingSeries.flatMap((
 // Scraped or title-inferred hints do not create raw API membership assertions.
 const scrapedHint = { ...membershipOnly, membershipClaims: [] };
 assert.equal(assessDetectiveClaims('Wellard Asylum', mergeDetectiveCandidates([scrapedHint, matchingMembership])[0].membershipClaims).membershipVerified, false);
+
+// Production roster pipeline: raw provider records -> merge -> evidence ->
+// ownership -> presentation -> canonical write eligibility. No network.
+const pipelineRecord = (
+  provider: DetectiveMergeCandidate['provider'], title: string, author: string,
+  seriesName?: string, order: number | null = null, externalSeriesId?: string,
+  publisher = 'Fixture Press',
+): DetectiveMergeCandidate => {
+  const key = provider + ':' + title + ':' + author;
+  const edition: DetectiveMergeCandidate['edition'] = {
+    source: provider, externalEditionId: key, title, authors: [author],
+    genres: [], publicationYear: 2025, format: 'hardcover', specialFeatures: [], publisher,
+  };
+  return {
+    work: { key, title, authors: [author], genres: [], editions: [edition] },
+    edition, provider, seriesName, seriesStructured: Boolean(seriesName), position: order,
+    membershipClaims: membershipClaim(provider, key, seriesName, order, externalSeriesId),
+  };
+};
+
+const pipelineAnchor = pipelineRecord('hardcover', 'Anchor Novel', 'A. Reader', 'Fixture Saga', 1, 'fixture-series');
+const pipelineAnchorSecond = pipelineRecord('open-library', 'Anchor Novel', 'A. Reader', 'Fixture Saga', 1);
+const pipelineOwned = createBookFromSeriesDetectiveCandidate({
+  work: pipelineAnchor.work, edition: pipelineAnchor.edition, seriesName: 'Fixture Saga',
+  verification: 'verified', position: 1,
+  membershipClaims: [...pipelineAnchor.membershipClaims!, ...pipelineAnchorSecond.membershipClaims!],
+});
+const pipelineBefore = JSON.stringify(pipelineOwned);
+const pipelineSibling = pipelineRecord('hardcover', 'Second Novel', 'A. Reader', 'Fixture Saga', 2, 'fixture-series');
+const pipelineExistence = pipelineRecord('open-library', 'Second Novel', 'A. Reader');
+const pipelineSingleResult = assembleDetectiveCandidates('Fixture Saga', 'A. Reader',
+  [pipelineAnchor, pipelineAnchorSecond, pipelineSibling, pipelineExistence], [pipelineOwned]);
+const pipelineSingle = classifySeriesCandidates('Fixture Saga', pipelineSingleResult.candidates, [pipelineOwned]);
+assert.equal(pipelineSingle.owned.length, 1);
+assert.equal(pipelineSingle.missing.length, 1);
+assert.equal(pipelineSingle.missing[0].verification, 'review');
+assert.equal(pipelineSingle.missing[0].position, null);
+assert.equal(canPersistDetectiveMembership(pipelineSingle.missing[0]), false);
+assert.equal(pipelineSingle.completeness, 'partial');
+
+const pipelineCorroborated = pipelineRecord('open-library', 'Second Novel', 'A. Reader', 'Fixture Saga', 2);
+const pipelineVerified = classifySeriesCandidates('Fixture Saga',
+  assembleDetectiveCandidates('Fixture Saga', 'A. Reader',
+    [pipelineAnchor, pipelineAnchorSecond, pipelineSibling, pipelineCorroborated], [pipelineOwned]).candidates, [pipelineOwned]);
+assert.equal(pipelineVerified.missing.length, 1);
+assert.equal(pipelineVerified.missing[0].verification, 'verified');
+assert.equal(pipelineVerified.missing[0].position, 2);
+assert.equal(createBookFromSeriesDetectiveCandidate(pipelineVerified.missing[0]).work.seriesOrder, 2);
+
+const pipelineUnnumbered = assembleDetectiveCandidates('Fixture Saga', 'A. Reader', [
+  pipelineSibling, pipelineRecord('open-library', 'Second Novel', 'A. Reader', 'Fixture Saga'),
+], [pipelineOwned]).candidates[0];
+assert.equal(pipelineUnnumbered.verification, 'verified');
+assert.equal(pipelineUnnumbered.position, null);
+assert.equal(createBookFromSeriesDetectiveCandidate(pipelineUnnumbered).work.seriesOrder, undefined);
+
+const pipelineConflict = assembleDetectiveCandidates('Fixture Saga', 'A. Reader', [
+  pipelineSibling, pipelineCorroborated, pipelineRecord('google-books', 'Second Novel', 'A. Reader', 'Other Saga', 2),
+], [pipelineOwned]).candidates;
+assert.equal(pipelineConflict.length, 1);
+assert.equal(pipelineConflict[0].verification, 'review');
+assert.equal(pipelineConflict[0].position, null);
+
+// Exact provider-scoped series identity permits cross-author review even
+// without a shared publisher. Same imprint/label or same ID in another
+// namespace must never establish that relationship.
+const pipelineCrossAuthor = pipelineRecord('hardcover', 'Shared World Novel', 'B. Writer', 'Fixture Saga', 3, 'fixture-series', 'Independently Published');
+const pipelinePublisherDecoy = pipelineRecord('hardcover', 'Unrelated Novel', 'C. Writer', 'Fixture Saga', 4, 'different-series');
+const pipelineNamespaceDecoy = pipelineRecord('google-books', 'Another Unrelated Novel', 'D. Writer', 'Fixture Saga', 5, 'fixture-series');
+const pipelineCrossResults = assembleDetectiveCandidates('Fixture Saga', 'A. Reader',
+  [pipelineAnchor, pipelineCrossAuthor, pipelinePublisherDecoy, pipelineNamespaceDecoy], [pipelineOwned]).candidates;
+assert.equal(pipelineCrossResults.find((candidate) => candidate.work.title === 'Shared World Novel')?.verification, 'review');
+assert.equal(pipelineCrossResults.some((candidate) => candidate.work.title === 'Unrelated Novel'), false);
+assert.equal(pipelineCrossResults.some((candidate) => candidate.work.title === 'Another Unrelated Novel'), false);
+
+// Existing collected editions remain evidence anchors, never missing products.
+const pipelineBox = pipelineRecord('hardcover', 'Fixture Saga Box Set', 'A. Reader', 'Fixture Saga', null, 'fixture-series');
+const pipelineOwnedBox: UserBookRecord = {
+  ...pipelineOwned, id: 'owned-box',
+  work: { ...pipelineOwned.work, title: pipelineBox.work.title, externalWorkId: pipelineBox.work.key, seriesOrder: undefined },
+};
+const pipelineBoxResult = classifySeriesCandidates('Fixture Saga',
+  assembleDetectiveCandidates('Fixture Saga', 'A. Reader', [pipelineBox, pipelineCrossAuthor], [pipelineOwnedBox]).candidates, [pipelineOwnedBox]);
+assert.equal(pipelineBoxResult.owned.length, 1);
+assert.equal(pipelineBoxResult.missing.length, 1);
+assert.equal(pipelineBoxResult.missing[0].work.title, 'Shared World Novel');
+assert.equal(assembleDetectiveCandidates('Fixture Saga', 'A. Reader', [pipelineBox], []).candidates.length, 0);
+
+// A catalog outage does not remove the existing book from the roster.
+const pipelineEmpty = classifySeriesCandidates('Fixture Saga', assembleDetectiveCandidates('Fixture Saga', 'A. Reader', [], [pipelineOwned]).candidates, [pipelineOwned]);
+const pipelineOutageRoster = buildSeriesRoster(pipelineEmpty, [pipelineOwned], () => ({ name: 'Fixture Saga', position: 1 }));
+assert.equal(pipelineEmpty.completeness, 'unavailable');
+assert.equal(pipelineOutageRoster.length, 1);
+assert.equal(pipelineOutageRoster[0].kind, 'library-only');
+assert.equal(pipelineOutageRoster[0].position, 1);
+assert.equal(JSON.stringify(pipelineOwned), pipelineBefore);
+
+// The actual Open Library mapping must preserve a work without a series
+// field, but must not invent membership from the query or title.
+const pipelineOlWork = { key: '/works/OL123W', title: 'Second Novel', author_name: ['A. Reader'] };
+const pipelineOlEdition = { key: '/books/OL123M', title: 'Second Novel' };
+const pipelineOlMapped = mapDetectiveOpenLibraryCandidate(pipelineOlWork, pipelineOlEdition, 0, undefined, 'A. Reader');
+assert.ok(pipelineOlMapped);
+assert.equal(pipelineOlMapped.seriesName, undefined);
+assert.equal(pipelineOlMapped.seriesStructured, false);
+assert.equal(pipelineOlMapped.position, null);
+assert.equal(mapDetectiveOpenLibraryCandidate(pipelineOlWork, pipelineOlEdition, 0, 'Fixture Saga', 'A. Reader'), null);
+assert.equal(mapDetectiveOpenLibraryCandidate(pipelineOlWork, pipelineOlEdition, 0, undefined, 'Different Author'), null);
+const pipelineOlWithSeries = mapDetectiveOpenLibraryCandidate(pipelineOlWork, { ...pipelineOlEdition, series: ['Fixture Saga (#2)'] }, 0, 'Fixture Saga', 'A. Reader');
+assert.equal(pipelineOlWithSeries?.seriesStructured, true);
+assert.equal(pipelineOlWithSeries?.position, 2);
 
 console.log('Inkbound Series Detective recovery regressions passed.');

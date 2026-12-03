@@ -978,7 +978,7 @@ export async function findMissingSeriesBooks(
         provider: 'open-library',
         seriesProvider: candidate.seriesName ? 'open-library' : undefined,
         membershipClaims: membershipClaim('open-library', candidate.edition.externalEditionId, candidate.seriesName, candidate.position),
-        seriesStructured: Boolean(candidate.seriesName),
+        seriesStructured: candidate.seriesStructured === true,
       });
     });
 
