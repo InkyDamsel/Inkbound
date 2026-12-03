@@ -63,3 +63,24 @@ export async function requestProtectedCatalog<T>(options: {
     return invoke();
   }
 }
+
+// Fixed diagnostic categories only. Never display raw URLs, tokens or backend messages.
+export function catalogFailureReason(error: unknown): string {
+  const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : '';
+  const message = error instanceof Error ? error.message : typeof error === 'string' ? error : '';
+  if (/cooling down|breaker active/i.test(message)) return 'provider cooldown';
+  const status = message.match(/Google Books (?:returned|search failed \()(400|401|403|429|500|502|503|504)\b/i)
+    ?? message.match(/Google Books returned (400|401|403|429|500|502|503|504)\b/i);
+  if (status) return 'upstream HTTP ' + status[1];
+  if (/not configured/i.test(message) && /Google Books/i.test(message)) return 'server configuration';
+  if (/App Check.*not initialized/i.test(message)) return 'device verification not initialized';
+  if (error instanceof CatalogRequestTimeout || /deadline|timed out/i.test(message)) return 'request timeout';
+  if (code === 'functions/unauthenticated' || /functions\/unauthenticated/.test(message)) return 'authentication rejected';
+  if (code === 'functions/permission-denied' || /functions\/permission-denied/.test(message)) return 'permission denied';
+  if (code === 'functions/resource-exhausted' || /functions\/resource-exhausted/.test(message)) return 'quota exhausted';
+  if (code === 'functions/unavailable' || /functions\/unavailable/.test(message)) return 'protected service unavailable';
+  if (code === 'functions/failed-precondition' || /functions\/failed-precondition/.test(message)) return 'service precondition failed';
+  if (code === 'functions/internal' || /functions\/internal/.test(message)) return 'protected service error';
+  if (code.startsWith('appCheck/') || /appCheck\//.test(message)) return 'device verification failed';
+  return 'request failed';
+}
