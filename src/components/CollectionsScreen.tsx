@@ -210,7 +210,7 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
 
   const visibleCollections = useMemo(
     () => sortCollectionsForView(
-      pendingDelete ? collections.filter((collection) => collection.id !== pendingDelete.id) : collections,
+      collections.filter((collection) => !collection.referenceOnly && collection.id !== pendingDelete?.id),
       collectionSortMode,
     ),
     [collections, pendingDelete, collectionSortMode],
@@ -432,7 +432,7 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
   };
 
   const moveCollection = (collectionId: string, direction: -1 | 1) => {
-    const ordered = sortCollectionsForView(collections, 'custom');
+    const ordered = sortCollectionsForView(collections.filter((collection) => !collection.referenceOnly), 'custom');
     const index = ordered.findIndex((collection) => collection.id === collectionId);
     const nextIndex = index + direction;
     if (index < 0 || nextIndex < 0 || nextIndex >= ordered.length) return;
@@ -589,9 +589,8 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
         })}
       </ResponsiveGrid>
 
-      <ReferenceCatalogPanel collections={visibleCollections} selectedCollectionId={selectedReferenceCollectionId} mode="browse" books={books} onViewBook={onSelectBook} onAddReferenceToLibrary={onAddReferenceToLibrary}
-        onSelectReferenceCollection={(id) => { setSelectedReferenceCollectionId(id); if (id) setSelectedCollectionId(null); }}
-        onEditCollection={openEditCollection} />
+      <ReferenceCatalogPanel collections={collections.filter((collection) => collection.id !== pendingDelete?.id)} selectedCollectionId={selectedReferenceCollectionId} mode="browse" books={books} onViewBook={onSelectBook} onAddReferenceToLibrary={onAddReferenceToLibrary}
+        onSelectReferenceCollection={(id) => { setSelectedReferenceCollectionId(id); if (id) setSelectedCollectionId(null); }} />
 
       {selectedCollection && (
         <section className="inkbound-panel rounded-3xl p-5 sm:p-7">

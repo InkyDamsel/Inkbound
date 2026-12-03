@@ -4,7 +4,7 @@ import { flushRuntimeStorage, getRuntimeStorage, notifyRuntimeStorageChanged, wr
 import { ACCOUNT_DATA_STORAGE_KEYS, DEVICE_STORAGE_KEYS, SYNC_STORAGE_KEYS, referenceCatalogStorageKey } from '../sync/storageKeys';
 import { isBackupRestoreInProgress } from '../sync/backupRestoreSync';
 import { assertReferenceCatalogFits, mergeReferenceCatalogs, referenceCollectionChoices, type ReferenceCatalog } from './referenceCatalog';
-import { appendNewCollection, createCollectionDefinition, type CollectionDefinition } from './collectionDefinitions';
+import { appendNewCollection, createCollectionDefinition, updateReferenceAppearance, type ReferenceAppearance, type CollectionDefinition } from './collectionDefinitions';
 
 export function referenceAccountReady(uid: string | undefined): boolean {
   const storage = getRuntimeStorage();
@@ -41,6 +41,29 @@ export async function createReferenceDestination(uid: string, name: string, desc
   }
   notifyRuntimeStorageChanged(key);
   return collection;
+}
+
+/** Explicit appearance edit, using the same synced collection definitions.
+ * Never write a catalog entry or a personal book from this operation. */
+export async function saveReferenceAppearance(uid: string, collectionId: string, appearance: ReferenceAppearance): Promise<void> {
+  if (!referenceAccountReady(uid)) throw new Error('Wait for your account to finish opening.');
+  const catalog = readReferenceCatalog(uid);
+  if (!Object.values(catalog).some((entry) => entry.collectionId === collectionId)) throw new Error('Reference collection is unavailable.');
+  const key = ACCOUNT_DATA_STORAGE_KEYS.collectionDefinitions;
+  const storage = getRuntimeStorage();
+  const raw = storage.getItem(key);
+  const definitions = raw === null ? [] : JSON.parse(raw) as CollectionDefinition[];
+  const next = updateReferenceAppearance(definitions, collectionId, appearance);
+  if (!writeRuntimeJson(key, next, { trustedReaderIntent: true })) throw new Error('Collection appearance could not be saved.');
+  await flushRuntimeStorage();
+  if (!referenceAccountReady(uid)) throw new Error('Account changed. Reopen Collections.');
+  const saved = JSON.parse(storage.getItem(key) ?? '[]') as CollectionDefinition[];
+  const expected = next.find((item) => item.id === collectionId)?.referenceAppearance;
+  const actual = Array.isArray(saved) ? saved.find((item) => item.id === collectionId)?.referenceAppearance : undefined;
+  if (!actual || !expected || actual.name !== expected.name || actual.description !== expected.description || actual.bannerUrl !== expected.bannerUrl) {
+    throw new Error('Could not verify the saved appearance. Reopen Collections and check before retrying.');
+  }
+  notifyRuntimeStorageChanged(key);
 }
 
 export async function saveReferenceImport(uid: string, collectionId: string, additions: ReferenceCatalog): Promise<number> {

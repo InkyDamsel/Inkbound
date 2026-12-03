@@ -25,7 +25,7 @@ import { usePersistentState } from '../hooks/usePersistentState';
 import { ACCOUNT_DATA_STORAGE_KEYS, referenceCatalogStorageKey } from '../features/sync/storageKeys';
 import { referenceAccountReady } from '../features/collections/referenceCatalogStorage';
 import { mergeReferenceCatalogs, type ReferenceCatalog } from '../features/collections/referenceCatalog';
-import type { CollectionDefinition } from '../features/collections/collectionDefinitions';
+import { referenceDisplayName, type CollectionDefinition } from '../features/collections/collectionDefinitions';
 import { coverAuthorQueries, coverTitleEvidenceHints, damagedTitleFragments, rankAuthorHints, splitTitleRunQueries, isDemotedCoverTitleLine, shortTitleQueries, stripCoverPromoLines, titleAuthorPartQueries, titleSurnameRecoveryQueries } from '../features/book-search/coverTextAnalysis';
 import { collectPrintedIsbnEvidence, isValidCatalogIsbn, sameCatalogIsbn, selectCatalogIsbnFromBarcodes, selectPreferredPrintedIsbn } from '../features/book-search/isbnResolution';
 import { coverApproximatelyMatchesWork, coverMatchesWork, isScannerBatchIdentityConsistent, scannerCoverTitle, scannerEditionKey } from '../features/book-search/scannerVerification';
@@ -227,7 +227,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({ books, accountUid, o
     try { return indexSearchReferences(mergeReferenceCatalogs(referenceStore)); }
     catch { return indexSearchReferences({}); }
   }, [referenceStore, referencesReady]);
-  const collectionNames = useMemo(() => new Map(collectionDefinitions.map((collection) => [collection.id, collection.name])), [collectionDefinitions]);
+  const collectionNames = useMemo(() => new Map(collectionDefinitions.map((collection) => [collection.id, referenceDisplayName(collection)])), [collectionDefinitions]);
   const [authorPage, setAuthorPage] = useState<AuthorPageState | null>(null);
   const [authorNextStartIndex, setAuthorNextStartIndex] = useState(0);
   const [authorProviderTotal, setAuthorProviderTotal] = useState<number | null>(null);

@@ -234,6 +234,13 @@ function validateCollectionOrganization(value: unknown) {
     optionalStrings(collection, ['emoji', 'bannerUrl', 'coverBookId'], collectionPath);
     optionalDates(collection, ['updatedAt'], collectionPath);
     optionalNumbers(collection, ['sortOrder'], collectionPath, -Infinity);
+    optionalBooleans(collection, ['referenceOnly'], collectionPath);
+    if (collection.referenceAppearance !== undefined) {
+      requireRecord(collection.referenceAppearance, `${collectionPath}.referenceAppearance`);
+      requireString(collection.referenceAppearance.name, `${collectionPath}.referenceAppearance.name`, true);
+      requireString(collection.referenceAppearance.description, `${collectionPath}.referenceAppearance.description`);
+      requireString(collection.referenceAppearance.bannerUrl, `${collectionPath}.referenceAppearance.bannerUrl`);
+    }
     if (collection.kind !== undefined) requireChoice(collection.kind, `${collectionPath}.kind`, ['manual', 'smart']);
     if (collection.matchMode !== undefined) requireChoice(collection.matchMode, `${collectionPath}.matchMode`, ['all', 'any']);
     if (collection.rule !== undefined) {

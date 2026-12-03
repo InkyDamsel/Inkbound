@@ -1,13 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, FileSpreadsheet, FolderHeart, Loader2, Pencil, Plus, ShieldCheck, Upload } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { CheckCircle2, FileSpreadsheet, FolderHeart, Loader2, Pencil, Plus, ShieldCheck, Upload, X } from 'lucide-react';
 import { useAccountSync } from '../context/AccountSyncContext';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { ACCOUNT_DATA_STORAGE_KEYS, referenceCatalogStorageKey } from '../features/sync/storageKeys';
 import { mergeReferenceCatalogs, planReferenceCsv, referenceCollectionChoices, referenceCollectionSummaries, referenceCoverUrl, referenceMatches, type ReferenceCatalog, type ReferenceCatalogView } from '../features/collections/referenceCatalog';
-import { createReferenceDestination, readReferenceCatalog, referenceAccountReady, saveReferenceImport } from '../features/collections/referenceCatalogStorage';
-import type { CollectionDefinition } from '../features/collections/collectionDefinitions';
+import { createReferenceDestination, readReferenceCatalog, referenceAccountReady, saveReferenceAppearance, saveReferenceImport } from '../features/collections/referenceCatalogStorage';
+import type { CollectionDefinition, ReferenceAppearance } from '../features/collections/collectionDefinitions';
 import { PaginationControls } from './PaginationControls';
 import { BookCover } from './BookCover';
+import { CollectionBannerAdjuster } from './CollectionBannerAdjuster';
 import { ResponsiveGrid } from '../layout/responsive';
 import { ReferenceLibraryAction } from './ReferenceLibraryAction';
 import type { AddReferenceToLibrary } from '../features/collections/referenceToLibrary';
@@ -17,7 +19,7 @@ import type { UserBookRecord } from '../types';
 const PAGE_SIZE = 24;
 type Preview = Awaited<ReturnType<typeof planReferenceCsv>> & { uid: string; collectionId: string; fileName: string };
 
-type Props = { collections: CollectionDefinition[]; selectedCollectionId: string | null; mode: ReferenceCatalogView; books?: UserBookRecord[]; onViewBook?: (book: UserBookRecord) => void; onAddReferenceToLibrary?: AddReferenceToLibrary; onSelectReferenceCollection?: (id: string | null) => void; onEditCollection?: (collection: CollectionDefinition) => void };
+type Props = { collections: CollectionDefinition[]; selectedCollectionId: string | null; mode: ReferenceCatalogView; books?: UserBookRecord[]; onViewBook?: (book: UserBookRecord) => void; onAddReferenceToLibrary?: AddReferenceToLibrary; onSelectReferenceCollection?: (id: string | null) => void };
 
 /** The import center reads the same saved definitions as Collections. Never
  * promote a presentation-only starter shelf into a persisted destination. */
@@ -36,7 +38,7 @@ export function ReferenceCatalogPanel(props: Props) {
   return <ReferenceCatalogPanelContent key={user.uid} {...props} uid={user.uid} />;
 }
 
-function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode, uid, books, onViewBook, onAddReferenceToLibrary, onSelectReferenceCollection, onEditCollection }: Props & { uid: string }) {
+function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode, uid, books, onViewBook, onAddReferenceToLibrary, onSelectReferenceCollection }: Props & { uid: string }) {
   const libraryIndex = useMemo(() => indexSearchLibrary(books ?? []), [books]);
   const [stored] = usePersistentState<ReferenceCatalog>(referenceCatalogStorageKey(uid), {});
   const [destination, setDestination] = useState(selectedCollectionId ?? '');
@@ -51,6 +53,20 @@ function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode,
   const [creatingBusy, setCreatingBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState('');
+  const [editingAppearance, setEditingAppearance] = useState<(ReferenceAppearance & { id: string }) | null>(null);
+  const [appearanceBusy, setAppearanceBusy] = useState(false);
+  const [appearanceSaving, setAppearanceSaving] = useState(false);
+  const [appearanceError, setAppearanceError] = useState('');
+  const saveAppearance = async () => {
+    if (!editingAppearance || appearanceBusy || appearanceSaving || !ready) return;
+    setAppearanceSaving(true); setAppearanceError('');
+    try {
+      const { id, ...appearance } = editingAppearance;
+      await saveReferenceAppearance(uid, id, appearance);
+      setEditingAppearance(null);
+    } catch (error) { setAppearanceError(error instanceof Error ? error.message : String(error)); }
+    finally { setAppearanceSaving(false); }
+  };
   const ready = referenceAccountReady(uid);
   const catalog = useMemo(() => {
     try { return mergeReferenceCatalogs(stored); } catch { return null; }
@@ -125,8 +141,9 @@ function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode,
               {summaries.map((summary) => {
                 const definition = collections.find((collection) => collection.id === summary.id);
                 const isOpen = activeDestination === summary.id;
-                const banner = definition?.bannerUrl;
-                const image = banner || summary.coverUrl;
+                const appearance = definition?.referenceAppearance;
+                const banner = appearance ? appearance.bannerUrl : definition?.bannerUrl;
+                const image = banner || (!appearance ? summary.coverUrl : undefined);
                 const accent = definition?.accent || 'from-[#76586a] to-[#382b40]';
                 return (
                   <article key={summary.id} className={`inkbound-panel min-w-0 overflow-hidden rounded-3xl ${isOpen ? 'ring-1 ring-[#c5a059]/60' : ''}`}>
@@ -140,9 +157,9 @@ function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode,
                           <h3 className="break-words font-serif text-xl font-bold text-[var(--ink-ivory)]">{summary.name}</h3>
                           <p className="mt-1 text-xs text-[var(--ink-muted)]">{summary.count.toLocaleString()} {summary.count === 1 ? 'reference entry' : 'reference entries'}</p>
                         </div>
-                        {definition && onEditCollection && <button type="button" onClick={() => onEditCollection(definition)} className="quiet-shelf-icon-button shrink-0" aria-label={`Edit collection ${summary.name}`}><Pencil className="h-4 w-4" /></button>}
+                        <button type="button" onClick={() => { setAppearanceError(''); setAppearanceBusy(false); setEditingAppearance({ id: summary.id, name: summary.name, description: appearance?.description ?? definition?.description ?? '', bannerUrl: banner ?? '' }); }} className="quiet-shelf-icon-button shrink-0" aria-label={`Edit reference collection ${summary.name}`}><Pencil className="h-4 w-4" /></button>
                       </div>
-                      <p className="mt-3 line-clamp-2 text-sm text-[var(--ink-muted)]">{definition?.description || 'A catalog of books kept separate from your personal library.'}</p>
+                      <p className="mt-3 line-clamp-2 text-sm text-[var(--ink-muted)]">{appearance?.description ?? (definition?.description || 'A catalog of books kept separate from your personal library.')}</p>
                       <button type="button" aria-expanded={isOpen} onClick={() => onSelectReferenceCollection?.(isOpen ? null : summary.id)} className="mt-4 inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-[var(--ink-border)] px-3 text-sm font-semibold text-[var(--ink-ivory)]">{isOpen ? 'Close Collection' : 'Open Collection'}</button>
                     </div>
                   </article>
@@ -172,6 +189,19 @@ function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode,
           <PaginationControls page={safePage} totalItems={filtered.length} pageSize={PAGE_SIZE} onPageChange={setPage} itemLabel="references" />
             </section>}
           </>}
+        {editingAppearance && createPortal(
+          <div className="fixed inset-0 z-[2147483647] grid place-items-center overflow-y-auto bg-black/70 p-3">
+            <section role="dialog" aria-modal="true" aria-labelledby="reference-appearance-title" className="inkbound-panel max-h-[calc(100dvh-24px)] w-full max-w-xl space-y-4 overflow-y-auto rounded-3xl p-5 sm:p-6">
+              <div className="flex items-start justify-between gap-3"><div><p className="inkbound-kicker">Catalog only</p><h2 id="reference-appearance-title" className="font-serif text-2xl font-bold">Edit Reference Collection</h2><p className="mt-1 text-sm text-[var(--ink-muted)]">Customize this catalog without changing personal shelves or reference books.</p></div><button type="button" disabled={appearanceBusy || appearanceSaving} onClick={() => setEditingAppearance(null)} className="grid h-11 w-11 shrink-0 place-items-center" aria-label="Close"><X className="h-5 w-5" /></button></div>
+              <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void saveAppearance(); }}>
+                <label className="block text-sm">Name<input required maxLength={80} value={editingAppearance.name} disabled={appearanceSaving} onChange={(event) => setEditingAppearance((current) => current && ({ ...current, name: event.target.value }))} className="inkbound-select mt-1 min-h-11 w-full" /></label>
+                <label className="block text-sm">Description<textarea maxLength={240} rows={3} value={editingAppearance.description} disabled={appearanceSaving} onChange={(event) => setEditingAppearance((current) => current && ({ ...current, description: event.target.value }))} className="inkbound-select mt-1 w-full" /></label>
+                <CollectionBannerAdjuster collectionId={editingAppearance.id} bannerUrl={editingAppearance.bannerUrl} onChange={(url) => setEditingAppearance((current) => current && ({ ...current, bannerUrl: url }))} onBusyChange={setAppearanceBusy} />
+                {appearanceError && <p role="alert" className="text-sm text-rose-300">{appearanceError}</p>}
+                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><button type="button" disabled={appearanceBusy || appearanceSaving} onClick={() => setEditingAppearance(null)} className="quiet-shelf-secondary-action justify-center">Cancel</button><button type="submit" disabled={appearanceBusy || appearanceSaving || !editingAppearance.name.trim()} className="quiet-shelf-primary-action justify-center disabled:opacity-50">{appearanceSaving ? 'Saving…' : 'Save collection'}</button></div>
+              </form>
+            </section>
+          </div>, document.body)}
       </section>
     );
   }

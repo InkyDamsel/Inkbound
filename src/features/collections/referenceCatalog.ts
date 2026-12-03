@@ -1,5 +1,6 @@
 import { detectImportColumnMapping, mappedValue } from '../import/columnMapping';
 import { parseCsv } from '../import/csvImport';
+import { referenceDisplayName, type CollectionDefinition } from './collectionDefinitions';
 import { compactCatalogIsbn, isValidCatalogIsbn } from '../book-search/isbnResolution';
 
 /** A reference is not a UserBookRecord. It has no reading or personal ownership fields. */
@@ -25,15 +26,15 @@ export type ReferenceCatalogView = 'import' | 'browse';
  * tags, or personal membership rules. Smart and manual shelves are equally
  * valid reference destinations; their personal membership remains independent. */
 export function referenceCollectionChoices(
-  definitions: readonly { id: string; name: string }[],
+  definitions: readonly Pick<CollectionDefinition, 'id' | 'name' | 'referenceAppearance'>[],
   catalog: ReferenceCatalog,
   view: ReferenceCatalogView,
 ): Map<string, { name: string; available: boolean }> {
   const result = new Map<string, { name: string; available: boolean }>();
   if (view === 'import') {
-    for (const definition of definitions) result.set(definition.id, { name: definition.name, available: true });
+    for (const definition of definitions) result.set(definition.id, { name: referenceDisplayName(definition), available: true });
   } else {
-    const names = new Map(definitions.map((definition) => [definition.id, definition.name]));
+    const names = new Map(definitions.map((definition) => [definition.id, referenceDisplayName(definition)]));
     // Browse only saved reference catalogs. Missing collection definitions
     // never delete entries and cannot authorize a new import.
     for (const entry of Object.values(catalog)) {
@@ -48,7 +49,7 @@ export function referenceCollectionChoices(
 /** Read-only tile summaries. Counts come from the catalog, never from personal
  * membership or smart rules. Orphaned reference entries remain visible. */
 export function referenceCollectionSummaries(
-  definitions: readonly { id: string; name: string }[],
+  definitions: readonly Pick<CollectionDefinition, 'id' | 'name' | 'referenceAppearance'>[],
   catalog: ReferenceCatalog,
 ) {
   const choices = referenceCollectionChoices(definitions, catalog, 'browse');

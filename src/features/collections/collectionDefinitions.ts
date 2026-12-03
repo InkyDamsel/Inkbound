@@ -5,6 +5,12 @@ import type {
 } from './smartCollectionRules';
 
 export type CollectionKind = 'manual' | 'smart';
+export interface ReferenceAppearance {
+  name: string;
+  description: string;
+  /** Empty string is explicit removal, not permission to restore the old banner. */
+  bannerUrl: string;
+}
 
 /** Canonical account-owned collection definition, shared by the editor and backups. */
 export interface CollectionDefinition {
@@ -23,6 +29,9 @@ export interface CollectionDefinition {
   matchMode?: SmartCollectionMatchMode;
   coverBookId?: string;
   sortOrder?: number;
+  /** Recovered catalog-only definition: never a personal membership shelf. */
+  referenceOnly?: boolean;
+  referenceAppearance?: ReferenceAppearance;
 }
 
 /** The collection builder and quick-create importer share definition defaults. */
@@ -55,4 +64,30 @@ export function appendNewCollection(definitions: CollectionDefinition[], collect
     throw new Error('A collection with that name already exists. Choose it instead.');
   }
   return [...definitions, collection];
+}
+
+/** Reference presentation may differ from a linked personal shelf. */
+export function referenceDisplayName(definition: Pick<CollectionDefinition, 'name' | 'referenceAppearance'>): string {
+  return definition.referenceAppearance?.name ?? definition.name;
+}
+
+/** Preserve all personal fields and all other definitions. Orphan catalogs
+ * regain a definition with their original ID, never a newly assigned ID. */
+export function updateReferenceAppearance(
+  definitions: CollectionDefinition[], id: string, appearance: ReferenceAppearance, now = new Date().toISOString(),
+): CollectionDefinition[] {
+  if (!Array.isArray(definitions) || definitions.some((item) => !item || typeof item.id !== 'string' || typeof item.name !== 'string')) {
+    throw new Error('Saved collections could not be read. Existing data was preserved.');
+  }
+  const name = appearance.name.trim();
+  if (!name || name.length > 80) throw new Error('Enter a collection name of up to 80 characters.');
+  if (appearance.description.length > 240) throw new Error('Keep the description under 240 characters.');
+  const display = { name, description: appearance.description.trim(), bannerUrl: appearance.bannerUrl };
+  if (definitions.some((item) => item.id !== id && referenceDisplayName(item).trim().toLowerCase() === name.toLowerCase())) {
+    throw new Error('A collection with that name already exists.');
+  }
+  const current = definitions.find((item) => item.id === id);
+  if (current) return definitions.map((item) => item.id === id ? { ...item, referenceAppearance: display, updatedAt: now } : item);
+  // An orphan is a catalog only. Keep its definition distinct from personal shelves.
+  return [...definitions, { ...createCollectionDefinition({ id, name, now }), referenceOnly: true, referenceAppearance: display }];
 }

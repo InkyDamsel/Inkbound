@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendNewCollection, createCollectionDefinition } from '../src/features/collections/collectionDefinitions';
+import { appendNewCollection, createCollectionDefinition, updateReferenceAppearance } from '../src/features/collections/collectionDefinitions';
 import { readFileSync } from 'node:fs';
 import { referenceCatalogStorageKey } from '../src/features/sync/storageKeys';
 import { assertReferenceCatalogFits, mergeReferenceCatalogs, planReferenceCsv, referenceCollectionChoices, referenceCollectionSummaries, referenceCoverUrl, referenceMatches, validateReferenceCatalog } from '../src/features/collections/referenceCatalog';
@@ -68,6 +68,19 @@ async function run() {
   assert.equal(orphan.count, summaries[0].count);
   assert.equal(referenceCollectionSummaries([{id:collection.id,name:'Renamed shelf'}], plan.catalog)[0].name, 'Renamed shelf');
   assert.deepEqual(referenceCollectionSummaries(definitions, {}), []);
+  const beforeDefinitions = JSON.stringify(definitions);
+  const appearance = { name: 'My reference shelf', description: 'Gift shopping', bannerUrl: '' };
+  const customized = updateReferenceAppearance(definitions, collection.id, appearance);
+  assert.equal(JSON.stringify(definitions), beforeDefinitions);
+  assert.equal(customized.find((item) => item.id === collection.id)?.name, collection.name);
+  assert.equal(referenceCollectionSummaries(customized, plan.catalog)[0].name, appearance.name);
+  const recovered = updateReferenceAppearance([], collection.id, appearance);
+  assert.equal(recovered[0].referenceOnly, true);
+  assert.equal(recovered[0].id, collection.id);
+  assert.equal(referenceCollectionSummaries(recovered, plan.catalog)[0].count, summaries[0].count);
+  assert.equal(referenceCollectionChoices(recovered, {}, 'import').get(collection.id)?.name, appearance.name);
+  assert.deepEqual(recovered[0].referenceAppearance, appearance);
+  assert.throws(() => updateReferenceAppearance([], collection.id, {...appearance, name: ''}));
   assert.equal(JSON.stringify(definitions), definitionsBefore, 'Reference destinations do not mutate smart rules');
   const importCenter = readFileSync('src/components/ImportCenterScreen.tsx', 'utf8');
   const collectionsScreen = readFileSync('src/components/CollectionsScreen.tsx', 'utf8');
