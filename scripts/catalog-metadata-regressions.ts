@@ -8,6 +8,8 @@ import {
 import { createBookFromSearchEdition } from '../src/features/book-search/mapping/bookSearchMapper';
 import { normalizeLibraryRecord } from '../src/features/library/libraryNormalization';
 import { canonicalSeriesIdentity } from '../src/features/series/seriesLibrary';
+import { discoveryScore, rankDiscoveryGroups, findSavedDiscoveryBooks } from '../src/features/book-search/discoverySearch';
+import { catalogFailureReason } from '../src/features/book-search/data/catalogRequestDeadline';
 
 const edition = (
   source: BookSearchEdition['source'],
@@ -268,3 +270,17 @@ assert.equal(prequelBook.work.seriesOrder, 0);
 assert.equal(normalizeLibraryRecord(prequelBook).work.seriesOrder, 0);
 
 console.log('Inkbound canonical catalog metadata regressions passed.');
+
+const discoveryTitle = 'All I Want Is Love: A Low-Angst MM Holiday Romance';
+const discoveryBook = group('isla', discoveryTitle, 'Isla Rayn', [edition('open-library', 'isla', discoveryTitle, 'Isla Rayn')]);
+const unrelatedDiscovery = group('irrelevant', 'Unbeatable Squirrel Girl', 'Ryan North', [edition('google-books', 'irrelevant', 'Unbeatable Squirrel Girl', 'Ryan North')]);
+for (const query of ['all i want is love', 'all i want is love isla rayn', 'isla rayn']) {
+  assert.ok(discoveryScore(query, discoveryTitle, undefined, ['Isla Rayn']) > 0);
+  assert.deepEqual(rankDiscoveryGroups(query, [[unrelatedDiscovery], [discoveryBook]]).map((item) => item.key), ['isla']);
+}
+const savedDiscoveryBook = createBookFromSearchEdition({work: discoveryBook, edition: discoveryBook.editions[0], status: 'tbr'});
+assert.equal(findSavedDiscoveryBooks([savedDiscoveryBook], 'isla rayn')[0], savedDiscoveryBook);
+assert.equal(findSavedDiscoveryBooks([savedDiscoveryBook], 'all i want is love isla rayn')[0], savedDiscoveryBook);
+assert.equal(findSavedDiscoveryBooks([savedDiscoveryBook], 'not isla rayn').length, 0);
+assert.equal(catalogFailureReason('functions/unavailable: Google Books returned 403.'), 'upstream HTTP 403');
+assert.equal(catalogFailureReason('functions/unauthenticated: secret=private'), 'authentication rejected');

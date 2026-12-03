@@ -20,6 +20,7 @@ import {
   type AuthorCatalogDiagnostics,
 } from '../features/book-search/data/googleBooksApi';
 import { createBookFromSearchEdition } from '../features/book-search/mapping/bookSearchMapper';
+import { findSavedDiscoveryBooks } from '../features/book-search/discoverySearch';
 import { findSearchLibraryPresence, findSearchReferencePresence, indexSearchLibrary, indexSearchReferences } from '../features/library/searchLibraryPresence';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { ACCOUNT_DATA_STORAGE_KEYS, referenceCatalogStorageKey } from '../features/sync/storageKeys';
@@ -211,6 +212,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({ books, accountUid, o
   const [activeTab, setActiveTab] = useState<AddBookTab>('search');
   const [query, setQuery] = useState(initialSearchQuery);
   const [results, setResults] = useState<BookSearchWorkGroup[]>([]);
+  const [submittedQuery, setSubmittedQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
@@ -1847,6 +1849,8 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({ books, accountUid, o
     setIsSearching(true);
     setSearchError(null);
     setHasSearched(true);
+    setSubmittedQuery(trimmedQuery);
+    setResults([]);
     setPendingSearchEdition(null);
     try {
       // Start both discovery paths together. An optional author page must not
@@ -1855,7 +1859,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({ books, accountUid, o
         ? searchGoogleBooksAuthorPage(trimmedQuery, 0)
             .then((page) => page.groups, () => [] as BookSearchWorkGroup[])
         : null;
-      const response = await searchGoogleBooks(trimmedQuery);
+      const response = await searchGoogleBooks(trimmedQuery, undefined, { discovery: true });
       if (response.partial) setSearchError(response.warning ?? 'Some catalog providers are unavailable. Results may be incomplete.');
       if (authorLookup) {
         let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -2033,6 +2037,12 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({ books, accountUid, o
       )
     : results;
 
+  const savedDiscoveryBooks = useMemo(() => {
+    if (authorPage || !submittedQuery) return [];
+    const alreadyShown = new Set(results.flatMap((work) => work.editions[0] ? findSearchLibraryPresence(libraryIndex, work, work.editions[0]).matches.map((book) => book.id) : []));
+    return findSavedDiscoveryBooks(books, submittedQuery).filter((book) => !alreadyShown.has(book.id));
+  }, [authorPage, submittedQuery, results, libraryIndex, books]);
+
   const handleManualAdd = (keepOpen = false) => {
     if (!title.trim() || !author.trim()) return;
     if (unresolvedIsbn && !isValidCatalogIsbn(unresolvedIsbn)) return;
@@ -2164,8 +2174,20 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({ books, accountUid, o
 
             {searchError && <div className="rounded-xl border border-[#c97b7b]/40 bg-[#c97b7b]/10 p-4 text-sm text-[#efb6b6]">{searchError}</div>}
             {!authorPage && !hasSearched && <div className="rounded-2xl border border-dashed border-[#c5a059]/25 px-6 py-12 text-center"><BookOpen className="mx-auto h-10 w-10 text-[#c5a059]/65" /><p className="mt-4 text-sm text-[#ad9fac]">Search catalog metadata. You can correct the material type later if the source does not identify it reliably.</p></div>}
-            {hasSearched && !isSearching && !searchError && results.length === 0 && <div className="rounded-2xl border border-dashed border-[#c5a059]/25 px-6 py-10 text-center"><p className="font-serif text-xl text-[#f4efe6]">{authorPage ? `No books found for ${authorPage.name}` : 'No matching material found'}</p>{!authorPage && <button type="button" onClick={() => setActiveTab('manual')} className="quiet-shelf-secondary-action mt-5">Add Manually</button>}</div>}
+            {hasSearched && !isSearching && !searchError && results.length === 0 && savedDiscoveryBooks.length === 0 && <div className="rounded-2xl border border-dashed border-[#c5a059]/25 px-6 py-10 text-center"><p className="font-serif text-xl text-[#f4efe6]">{authorPage ? `No books found for ${authorPage.name}` : 'No matching material found'}</p>{!authorPage && <button type="button" onClick={() => setActiveTab('manual')} className="quiet-shelf-secondary-action mt-5">Add Manually</button>}</div>}
 
+            {savedDiscoveryBooks.length > 0 && <section className="space-y-3" aria-label="Matches in your library">
+              <h3 className="text-sm font-bold text-[#e5c158]">In your library</h3>
+              <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {savedDiscoveryBooks.map((book) => {
+                  const edition = book.editions.find((item) => item.id === book.activeEditionId) ?? book.editions[0];
+                  return <article key={book.id} className="flex min-w-0 gap-3 rounded-2xl border border-[#c5a059]/35 bg-[#1d1422] p-4">
+                    {edition?.coverUrl ? <img src={edition.coverUrl} alt="" className="h-28 w-20 shrink-0 rounded object-cover" /> : <span className="grid h-28 w-20 shrink-0 place-items-center rounded bg-gradient-to-br from-[#5c3d62] to-[#171117]"><BookOpen /></span>}
+                    <div className="flex min-w-0 flex-1 flex-col gap-1"><h4 className="break-words font-serif text-lg text-[#f4efe6]">{book.work.title}</h4><p className="text-xs text-[#ad9fac]">{book.work.author}</p><p className="text-xs text-[#ad9fac]">{[...new Set(book.editions.map((item) => FORMAT_OPTIONS.find((option) => option.value === item.format)?.label ?? item.format))].join(' · ')}</p><button type="button" onClick={() => onViewBook(book.id)} className="mt-auto inline-flex min-h-11 items-center justify-center rounded-xl border border-[#c5a059]/30 px-3 text-xs font-bold text-[#e5c158]">View Book</button></div>
+                  </article>;
+                })}
+              </div>
+            </section>}
             {results.length > 0 && (
               <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {visibleSearchResults.map((work) => {

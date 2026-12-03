@@ -15,12 +15,12 @@ const section = (source: string, start: string, end: string) => {
 };
 
 const search = section(modal, 'const handleSearch = async', 'const searchEditionKey =');
-assert.match(search, /searchGoogleBooks\(trimmedQuery\)/, 'General search must retain the catalog search path.');
+assert.match(search, /searchGoogleBooks\(trimmedQuery, undefined, \{ discovery: true \}\)/, 'General search must retain the catalog search path.');
 assert.match(search, /searchGoogleBooksAuthorPage\(trimmedQuery, 0\)/, 'Author queries must use the dedicated author lookup.');
 assert.match(search, /filterExactAuthorResults\(authorGroups, trimmedQuery\)/, 'Author results must be filtered by credited author.');
 assert.match(search, /Promise\.race\(/, 'Author search must not wait indefinitely for an optional author supplement.');
 assert.match(search, /setTimeout\(\(\) => resolve\(\[\]\), 4000\)/, 'Author supplement must have a bounded wait.');
-assert.ok(search.indexOf('searchGoogleBooksAuthorPage(trimmedQuery, 0)') < search.indexOf('await searchGoogleBooks(trimmedQuery)'), 'Author and general searches must start concurrently.');
+assert.ok(search.indexOf('searchGoogleBooksAuthorPage(trimmedQuery, 0)') < search.indexOf('await searchGoogleBooks(trimmedQuery, undefined, { discovery: true })'), 'Author and general searches must start concurrently.');
 assert.match(search, /exactAuthorResults\.length > 0/, 'Verified author results must take priority.');
 assert.match(search, /filterExactAuthorResults\(response\.groups, trimmedQuery\)/, 'Generic keyword matches must not pollute author results.');
 

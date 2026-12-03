@@ -3,7 +3,8 @@ import { Format } from '../../../types';
 import { appCheck, auth, functions } from '../../../lib/firebase';
 import { isNativeRuntime } from '../../../platform/runtimePlatform';
 import { getToken } from 'firebase/app-check';
-import { requestProtectedCatalog, requireCatalogResponse } from './catalogRequestDeadline';
+import { catalogFailureReason, requestProtectedCatalog, requireCatalogResponse } from './catalogRequestDeadline';
+import { rankDiscoveryGroups } from '../discoverySearch';
 import { readRuntimeJson } from '../../../platform/runtimeStorage';
 import { searchInkboundTrustedCatalog } from '../../catalog/metadataContributions';
 import { searchHardcover, searchHardcoverAuthorBibliography } from './hardcoverApi';
@@ -553,7 +554,7 @@ async function searchGoogleBaseline(query: string, signal?: AbortSignal): Promis
     const code = typeof error === 'object' && error !== null && 'code' in error
       ? String(error.code) : 'unknown';
     const message = error instanceof Error ? error.message : String(error ?? '');
-    const safeDetail = `${code}: ${message}`.replace(/(?:key|token|secret)=[^&\\s]+/gi, '$1=[redacted]').slice(0, 180);
+    const safeDetail = `${code}: ${message}`.replace(/(key|token|secret)=[^&\s]+/gi, '$1=[redacted]').slice(0, 180);
     const cooling = shouldBackOffCatalog(error);
     if (cooling) {
       googleBackoffUntil = Math.max(googleBackoffUntil, Date.now() + CATALOG_BACKOFF_MS);
@@ -933,14 +934,14 @@ export async function searchScannerCoverCatalog(
   return { groups, totalItems: groups.length };
 }
 
-export async function searchGoogleBooks(query: string, signal?: AbortSignal): Promise<BookSearchResponse> {
+export async function searchGoogleBooks(query: string, signal?: AbortSignal, options: { discovery?: boolean } = {}): Promise<BookSearchResponse> {
   const trimmed = query.trim();
   if (!trimmed) return { groups: [], totalItems: 0 };
   if (signal?.aborted) throw new DOMException('Search aborted', 'AbortError');
 
   await waitUntilAdministrationInactive(signal);
 
-  const cacheKey = normalizeText(trimmed);
+  const cacheKey = options.discovery ? 'discovery:' + trimmed.normalize('NFKC').toLowerCase() : normalizeText(trimmed);
   const cached = searchCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cached.response;
   if (cached) searchCache.delete(cacheKey);
@@ -981,6 +982,17 @@ export async function searchGoogleBooks(query: string, signal?: AbortSignal): Pr
     boundedCatalogRequest('Hardcover', searchHardcoverWithBackoff(trimmed), OPTIONAL_CATALOG_DEADLINE_MS, empty),
     boundedCatalogRequest('Penguin Random House', searchPrhWithBackoff(trimmed), OPTIONAL_CATALOG_DEADLINE_MS, empty),
   ]);
+
+  if (options.discovery) {
+    const trusted = await boundedCatalogRequest('Trusted catalog', searchTrustedCatalogBaseline(trimmed), OPTIONAL_CATALOG_DEADLINE_MS, empty);
+    if (signal?.aborted) throw new DOMException('Search aborted', 'AbortError');
+    const groups = rankDiscoveryGroups(trimmed, [google.groups, openLibrary.groups, hardcover.groups, prh.groups, trusted.groups]);
+    const response: BookSearchResponse = { groups, totalItems: groups.length,
+      ...(google.scannerProviderError ? { partial: true, warning: 'Google Books unavailable (' + catalogFailureReason(google.scannerProviderError) + '). Other catalog results may be incomplete. Retry later.' } : {}),
+    };
+    // Supplement timeouts may be silent. Do not cache discovery as complete.
+    return response;
+  }
 
   if (google.groups.length > 0) {
     return cacheSearchResponse(cacheKey, {
