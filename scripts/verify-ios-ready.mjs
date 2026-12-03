@@ -109,6 +109,18 @@ if (fs.existsSync(sceneDelegate)) {
   }
 }
 
+// Firebase selects its default attestation provider at configuration time.
+// App Attest must be installed before native Firebase or Capacitor plugins initialize.
+if (fs.existsSync(appDelegate)) {
+  const source = fs.readFileSync(appDelegate, 'utf8');
+  const startup = source.slice(source.indexOf('didFinishLaunchingWithOptions'), source.indexOf('func applicationWillResignActive'));
+  const provider = startup.indexOf('AppCheck.setAppCheckProviderFactory(InkboundAppCheckProviderFactory())');
+  const configure = startup.indexOf('FirebaseApp.configure()');
+  if (!source.includes('return AppAttestProvider(app: app)') || provider < 0 || configure < 0 || provider >= configure || !startup.includes('FirebaseApp.app() == nil')) {
+    fail('iOS must install its App Attest provider before guarded native Firebase configuration.');
+  }
+}
+
 const entitlementCandidates = fs.existsSync(appRoot)
   ? fs.readdirSync(appRoot).filter((name) => name.endsWith('.entitlements')).map((name) => path.join(appRoot, name))
   : [];

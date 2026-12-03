@@ -1,5 +1,15 @@
 import UIKit
 import Capacitor
+import FirebaseCore
+import FirebaseAppCheck
+
+// Inkbound supports iOS 15 and later. Firebase is registered for App Attest,
+// not DeviceCheck. Select the provider before any Capacitor plugin configures Firebase.
+private final class InkboundAppCheckProviderFactory: NSObject, AppCheckProviderFactory {
+    func createProvider(with app: FirebaseApp) -> AppCheckProvider? {
+        return AppAttestProvider(app: app)
+    }
+}
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -7,7 +17,12 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        AppCheck.setAppCheckProviderFactory(InkboundAppCheckProviderFactory())
+        // Keep native Firebase initialization idempotent for the Capacitor plugins.
+        // The readiness check requires the service plist for distribution builds.
+        if FirebaseApp.app() == nil, Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil {
+            FirebaseApp.configure()
+        }
         return true
     }
 
