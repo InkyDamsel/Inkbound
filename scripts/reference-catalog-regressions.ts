@@ -48,6 +48,13 @@ async function run() {
   assert.match(importCenter, /centerView === 'reference' \? <ReferenceCatalogImport \/>/);
   assert.match(collectionsScreen, /<ReferenceCatalogPanel[^>]*mode="browse"/);
   assert.match(referencePanel, /mode === 'import' && selected\.available/);
+  // The browser input must not show an empty native filename after parsing.
+  assert.match(referencePanel, /type="file" accept="\.csv,text\/csv" className="hidden"/);
+  assert.match(referencePanel, /!activePreview \? <div/);
+  assert.match(referencePanel, /activePreview\.fileName/);
+  assert.match(referencePanel, /fileInputRef\.current\?\.click\(\)/);
+  assert.match(referencePanel, /disabled=\{busy \|\| newCount === 0\}/);
+
   const repeat = await planReferenceCsv(csv, { ...collection, name: 'Renamed' });
   assert.deepEqual(Object.keys(repeat.catalog), Object.keys(plan.catalog));
   assert.deepEqual(mergeReferenceCatalogs(plan.catalog, repeat.catalog), mergeReferenceCatalogs(repeat.catalog, plan.catalog));

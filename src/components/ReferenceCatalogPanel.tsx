@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { CheckCircle2, FileSpreadsheet, Loader2, ShieldCheck, Upload } from 'lucide-react';
 import { useAccountSync } from '../context/AccountSyncContext';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { ACCOUNT_DATA_STORAGE_KEYS, referenceCatalogStorageKey } from '../features/sync/storageKeys';
@@ -36,6 +37,7 @@ function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode,
   const [page, setPage] = useState(1);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState('');
   const ready = referenceAccountReady(uid);
   const catalog = useMemo(() => {
@@ -55,7 +57,11 @@ function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode,
     .sort(([, a], [, b]) => a.title.localeCompare(b.title) || a.author.localeCompare(b.author)), [selectedEntries, query]);
   const safePage = Math.min(page, Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)));
   const load = async (file: File) => {
-    if (mode !== 'import' || !ready || !selected?.available) return;
+    if (mode !== 'import' || !ready || !selected?.available || busy) return;
+    if (!/\.csv$/i.test(file.name)) {
+      setMessage('Choose a CSV catalog export. Your saved references have not changed.');
+      return;
+    }
     const collectionId = destination;
     setBusy(true); setMessage(''); setPreview(null);
     try {
@@ -77,7 +83,9 @@ function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode,
     } catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(false); }
   };
-  const newCount = preview ? Object.keys(preview.catalog).filter((id) => !catalog?.[id]).length : 0;
+  const activePreview = preview?.collectionId === destination && preview.uid === uid ? preview : null;
+  const newCount = activePreview ? Object.keys(activePreview.catalog).filter((id) => !catalog?.[id]).length : 0;
+  const repeatCount = activePreview ? activePreview.repeated + Object.keys(activePreview.catalog).length - newCount : 0;
   return (
     <section className="inkbound-panel space-y-4 rounded-3xl p-5 sm:p-7">
       <header><p className="inkbound-kicker">Catalog only</p><h2 className="font-serif text-2xl font-bold text-[var(--ink-ivory)]">{mode === 'import' ? 'Import Reference Catalog' : 'Reference Collections'}</h2>
@@ -91,23 +99,73 @@ function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode,
           </select>
         </label>}
         {selected && <>
-          <p className="text-sm font-semibold">{selectedEntries.length.toLocaleString()} catalog entries (not physical-copy counts)</p>
-          {mode === 'import' && selected.available && <label className="block rounded-xl border border-[var(--ink-border)] p-3 text-sm">
-            Import catalog-only CSV
-            <input type="file" accept=".csv,text/csv" disabled={busy} className="mt-2 block w-full text-sm" onChange={(event) => {
-              const file = event.target.files?.[0]; event.target.value = ''; if (file) void load(file);
+          {mode === 'import' && selected.available && <div className="space-y-4">
+            {/* The native input is only a transport for the selected file. The
+                reviewed preview owns the visible filename and import state. */}
+            <input ref={fileInputRef} type="file" accept=".csv,text/csv" className="hidden" aria-label="Choose catalog CSV" disabled={busy} onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = '';
+              if (file) void load(file);
             }} />
-          </label>}
-          {mode === 'import' && preview && preview.collectionId === destination && preview.uid === uid && <div className="space-y-2 rounded-xl border border-[var(--ink-border)] p-3">
-            <p className="font-bold">{preview.fileName}</p>
-            <p className="text-sm">{preview.rows} rows · {newCount} new references · {preview.repeated + Object.keys(preview.catalog).length - newCount} repeats · {preview.missingTitle} missing title</p>
-            <p className="text-sm">Only catalog fields will be saved. No personal books, ratings, progress, or reading dates will be changed. Different works with a shared ISBN remain searchable.</p>
-            <button type="button" className="quiet-shelf-primary-action min-h-11" disabled={busy || newCount === 0} onClick={() => void save()}>Save references to {selected.name}</button>
-            <button type="button" className="quiet-shelf-secondary-action ml-2 min-h-11" disabled={busy} onClick={() => setPreview(null)}>Cancel</button>
+            {selectedEntries.length > 0 && <p className="text-xs text-[var(--ink-muted)]">{selectedEntries.length.toLocaleString()} existing reference entries in this collection</p>}
+            {!activePreview ? <div
+              className="rounded-2xl border border-dashed border-[#c5a059]/60 bg-[#1c0f24]/60 p-6 text-center sm:p-10"
+              onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = busy ? 'none' : 'copy'; }}
+              onDrop={(event) => {
+                event.preventDefault();
+                if (busy) return;
+                if (event.dataTransfer.files.length !== 1) { setMessage('Choose one CSV file at a time.'); return; }
+                const file = event.dataTransfer.files[0];
+                if (file) void load(file);
+              }}
+            >
+              {busy ? <Loader2 className="mx-auto h-9 w-9 animate-spin text-[#c5a059]" aria-hidden="true" /> : <Upload className="mx-auto h-9 w-9 text-[#c5a059]" aria-hidden="true" />}
+              <h3 className="mt-3 font-serif text-lg font-bold text-[var(--ink-ivory)]">{busy ? 'Reading catalog…' : 'Upload your catalog'}</h3>
+              <p className="mt-1 text-sm text-[var(--ink-muted)]">Drag and drop a CSV file here, or choose one from your device.</p>
+              <button type="button" className="mt-5 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#79566f] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#8b657f] disabled:opacity-50" disabled={busy} onClick={() => fileInputRef.current?.click()}>
+                <FileSpreadsheet className="h-4 w-4 shrink-0" aria-hidden="true" /> Choose CSV File
+              </button>
+            </div> : <div className="space-y-5 rounded-2xl border border-[var(--ink-border)] bg-[var(--ink-surface-soft)] p-4 sm:p-6" aria-label="Review reference import">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex min-w-0 items-start gap-3">
+                  <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-emerald-500/25 bg-emerald-950/20 text-emerald-300"><FileSpreadsheet className="h-5 w-5" aria-hidden="true" /></div>
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300"><CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> Ready for review</p>
+                    <h3 className="mt-1 break-all font-semibold text-[var(--ink-ivory)]">{activePreview.fileName}</h3>
+                    <p className="mt-1 text-xs text-[var(--ink-muted)]">Destination: {selected.name}</p>
+                  </div>
+                </div>
+                <button type="button" className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-[var(--ink-border)] px-4 py-2 text-sm font-semibold text-[var(--ink-ivory)] disabled:opacity-50" disabled={busy} onClick={() => fileInputRef.current?.click()}>Change file</button>
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {[
+                  { label: 'Rows in file', value: activePreview.rows },
+                  { label: 'New references', value: newCount, accent: true },
+                  { label: 'Repeats skipped', value: repeatCount },
+                  { label: 'Missing titles', value: activePreview.missingTitle },
+                ].map(({ label, value, accent }) => <div key={label} className="min-w-0 rounded-xl border border-[var(--ink-border)] bg-[var(--ink-surface)] p-3">
+                  <p className={`font-serif text-2xl font-bold tabular-nums ${accent ? 'text-emerald-300' : 'text-[var(--ink-ivory)]'}`}>{value.toLocaleString()}</p>
+                  <p className="mt-1 text-xs text-[var(--ink-muted)]">{label}</p>
+                </div>)}
+              </div>
+              <div className="flex items-start gap-3 rounded-xl border border-[#c5a059]/20 bg-[#c5a059]/5 p-3">
+                <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#c5a059]" aria-hidden="true" />
+                <div className="min-w-0"><p className="text-sm font-semibold text-[var(--ink-ivory)]">Catalog only — your reading data stays untouched</p>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--ink-muted)]">Personal books, ratings, progress and reading dates will not change. Different works sharing an ISBN remain searchable.</p>
+                </div>
+              </div>
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <button type="button" className="inline-flex min-h-11 items-center justify-center rounded-xl border border-[var(--ink-border)] px-4 py-2 text-sm font-semibold text-[var(--ink-ivory)] disabled:opacity-50" disabled={busy} onClick={() => { setPreview(null); setMessage(''); }}>Cancel</button>
+                <button type="button" className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#79566f] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#8b657f] disabled:opacity-50" disabled={busy || newCount === 0} onClick={() => void save()}>
+                  {busy ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" /> : <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />}
+                  {busy ? 'Saving references…' : `Save ${newCount.toLocaleString()} references`}
+                </button>
+              </div>
+            </div>}
           </div>}
-          {busy && <p role="status">Processing reference catalog…</p>}
-          {message && <p role="status" className="text-sm">{message}</p>}
+          {message && <p role="status" className="rounded-xl border border-[var(--ink-border)] p-3 text-sm">{message}</p>}
           {mode === 'browse' && <>
+          <p className="text-sm font-semibold">{selectedEntries.length.toLocaleString()} catalog entries (not physical-copy counts)</p>
           <input type="search" aria-label="Search reference catalog" placeholder="Search title, author or ISBN" className="inkbound-select min-h-11 w-full" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} />
           {!filtered.length && <p className="text-sm text-[var(--ink-muted)]">No matching reference entries.</p>}
           <div className="grid gap-2 sm:grid-cols-2">
