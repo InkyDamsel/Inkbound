@@ -15,6 +15,7 @@ import { backupRestoreThemePendingKey, beginBackupRestore } from '../sync/backup
 import { notifyCloudDataUpdated, type CloudSyncedStorageKey } from '../sync/cloudSyncEvents';
 import { ACCOUNT_DATA_STORAGE_KEYS, LEGACY_SYNC_STORAGE_KEYS, SYNC_STORAGE_KEYS, syncPendingStateKey } from '../sync/storageKeys';
 import type { SeriesOverrides } from '../series/seriesOverrides';
+import { assertReferenceCatalogFits, mergeReferenceCatalogs, type ReferenceCatalog } from '../collections/referenceCatalog';
 import type { CollectionDefinition } from '../collections/collectionDefinitions';
 import type { CustomLibraryOrders } from '../library/customLibraryOrder';
 import { CUSTOM_OWNERSHIP_CATEGORIES_CHANGED_EVENT, type CustomOwnershipCategory } from '../ownership/customOwnershipCategories';
@@ -168,6 +169,13 @@ export async function restoreInkboundBackup(request: BackupRestoreRequest): Prom
     if (backup.readingOrganization) {
       auxiliaryValues.customReadingStatuses = request.mode === 'replace' ? backup.readingOrganization.customStatuses
         : combineDefinitions(readJson<CustomReadingStatus[]>(ACCOUNT_DATA_STORAGE_KEYS.customReadingStatuses, []), backup.readingOrganization.customStatuses);
+    }
+    // Reference imports are additive even during personal-library Replace. No
+    // reference removal is authorized by the personal backup preview.
+    if (backup.referenceCatalog !== undefined) {
+      const references = mergeReferenceCatalogs(readJson<ReferenceCatalog>(ACCOUNT_DATA_STORAGE_KEYS.referenceCatalog, {}), backup.referenceCatalog);
+      assertReferenceCatalogFits(references);
+      auxiliaryValues.referenceCatalog = references;
     }
     if (backup.collectionOrganization) {
       auxiliaryValues.collectionDefinitions = request.mode === 'replace' ? backup.collectionOrganization.definitions

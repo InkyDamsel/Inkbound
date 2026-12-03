@@ -7,6 +7,7 @@ const dir = mkdtempSync(join(process.cwd(), '.inkbound-import-regressions-'));
 const checks = [
   'scripts/importer-safety-regressions.ts',
   'scripts/importer-history-regressions.ts',
+  'scripts/reference-catalog-regressions.ts',
 ];
 
 const failures = [];

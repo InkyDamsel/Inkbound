@@ -1,0 +1,115 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { useAccountSync } from '../context/AccountSyncContext';
+import { usePersistentState } from '../hooks/usePersistentState';
+import { ACCOUNT_DATA_STORAGE_KEYS } from '../features/sync/storageKeys';
+import { mergeReferenceCatalogs, planReferenceCsv, referenceMatches, type ReferenceCatalog } from '../features/collections/referenceCatalog';
+import { readReferenceCatalog, referenceAccountReady, saveReferenceImport } from '../features/collections/referenceCatalogStorage';
+import type { CollectionDefinition } from '../features/collections/collectionDefinitions';
+import { PaginationControls } from './PaginationControls';
+
+const PAGE_SIZE = 24;
+type Preview = Awaited<ReturnType<typeof planReferenceCsv>> & { uid: string; collectionId: string; fileName: string };
+
+export function ReferenceCatalogPanel({ collections, selectedCollectionId }: { collections: CollectionDefinition[]; selectedCollectionId: string | null }) {
+  const { user, isAuthReady } = useAccountSync();
+  const [stored] = usePersistentState<ReferenceCatalog>(ACCOUNT_DATA_STORAGE_KEYS.referenceCatalog, {});
+  const [destination, setDestination] = useState(selectedCollectionId ?? '');
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const ready = isAuthReady && referenceAccountReady(user?.uid);
+  const catalog = useMemo(() => {
+    try { return mergeReferenceCatalogs(stored); } catch { return null; }
+  }, [stored]);
+  const entries = useMemo(() => ready && catalog ? Object.entries(catalog) : [], [catalog, ready]);
+  const choices = useMemo(() => {
+    const result = new Map(collections.filter((collection) => (collection.kind ?? 'manual') === 'manual')
+      .map((collection) => [collection.id, { name: collection.name, available: true }]));
+    // A missing collection definition is not deletion authorization. Its
+    // catalog remains browseable, even after an older backup or client edit.
+    for (const [, entry] of entries) {
+      if (!result.has(entry.collectionId)) result.set(entry.collectionId, { name: entry.collectionName, available: false });
+    }
+    return result;
+  }, [collections, entries]);
+  useEffect(() => {
+    setDestination(selectedCollectionId ?? '');
+    setQuery(''); setPage(1); setPreview(null); setMessage('');
+  }, [selectedCollectionId, user?.uid]);
+  const selected = choices.get(destination);
+  const selectedEntries = useMemo(() => entries.filter(([, entry]) => entry.collectionId === destination), [entries, destination]);
+  const filtered = useMemo(() => selectedEntries.filter(([, entry]) => referenceMatches(entry, query))
+    .sort(([, a], [, b]) => a.title.localeCompare(b.title) || a.author.localeCompare(b.author)), [selectedEntries, query]);
+  const safePage = Math.min(page, Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)));
+  const load = async (file: File) => {
+    if (!ready || !user || !selected?.available) return;
+    const collectionId = destination;
+    const uid = user.uid;
+    setBusy(true); setMessage(''); setPreview(null);
+    try {
+      const plan = await planReferenceCsv(await file.text(), { id: collectionId, name: selected.name });
+      if (!referenceAccountReady(uid)) throw new Error('Account changed. Choose the file again.');
+      // Read the current durable catalog; do not silently replace an unreadable value.
+      readReferenceCatalog();
+      setPreview({ ...plan, collectionId, uid, fileName: file.name });
+    } catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
+    finally { setBusy(false); }
+  };
+  const save = async () => {
+    if (!preview || preview.collectionId !== destination || preview.uid !== user?.uid) return;
+    setBusy(true); setMessage('');
+    try {
+      const added = await saveReferenceImport(preview.uid, preview.collectionId, preview.catalog);
+      setPreview(null);
+      setMessage(added.toLocaleString() + ' new reference entries saved on this device. Account sync follows separately.');
+    } catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
+    finally { setBusy(false); }
+  };
+  const newCount = preview ? Object.keys(preview.catalog).filter((id) => !catalog?.[id]).length : 0;
+  return (
+    <section className="inkbound-panel space-y-4 rounded-3xl p-5 sm:p-7">
+      <header><p className="inkbound-kicker">Catalog only</p><h2 className="font-serif text-2xl font-bold text-[var(--ink-ivory)]">Reference Collections</h2>
+        <p className="mt-1 text-sm text-[var(--ink-muted)]">Browse someone else's collection without adding to your personal library, TBR, ownership or reading history.</p></header>
+      {!ready ? <p className="text-sm text-[var(--ink-muted)]">Sign in and let your account finish opening to access reference catalogs.</p> : catalog === null ? <p role="alert">Saved reference catalog could not be read. Import is blocked to preserve it.</p> : <>
+        <label className="block text-sm">Collection
+          <select aria-label="Reference collection" className="inkbound-select mt-1 min-h-11 w-full" value={destination} disabled={busy}
+            onChange={(event) => { setDestination(event.target.value); setPreview(null); setQuery(''); setPage(1); setMessage(''); }}>
+            <option value="">Choose a collection</option>
+            {[...choices].map(([id, choice]) => <option key={id} value={id}>{choice.name}{choice.available ? '' : ' (saved reference catalog)'}</option>)}
+          </select>
+        </label>
+        {selected && <>
+          <p className="text-sm font-semibold">{selectedEntries.length.toLocaleString()} catalog entries (not physical-copy counts)</p>
+          {selected.available && <label className="block rounded-xl border border-[var(--ink-border)] p-3 text-sm">
+            Import catalog-only CSV
+            <input type="file" accept=".csv,text/csv" disabled={busy} className="mt-2 block w-full text-sm" onChange={(event) => {
+              const file = event.target.files?.[0]; event.target.value = ''; if (file) void load(file);
+            }} />
+          </label>}
+          {preview && preview.collectionId === destination && preview.uid === user?.uid && <div className="space-y-2 rounded-xl border border-[var(--ink-border)] p-3">
+            <p className="font-bold">{preview.fileName}</p>
+            <p className="text-sm">{preview.rows} rows · {newCount} new references · {preview.repeated + Object.keys(preview.catalog).length - newCount} repeats · {preview.missingTitle} missing title</p>
+            <p className="text-sm">Only catalog fields will be saved. No personal books, ratings, progress, or reading dates will be changed. Different works with a shared ISBN remain searchable.</p>
+            <button type="button" className="quiet-shelf-primary-action min-h-11" disabled={busy || newCount === 0} onClick={() => void save()}>Save references to {selected.name}</button>
+            <button type="button" className="quiet-shelf-secondary-action ml-2 min-h-11" disabled={busy} onClick={() => setPreview(null)}>Cancel</button>
+          </div>}
+          {busy && <p role="status">Processing reference catalog…</p>}
+          {message && <p role="status" className="text-sm">{message}</p>}
+          <input type="search" aria-label="Search reference catalog" placeholder="Search title, author or ISBN" className="inkbound-select min-h-11 w-full" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} />
+          {!filtered.length && <p className="text-sm text-[var(--ink-muted)]">No matching reference entries.</p>}
+          <div className="grid gap-2 sm:grid-cols-2">
+            {filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE).map(([id, entry]) => <article key={id} className="min-w-0 break-words rounded-xl border border-[var(--ink-border)] p-3">
+              <h3 className="font-semibold">{entry.title}</h3><p className="text-sm text-[var(--ink-muted)]">{entry.author || 'Author not supplied'}</p>
+              <p className="mt-1 text-xs text-[var(--ink-muted)]">{entry.format ?? 'Format not supplied'}{entry.isbn ? ' · ISBN ' + entry.isbn : ''}</p>
+              {entry.series && <p className="text-xs">{entry.series}</p>}
+              <p className="mt-1 text-xs font-medium text-[#c5a059]">In {selected.name}'s reference catalog</p>
+            </article>)}
+          </div>
+          <PaginationControls page={safePage} totalItems={filtered.length} pageSize={PAGE_SIZE} onPageChange={setPage} itemLabel="references" />
+        </>}
+      </>}
+    </section>
+  );
+}

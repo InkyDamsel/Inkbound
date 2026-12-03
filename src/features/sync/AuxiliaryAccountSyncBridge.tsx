@@ -36,6 +36,7 @@ import {
 } from './cloudSyncEvents';
 import { shouldRemoteChangeReplacePending } from './syncConflictPolicy';
 import { SYNC_STORAGE_KEYS } from './storageKeys';
+import { assertReferenceCatalogFits, mergeReferenceCatalogs } from '../collections/referenceCatalog';
 
 interface CloudAuxiliaryRecord {
   data: unknown;
@@ -196,6 +197,13 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
         await Promise.all(entries.map(async ([name, mutation]) => {
           if (!isCurrent()) return;
           if (!isPendingBackupRestore(mutation) && baseline[name] === stable(mutation.data)) return;
+          if (name === 'referenceCatalog') {
+            const catalog = mergeReferenceCatalogs(mutation.data);
+            // An empty nested map can replace all Firestore map fields. Never
+            // upload one. Nonempty maps use merge:true for additive entry writes.
+            if (!Object.keys(catalog).length) return;
+            assertReferenceCatalogFits(catalog);
+          }
           await setDoc(
             doc(db!, 'users', uid, 'auxiliary', name),
             {
@@ -313,6 +321,24 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
         const previousBaseline = baseline[name];
         const localPending = pending[name];
 
+        if (name === 'referenceCatalog') {
+          // This domain is an append-only content map, not a last-write-wins
+          // preference. Local, pending and remote evidence all survive.
+          try {
+          const remote = mergeReferenceCatalogs(cloudRecord?.data);
+          const merged = mergeReferenceCatalogs(localValue, localPending?.data, remote);
+          const remoteFingerprint = stable(remote);
+          const fingerprint = stable(merged);
+          if (cloudRecord) nextBaseline[name] = remoteFingerprint;
+          else delete nextBaseline[name];
+          if (localFingerprint !== fingerprint && (Object.keys(merged).length || localValue !== undefined)) writeLocalValue(key, merged, true);
+          fingerprints.current[name] = fingerprint;
+          if (fingerprint !== remoteFingerprint) pending[name] = { data: merged, clientUpdatedAt: now };
+          else if (cloudRecord) delete pending[name];
+          } catch (error) { console.warn('Reference catalog hydration preserved existing data.', error); }
+          return;
+        }
+
         if (cloudRecord) nextBaseline[name] = stable(cloudRecord.data);
 
         if (localPending && cloudRecord && remoteWinsConflict(cloudRecord, localPending)) {
@@ -406,6 +432,31 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
 
           const key = AUXILIARY_ACCOUNT_KEYS[name];
           const localPending = pending[name];
+
+          if (name === 'referenceCatalog') {
+            // Do not acknowledge optimistic local Firestore snapshots as a
+            // durable server save. Missing documents never authorize removal.
+            if (change.doc.metadata.hasPendingWrites) return;
+            try {
+            const remote = mergeReferenceCatalogs(change.type === 'removed' ? undefined : (change.doc.data() as CloudAuxiliaryRecord).data);
+            const local = readLocalValue(key);
+            const merged = mergeReferenceCatalogs(local, localPending?.data, remote);
+            const fingerprint = stable(merged);
+            const remoteFingerprint = stable(remote);
+            baseline[name] = remoteFingerprint;
+            baselineChanged = true;
+            if (stable(local) !== fingerprint && (Object.keys(merged).length || local !== undefined)) writeLocalValue(key, merged, true);
+            fingerprints.current[name] = fingerprint;
+            if (fingerprint !== remoteFingerprint) {
+              pending[name] = { data: merged, clientUpdatedAt: new Date().toISOString() };
+              pendingChanged = true;
+            } else if (localPending) {
+              delete pending[name];
+              pendingChanged = true;
+            }
+            } catch (error) { console.warn('Reference catalog reconciliation preserved existing data.', error); }
+            return;
+          }
 
           if (change.type === 'removed') {
             if (localPending) return;

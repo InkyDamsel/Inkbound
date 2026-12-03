@@ -26,6 +26,7 @@ export const READING_MEMORIES_ACCOUNT_KEY = ACCOUNT_DATA_STORAGE_KEYS.readingMem
  */
 export const AUXILIARY_ACCOUNT_KEYS = {
   collectionDefinitions: ACCOUNT_DATA_STORAGE_KEYS.collectionDefinitions,
+  referenceCatalog: ACCOUNT_DATA_STORAGE_KEYS.referenceCatalog,
   customLibraryOrders: ACCOUNT_DATA_STORAGE_KEYS.customLibraryOrders,
   seriesOverrides: ACCOUNT_DATA_STORAGE_KEYS.seriesOverrides,
   customOwnershipCategories: ACCOUNT_DATA_STORAGE_KEYS.customOwnershipCategories,

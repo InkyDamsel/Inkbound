@@ -27,6 +27,7 @@ import {
   type SmartCollectionRule,
 } from '../features/collections/smartCollectionRules';
 import { BookCover } from './BookCover';
+import { ReferenceCatalogPanel } from './ReferenceCatalogPanel';
 import { CollectionBannerAdjuster } from './CollectionBannerAdjuster';
 import { PaginationControls } from './PaginationControls';
 
@@ -524,6 +525,8 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
           </button>
         </div>
       </header>
+
+      <ReferenceCatalogPanel collections={visibleCollections} selectedCollectionId={selectedCollectionId} />
 
       <ResponsiveGrid minItemWidth={240} maxColumns={3} gap={16}>
         {visibleCollections.map((collection) => {

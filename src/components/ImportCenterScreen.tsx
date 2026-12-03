@@ -20,6 +20,7 @@ import { Format, ImportRecordItem, ImportSourceInfo, ReadingStatus, UserBookReco
 import { normalizeBookRating, normalizeSpiceLevel } from '../features/reading/bookRating';
 import { analyzeImportDuplicates } from '../features/import/libraryEnrichment';
 import { findExistingImportMatch } from '../features/import/safeReimportMerge';
+import { parseCsv } from '../features/import/csvImport';
 import { readXlsxRecords } from '../features/import/spreadsheetImport';
 import {
   detectImportColumnMapping,
@@ -86,34 +87,7 @@ function readImportCenterView(): ImportCenterView {
   try { return localStorage.getItem(IMPORT_CENTER_VIEW_KEY) === 'history' ? 'history' : 'import'; } catch { return 'import'; }
 }
 
-function parseCsv(text: string): Record<string, string>[] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let value = '';
-  let quoted = false;
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index];
-    const next = text[index + 1];
-    if (char === '"' && quoted && next === '"') { value += '"'; index += 1; }
-    else if (char === '"') quoted = !quoted;
-    else if (char === ',' && !quoted) { row.push(value); value = ''; }
-    else if ((char === '\n' || char === '\r') && !quoted) {
-      if (char === '\r' && next === '\n') index += 1;
-      row.push(value);
-      if (row.some((cell) => cell.trim())) rows.push(row);
-      row = [];
-      value = '';
-    } else value += char;
-  }
-  row.push(value);
-  if (row.some((cell) => cell.trim())) rows.push(row);
-  if (rows.length < 2) return [];
-  const headers = rows[0].map((header, index) => header.trim() || `Column ${index + 1}`);
-  return rows.slice(1).map((cells) => headers.reduce<Record<string, string>>((record, header, index) => {
-    record[header] = cells[index]?.trim() ?? '';
-    return record;
-  }, {}));
-}
+
 
 function normalizeFormat(value: string): Format {
   const normalized = value.toLowerCase();

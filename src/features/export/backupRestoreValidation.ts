@@ -1,4 +1,5 @@
 import type { ReadingSession, UserBookRecord } from '../../types';
+import { validateReferenceCatalog, type ReferenceCatalog } from '../collections/referenceCatalog';
 import type { CollectionDefinition } from '../collections/collectionDefinitions';
 import type { CustomLibraryOrders } from '../library/customLibraryOrder';
 import type { CustomOwnershipCategory } from '../ownership/customOwnershipCategories';
@@ -21,6 +22,7 @@ export interface ValidatedInkboundBackup {
   /** Older schema-v3 exports did not include these definitions. */
   readingOrganization?: { customStatuses: CustomReadingStatus[] };
   collectionOrganization?: { definitions: CollectionDefinition[]; customOrders: CustomLibraryOrders };
+  referenceCatalog?: ReferenceCatalog;
 }
 
 export type BackupRestoreMode = 'merge' | 'replace';
@@ -319,6 +321,7 @@ export function parseInkboundBackup(json: string): ValidatedInkboundBackup {
     validateDefinitions(parsed.readingOrganization.customStatuses, 'readingOrganization.customStatuses');
   }
   if (parsed.collectionOrganization !== undefined) validateCollectionOrganization(parsed.collectionOrganization);
+  if (parsed.referenceCatalog !== undefined) validateReferenceCatalog(parsed.referenceCatalog);
   // Keep unknown optional fields, including future reader-owned metadata. No
   // object reconstruction here: a restore must not become a lossy CSV import.
   return parsed as unknown as ValidatedInkboundBackup;

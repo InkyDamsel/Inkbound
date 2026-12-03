@@ -3,6 +3,7 @@ import { resolveEffectiveSeriesMetadata } from '../series/seriesLibrary';
 import type { SeriesOverrides } from '../series/seriesOverrides';
 import { readCustomOwnershipCategories, type CustomOwnershipCategory } from '../ownership/customOwnershipCategories';
 import type { CustomReadingStatus } from '../reading/customReadingStatuses';
+import { validateReferenceCatalog, type ReferenceCatalog } from '../collections/referenceCatalog';
 import type { CollectionDefinition } from '../collections/collectionDefinitions';
 import type { CustomLibraryOrders } from '../library/customLibraryOrder';
 import { ACCOUNT_DATA_STORAGE_KEYS } from '../sync/storageKeys';
@@ -34,8 +35,11 @@ export function buildInkboundBackup(
   preferences: InkboundExportPreferences,
 ) {
   const customOwnershipCategories = readBackupValue<CustomOwnershipCategory[]>(ACCOUNT_DATA_STORAGE_KEYS.customOwnershipCategories, []);
+  const referenceCatalog = readBackupValue<ReferenceCatalog>(ACCOUNT_DATA_STORAGE_KEYS.referenceCatalog, {});
+  validateReferenceCatalog(referenceCatalog);
   return {
     schemaVersion: 3 as const,
+    ...(Object.keys(referenceCatalog).length ? { referenceCatalog } : {}),
     app: 'Inkbound' as const,
     exportDate: new Date().toISOString(),
     preferences,
