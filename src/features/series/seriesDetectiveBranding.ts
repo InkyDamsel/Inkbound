@@ -37,25 +37,17 @@ export const hasExplicitDetectiveSeriesBrand = (
  * discoveries are suggestions only, even when a provider claims membership. */
 export const classifyDetectiveSeriesAdmission = (evidence: {
   matchingAuthor: boolean;
-  matchingPublisher: boolean;
-  anchoredMembership: boolean;
+  anchoredSeriesIdentity: boolean;
   anchoredAlias: boolean;
   structured: boolean;
   independentlyCorroborated: boolean;
-  explicitBrand: boolean;
-  multiAuthorBrand: boolean;
-  hasSeriesAnchor: boolean;
 }): 'verified' | 'review' | null => {
-  if (!evidence.matchingAuthor) {
-    if (!evidence.matchingPublisher) return null;
-    return evidence.anchoredMembership || (
-      evidence.hasSeriesAnchor && evidence.multiAuthorBrand && evidence.explicitBrand
-    ) ? 'review' : null;
-  }
+  // A provider-scoped series ID tied to an owned installment can suggest a
+  // cross-author work. Until multi-author identity is explicit, never bulk-add.
+  if (!evidence.matchingAuthor) return evidence.anchoredSeriesIdentity ? 'review' : null;
   return evidence.structured && evidence.independentlyCorroborated && !evidence.anchoredAlias
     ? 'verified' : 'review';
 };
-
 
 // Publisher names are compared exactly after normalizing punctuation/case.
  // Do not assume that two different imprints belong to the same publisher.

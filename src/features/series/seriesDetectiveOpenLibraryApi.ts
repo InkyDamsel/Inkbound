@@ -52,14 +52,15 @@ interface OpenLibraryResponse {
 export interface DetectiveOpenLibraryCandidate {
   work: SeriesDetectiveWorkGroup;
   edition: SeriesDetectiveEdition;
-  seriesName: string;
+  seriesName?: string;
   position: number | null;
   recordId: string;
   /** Parsed from explicit Open Library series fields or Series: subject tags, never inferred from title. */
-  seriesStructured: true;
+  seriesStructured: boolean;
 }
 
 export interface DetectiveOpenLibraryContextCandidate {
+  seriesStructured: boolean;
   work: SeriesDetectiveWorkGroup;
   edition: SeriesDetectiveEdition;
   seriesName?: string;
@@ -173,7 +174,7 @@ export const parseDetectiveOpenLibrarySeries = (
   };
 };
 
-const mapCandidate = (
+export const mapDetectiveOpenLibraryCandidate = (
   work: OpenLibraryWork,
   edition: OpenLibraryEdition,
   index: number,
@@ -196,7 +197,7 @@ const mapCandidate = (
   const metadata = wantedSeriesName
     ? memberships.find((value) => detectiveSeriesNamesCompatible(value.name, wantedSeriesName))
     : memberships[0];
-  if (!metadata) return null;
+  if (wantedSeriesName && !metadata) return null;
 
   const authors = work.author_name?.length ? work.author_name : ['Unknown author'];
   if (wantedAuthor) {
@@ -244,10 +245,10 @@ const mapCandidate = (
   return {
     work: mappedWork,
     edition: mappedEdition,
-    seriesName: metadata.name,
-    position: metadata.position,
+    seriesName: metadata?.name,
+    position: metadata?.position ?? null,
     recordId: mappedEdition.externalEditionId,
-    seriesStructured: true,
+    seriesStructured: Boolean(metadata),
   };
 };
 
@@ -349,7 +350,7 @@ const flattenCandidates = (
 ): DetectiveOpenLibraryCandidate[] => works.flatMap((work) => {
   const editions = work.editions?.docs?.length ? work.editions.docs : [{}];
   return editions.flatMap((edition, index) => {
-    const candidate = mapCandidate(work, edition, index, wantedSeriesName, wantedAuthor);
+    const candidate = mapDetectiveOpenLibraryCandidate(work, edition, index, wantedSeriesName, wantedAuthor);
     return candidate ? [candidate] : [];
   });
 });
@@ -416,6 +417,7 @@ export async function searchDetectiveOpenLibraryContext(
         work: mappedWork,
         edition,
         seriesName: metadata?.name,
+        seriesStructured: Boolean(metadata),
         position: metadata?.position ?? null,
       }];
     });

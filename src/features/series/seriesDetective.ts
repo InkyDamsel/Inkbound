@@ -38,12 +38,13 @@ import {
 } from './seriesDetectiveOpenLibraryApi';
 import {
   mergeDetectiveCandidates,
-  detectiveCandidatesAreSameWork,
   type DetectiveMergeCandidate,
 } from './seriesDetectiveMerge';
 import { assessDetectiveClaims, membershipClaim, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
 import { mapWithConcurrency, planSeriesDiscoveryQueries } from './seriesDetectiveQueryPlan';
-import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, detectiveCandidatePublishers, isDetectiveRosterNoise, isDetectiveSeriesTitleCandidate } from './seriesDetectiveBranding';
+import { hasExplicitDetectiveSeriesBrand } from './seriesDetectiveBranding';
+import { assembleDetectiveCandidates, classifySeriesCandidates } from './seriesDetectiveDiscovery';
+export { classifySeriesCandidates, findLibraryBookForCandidate } from './seriesDetectiveDiscovery';
 
 type DetectiveSeriesAwareEdition = SeriesDetectiveEdition & {
   seriesName?: string;
@@ -130,7 +131,7 @@ const hardcoverContextCandidates = (
         provider: 'hardcover' as const,
         seriesProvider: metadata ? 'hardcover' as const : undefined,
         membershipClaims: edition.seriesMemberships?.length
-          ? edition.seriesMemberships.flatMap((claim) => membershipClaim('hardcover', edition.externalEditionId, claim.name, claim.position))
+          ? edition.seriesMemberships.flatMap((claim) => membershipClaim('hardcover', edition.externalEditionId, claim.name, claim.position, claim.externalSeriesId))
           : membershipClaim('hardcover', edition.externalEditionId, seriesAware.seriesName, seriesAware.seriesOrder),
         seriesStructured: structuredSeriesMatch || Boolean(!wantedSeriesName && (seriesAware.seriesName || edition.seriesMemberships?.length)),
       }];
@@ -167,64 +168,6 @@ const prhContextCandidates = (
     }];
   }),
 );
-
-const DERIVATIVE_SERIES_PRODUCT_PATTERN =
-  /\b(?:box(?:ed)?\s+set|collection\s+set|series\s+sampler|sampler|coloring\s+book|colouring\s+book|omnibus|anthology|complete\s+.*\s+set|\d+[- ]book\s+(?:box\s+)?set|\d+[- ]book\s+collection)\b/i;
-
-const isDerivativeSeriesProduct = (candidate: DetectiveMergeCandidate): boolean => {
-  const values = [
-    candidate.work.title,
-    candidate.work.subtitle,
-    candidate.edition.title,
-    candidate.edition.subtitle,
-    candidate.edition.editionName,
-  ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
-  return values.some((value) => DERIVATIVE_SERIES_PRODUCT_PATTERN.test(value));
-};
-
-// A catalog entry naming the series itself is not evidence of a distinct book.
-// Restrict this guard to exact series-name metadata labels; never infer from
-// position or fuzzy title similarity, and leave ambiguous works reviewable.
-const isSeriesMetadataRecord = (candidate: DetectiveMergeCandidate, seriesName: string): boolean => {
-  const title = candidate.work.title.trim();
-  const normalized = canonicalDetectiveSeries(title);
-  const wanted = canonicalDetectiveSeries(seriesName);
-  if (!normalized || !wanted) return false;
-  if (!/\b(?:series|saga|books)\s*$/i.test(title)) return false;
-  return normalized === wanted;
-};
-
-const hasMergedKnownSeriesContext = (
-  candidate: DetectiveMergeCandidate,
-  wantedSeriesName: string,
-): boolean => {
-  if ((candidate.providerSources?.length ?? 1) < 2) return false;
-
-  const wanted = canonicalDetectiveSeries(wantedSeriesName);
-  if (!wanted) return false;
-
-  const workTitle = canonicalDetectiveSeries(candidate.work.title);
-  const wantedWords = wanted.split(' ').filter(Boolean).length;
-  const workTitleWords = workTitle.split(' ').filter(Boolean).length;
-  const brandOnlyWorkTitle = workTitle === wanted
-    || (workTitle.endsWith(` ${wanted}`) && workTitleWords <= wantedWords + 1);
-  if (brandOnlyWorkTitle) return false;
-
-  return [
-    candidate.work.title,
-    candidate.work.subtitle,
-    candidate.edition.title,
-    candidate.edition.subtitle,
-  ]
-    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-    .some((value) => {
-      const normalized = canonicalDetectiveSeries(value);
-      return Boolean(
-        normalized
-        && (normalized.includes(wanted) || detectiveSeriesNamesCompatible(value, wantedSeriesName)),
-      );
-    });
-};
 
 const openLibrarySeriesHasBibliographicContext = (
   candidate: DetectiveOpenLibraryCandidate | DetectiveOpenLibraryContextCandidate,
@@ -328,65 +271,6 @@ export interface FindMissingSeriesOptions {
    */
   overrides?: SeriesOverrides;
 }
-
-/**
- * The single rule for "is this catalog candidate already in the library".
- * Used for both `missing` and `owned` so the two can never disagree.
- * Matching is by exact comparable title, stored external work key, or ISBN.
- */
-export const findLibraryBookForCandidate = (
-  candidate: SeriesDetectiveCandidate,
-  libraryBooks: UserBookRecord[],
-): UserBookRecord | null => {
-  const candidateTitle = comparableDetectiveTitle(candidate.work.title, candidate.seriesName);
-  const candidateIsbns = [candidate.edition.isbn13, candidate.edition.isbn10]
-    .map(compactDetectiveIsbn)
-    .filter(Boolean);
-
-  return libraryBooks.find((book) => {
-    // A shared title is not a work identity: different authors can publish
-    // books with the same title. Preserve exact external identifiers, and
-    // require compatible authors for title-based ownership reconciliation.
-    if (candidate.work.key && safeDetectiveTrim(book.work.externalWorkId) === candidate.work.key) return true;
-    if (
-      candidateTitle
-      && comparableDetectiveTitle(book.work.title, candidate.seriesName) === candidateTitle
-      && candidate.work.authors.some((author) =>
-        Boolean(canonicalDetectiveAuthor(author))
-        && detectiveAuthorsCompatible(author, book.work.author))
-    ) return true;
-    if (!candidateIsbns.length) return false;
-    return book.editions.some((edition) =>
-      [edition.isbn13, edition.isbn10, edition.isbn]
-        .map(compactDetectiveIsbn)
-        .filter(Boolean)
-        .some((isbn) => candidateIsbns.includes(isbn)),
-    );
-  }) ?? null;
-};
-
-/**
- * Splits catalog candidates into owned / missing against the CURRENT library.
- * UI calls this again whenever the library changes (for example right after
- * "Add Book") so a just-added book moves out of Missing without a new network
- * lookup.
- */
-export const classifySeriesCandidates = (
-  seriesName: string,
-  candidates: SeriesDetectiveCandidate[],
-  libraryBooks: UserBookRecord[],
-): SeriesDetectiveResult => {
-  const owned: SeriesDetectiveOwnedEntry[] = [];
-  const missing: SeriesDetectiveCandidate[] = [];
-  candidates.forEach((candidate) => {
-    const book = findLibraryBookForCandidate(candidate, libraryBooks);
-    if (book) owned.push({ candidate, book });
-    else missing.push(candidate);
-  });
-  // No provider in this pipeline supplies a trusted complete-series total.
-  // A nonempty roster is partial, never automatically complete.
-  return { seriesName, candidates, missing, owned, completeness: candidates.length ? 'partial' : 'unavailable' };
-};
 
 const identifier = (volume: DetectiveGoogleVolume, type: 'ISBN_10' | 'ISBN_13'): string | undefined =>
   volume.volumeInfo?.industryIdentifiers?.find((item) => item.type === type)?.identifier;
@@ -649,7 +533,7 @@ export async function detectSeriesForBook(
   );
 
   const openLibraryCandidates = [...openLibraryExact, ...openLibraryAuthor];
-  const openLibraryEvidence = openLibraryCandidates.map((candidate) => scoreDetectiveEvidence({
+  const openLibraryEvidence = openLibraryCandidates.filter((candidate): candidate is DetectiveOpenLibraryCandidate & { seriesName: string } => Boolean(candidate.seriesName)).map((candidate) => scoreDetectiveEvidence({
     seriesName: candidate.seriesName,
     position: candidate.position,
     title: candidate.work.title,
@@ -888,7 +772,7 @@ const mergeCandidateFromGoogleVolume = (
     membershipClaims: (info?.seriesInfo?.volumeSeries ?? []).flatMap((membership) => {
       const id = safeDetectiveTrim(membership.seriesId);
       return membershipClaim('google-books', volume.id, id ? catalog.seriesTitlesById[id] : undefined,
-        membership.orderNumber ?? membership.issue?.find((issue) => typeof issue.issueOrderNumber === 'number')?.issueOrderNumber);
+        membership.orderNumber ?? membership.issue?.find((issue) => typeof issue.issueOrderNumber === 'number')?.issueOrderNumber, id);
     }),
     seriesStructured: metadata
       ? Boolean(
@@ -1006,7 +890,6 @@ export async function findMissingSeriesBooks(
     providerReports.push({ provider: 'open-library', status: 'partial', errorCode: openLibraryFailures.length ? 'query-failed' : 'pagination-not-verified', retrievedAt });
     const catalogs = [...queryCatalogs, ...googleAuthorCatalogs];
     const openLibraryCandidates = [...openLibrarySeriesCandidates, ...openLibraryAuthorCandidates];
-    const seen = new Map<string, SeriesDetectiveCandidate>();
 
     const providerCandidates: DetectiveMergeCandidate[] = [];
 
@@ -1082,7 +965,7 @@ export async function findMissingSeriesBooks(
         membershipClaims: membershipClaim('open-library', candidate.edition.externalEditionId, candidate.seriesName, candidate.position),
         // Search hits are not structured series evidence unless the provider
         // supplied actual membership, rather than a query-text association.
-        seriesStructured: Boolean(candidate.seriesName),
+        seriesStructured: candidate.seriesStructured === true,
       });
     });
 
@@ -1118,231 +1001,11 @@ export async function findMissingSeriesBooks(
       author,
     ));
 
-    // Position is ordering metadata, never work identity. Providers frequently
-    // omit or misreport it, so pruning to one candidate per position can delete
-    // legitimate sibling works. Merge/dedupe by work identity and ISBN only.
-    // Filter obvious products before merging so an adaptation cannot lend its
-    // series number or publisher to a different novel.
-    const eligibleProviderCandidates = providerCandidates.filter((candidate) =>
-      !isDerivativeSeriesProduct(candidate) && !isDetectiveRosterNoise(candidate, seriesName));
-    const mergedProviderCandidates = mergeDetectiveCandidates(eligibleProviderCandidates)
-      .filter((candidate) => !isDerivativeSeriesProduct(candidate) && !isDetectiveRosterNoise(candidate, seriesName));
-
-    const addCandidate = (candidate: SeriesDetectiveCandidate) => {
-      const titleKey = comparableDetectiveTitle(candidate.work.title, candidate.seriesName);
-      const authorKey = canonicalDetectiveAuthor(candidate.work.authors[0]);
-      const candidateIsbns = [candidate.edition.isbn13, candidate.edition.isbn10]
-        .map(compactDetectiveIsbn).filter(Boolean);
-      const isbnKey = candidateIsbns[0];
-      // Series position is ordering metadata, not work identity. Two catalog
-      // records claiming the same slot must not cause one distinct work to be
-      // silently discarded.
-      // An ISBN identifies an edition, not a distinct literary work. Keep
-      // editions within the same work rather than offering duplicates as
-      // separate missing books. Only use ISBN when title/author are unavailable.
-      const key = titleKey && authorKey
-        ? `work:${titleKey}::${authorKey}`
-        : isbnKey ? `isbn:${isbnKey}` : `unidentified:${seen.size}`;
-      // A shared ISBN is edition-level evidence that two differently titled
-      // provider records refer to the same edition. Do not merge merely on
-      // series position, and require compatible authors to guard bad metadata.
-      const isbnMatch = candidateIsbns.length ? [...seen.entries()].find(([, existing]) =>
-        [existing.edition.isbn13, existing.edition.isbn10]
-          .map(compactDetectiveIsbn).filter(Boolean)
-          .some((isbn) => candidateIsbns.includes(isbn))
-        && existing.work.authors.some((existingAuthor) =>
-          candidate.work.authors.some((incomingAuthor) =>
-            detectiveAuthorsCompatible(existingAuthor, incomingAuthor)))) : undefined;
-      const targetKey = isbnMatch?.[0] ?? key;
-      const current = seen.get(targetKey);
-      const conflictingTitles = Boolean(current
-        && comparableDetectiveTitle(current.work.title, current.seriesName) !== titleKey);
-      const proposed = conflictingTitles ? { ...candidate, verification: 'review' as const } : candidate;
-      if (!current || (current.verification !== 'verified' && proposed.verification === 'verified')
-        || (current.verification === proposed.verification && !current.edition.coverUrl && proposed.edition.coverUrl)) {
-        seen.set(targetKey, proposed);
-      }
-      // Disagreement about the title of an identical ISBN must never be
-      // silently promoted to verified bulk-add eligibility.
-      if (conflictingTitles || current?.evidenceDisputed || candidate.evidenceDisputed
-        || (current && current.position !== null && candidate.position !== null && current.position !== candidate.position)) {
-        const selected = seen.get(targetKey);
-        if (selected) seen.set(targetKey, { ...selected, verification: 'review', position: null, evidenceDisputed: true });
-      }
-    };
-
-    // Cross-author membership is enabled only when the catalog provides a
-    // multi-author family, or when two different authors explicitly brand
-    // their books with the requested series name.
-    const structuredAuthors = new Set(mergedProviderCandidates
-      .filter((candidate) => candidate.seriesStructured
-        && candidate.seriesName
-        && detectiveSeriesNamesCompatible(candidate.seriesName, seriesName))
-      .flatMap((candidate) => candidate.work.authors.map(canonicalDetectiveAuthor).filter(Boolean)));
-    const brandedAuthors = new Set(mergedProviderCandidates
-      .filter((candidate) => hasExplicitDetectiveSeriesBrand(candidate, seriesName)
-        && (!candidate.seriesName || detectiveSeriesNamesCompatible(candidate.seriesName, seriesName)))
-      .flatMap((candidate) => candidate.work.authors.map(canonicalDetectiveAuthor).filter(Boolean)));
-    const verifiedMultiAuthorBrand = structuredAuthors.size >= 3 || brandedAuthors.size >= 2;
-
-    const diagnostics = {
-      discovered: providerCandidates.length,
-      merged: mergedProviderCandidates.length,
-      rejectedSeries: 0,
-      rejectedAuthor: 0,
-      rejectedEvidence: 0,
-      admitted: 0,
-      providerCounts: Object.fromEntries(
-        ['google-books', 'open-library', 'hardcover', 'penguin-random-house']
-          .map((provider) => [provider, providerCandidates.filter((candidate) => candidate.provider === provider).length]),
-      ),
-    };
-
-    // The user's manually curated reading-order label may differ from the
-    // publisher's series name. Only an exact owned title + compatible author
-    // with structured provider membership can establish an external alias.
-    // This never rewrites the user's saved series or installment positions.
-    const anchoredSeriesAliases = new Set<string>();
-    for (const candidate of mergedProviderCandidates) {
-      if (!candidate.seriesStructured || !candidate.seriesName) continue;
-      const anchored = seriesBooks.some((book) =>
-        comparableDetectiveTitle(book.work.title) === comparableDetectiveTitle(candidate.work.title)
-        && candidate.work.authors.some((name) => detectiveAuthorsCompatible(book.work.author, name)));
-      if (anchored) anchoredSeriesAliases.add(canonicalDetectiveSeries(candidate.seriesName));
-    }
-
-    // Learn publisher identities from catalog evidence for the reader's
-    // actual series/author, not from arbitrary cross-author search results.
-    // Exact normalized publisher identity is intentionally conservative.
-    const anchoredPublishers = new Set<string>();
-    const ownedAuthors = seriesBooks.map((book) => book.work.author).filter(Boolean);
-    const matchesOwnedAuthor = (candidate: DetectiveMergeCandidate) =>
-      candidate.work.authors.some((name) =>
-        (Boolean(canonicalDetectiveAuthor(author)) && detectiveAuthorsCompatible(author, name))
-        || ownedAuthors.some((ownedAuthor) => detectiveAuthorsCompatible(ownedAuthor, name)));
-    for (const candidate of mergedProviderCandidates) {
-      if (!matchesOwnedAuthor(candidate)) continue;
-      const ownedWork = seriesBooks.some((book) =>
-        comparableDetectiveTitle(book.work.title, seriesName) === comparableDetectiveTitle(candidate.work.title, seriesName)
-        && candidate.work.authors.some((name) => detectiveAuthorsCompatible(book.work.author, name)));
-      const confirmedSeries = Boolean(candidate.seriesStructured && candidate.seriesName
-        && detectiveSeriesNamesCompatible(candidate.seriesName, seriesName));
-      if (ownedWork || confirmedSeries) {
-        detectiveCandidatePublishers(candidate).forEach((publisher) => anchoredPublishers.add(publisher));
-      }
-    }
-
-    mergedProviderCandidates.forEach((candidate) => {
-      if (isSeriesMetadataRecord(candidate, seriesName)) {
-        diagnostics.rejectedEvidence += 1;
-        return;
-      }
-      // Fail closed at the final actionable-roster boundary. A matching series
-      // phrase in a title, subtitle, or description is not proof of membership.
-      // The catalog must supply structured membership or independent provider
-      // corroboration. This applies equally to single- and multi-author series.
-      const explicitBrand = hasExplicitDetectiveSeriesBrand(candidate, seriesName);
-      const matchingAuthor = matchesOwnedAuthor(candidate);
-      const exactSeriesTitle = isDetectiveSeriesTitleCandidate(candidate, seriesName, matchingAuthor);
-      const contextual = !candidate.seriesName
-        && (hasMergedKnownSeriesContext(candidate, seriesName)
-          || explicitBrand || exactSeriesTitle);
-      const resolvedSeriesName = candidate.seriesName ?? (contextual ? seriesName : undefined);
-      const anchoredMembership = Boolean(candidate.seriesStructured && resolvedSeriesName
-        && anchoredSeriesAliases.has(canonicalDetectiveSeries(resolvedSeriesName)));
-      const anchoredAlias = anchoredMembership && !detectiveSeriesNamesCompatible(resolvedSeriesName!, seriesName);
-      if (!resolvedSeriesName || (!detectiveSeriesNamesCompatible(resolvedSeriesName, seriesName) && !anchoredAlias)) {
-        diagnostics.rejectedSeries += 1;
-        return;
-      }
-      // Collect contradictory claims even if the merge intentionally kept
-      // incompatible series records apart. A work-only hit contributes no claim.
-      const related = mergedProviderCandidates.filter((other) =>
-        other === candidate || detectiveCandidatesAreSameWork(candidate, other));
-      const membershipClaims = related.flatMap((other) => other.membershipClaims ?? []);
-      const evidenceDisputed = related.some((other) => other.evidenceDisputed
-        || Boolean(other.seriesName && !detectiveSeriesNamesCompatible(other.seriesName, resolvedSeriesName)));
-      const confidence = assessDetectiveClaims(resolvedSeriesName, membershipClaims, evidenceDisputed);
-      const independentlyCorroborated = confidence.membershipVerified;
-      const matchingPublisher = detectiveCandidatePublishers(candidate).some((publisher) => anchoredPublishers.has(publisher));
-      // Cross-author anthologies are legitimate, but a shared title phrase
-      // is not enough to admit a different author's unrelated work.
-      const admission = classifyDetectiveSeriesAdmission({
-        matchingAuthor,
-        matchingPublisher,
-        anchoredMembership,
-        anchoredAlias,
-        structured: Boolean(candidate.seriesStructured),
-        independentlyCorroborated,
-        explicitBrand,
-        multiAuthorBrand: verifiedMultiAuthorBrand,
-        // A different author needs explicit series evidence plus a catalog
-        // anchor belonging to the reader's actual series, not a shared topic.
-        hasSeriesAnchor: anchoredSeriesAliases.has(canonicalDetectiveSeries(seriesName)),
-      });
-      if (!admission) {
-        diagnostics.rejectedAuthor += 1;
-        return;
-      }
-      if (!candidate.seriesStructured && !independentlyCorroborated && !explicitBrand && !exactSeriesTitle) {
-        diagnostics.rejectedEvidence += 1;
-        return;
-      }
-      diagnostics.admitted += 1;
-      // Provider overlap alone is not proof of series membership: two search
-      // providers may repeat the same title/description branding. Require
-      // explicit structured series evidence as well as corroboration before
-      // offering bulk addition. Brand-only discoveries remain reviewable.
-      const verification = admission === 'verified' && confidence.membershipVerified && !confidence.positionConflict
-        ? 'verified' : 'review';
-      const position = verification === 'verified' && !anchoredAlias ? confidence.position : null;
-
-      addCandidate({
-        work: candidate.work,
-        edition: candidate.edition,
-        // Present results under the reader's collection without modifying
-        // the original catalog evidence or saved reading order.
-        seriesName: anchoredAlias ? seriesName : resolvedSeriesName,
-        position,
-        verification,
-        membershipClaims,
-        evidenceDisputed,
-      });
-    });
-
+    const assembled = assembleDetectiveCandidates(seriesName, author, providerCandidates, seriesBooks, overrides);
     if (import.meta.env.DEV) {
-      console.info('[Series Detective] discovery diagnostics', {
-        seriesName,
-        ...diagnostics,
-        uniqueWorks: seen.size,
-        multiAuthorBrandVerified: verifiedMultiAuthorBrand,
-      });
+      console.info('[Series Detective] discovery diagnostics', { seriesName, ...assembled.diagnostics });
     }
-
-    // Conflicting claims to the same numbered slot are not proof of identical
-    // works. Preserve both records but require individual review of each.
-    const byPosition = new Map<number, SeriesDetectiveCandidate[]>();
-    for (const candidate of seen.values()) {
-      if (candidate.position === null) continue;
-      const siblings = byPosition.get(candidate.position) ?? [];
-      siblings.push(candidate);
-      byPosition.set(candidate.position, siblings);
-    }
-    const conflictedPositions = new Set([...byPosition.entries()]
-      .filter(([, siblings]) => new Set(siblings.map((candidate) =>
-        `${comparableDetectiveTitle(candidate.work.title, candidate.seriesName)}::${canonicalDetectiveAuthor(candidate.work.authors[0])}`)).size > 1)
-      .map(([position]) => position));
-    return [...seen.values()].map((candidate) =>
-      candidate.position !== null && (conflictedPositions.has(candidate.position)
-        || seriesBooks.some((book) => resolveEffectiveSeriesMetadata(book, overrides)?.position === candidate.position
-          && !findLibraryBookForCandidate(candidate, [book])))
-        ? { ...candidate, verification: 'review' as const, position: null, evidenceDisputed: true }
-        : candidate).sort((a, b) => {
-      if (a.position !== null && b.position !== null) return a.position - b.position;
-      if (a.position !== null) return -1;
-      if (b.position !== null) return 1;
-      return a.work.title.localeCompare(b.work.title);
-    });
+    return assembled.candidates;
   };
 
   // Do not cache discovery until every provider exposes reliable health and

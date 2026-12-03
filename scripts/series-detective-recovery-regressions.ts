@@ -1122,25 +1122,15 @@ assert.notEqual(comparableDetectiveTitle('Tending to the Rot (High Crest Chronic
 // An exact anchored series is not a custom alias. Keep true aliases and
 // cross-author discoveries review-only; do not promote title branding alone.
 const admissionFixture = {
-  matchingAuthor: true, matchingPublisher: true, anchoredMembership: true, anchoredAlias: false,
-  structured: true, independentlyCorroborated: true, explicitBrand: true,
-  multiAuthorBrand: false, hasSeriesAnchor: true,
+  matchingAuthor: true, anchoredSeriesIdentity: true, anchoredAlias: false,
+  structured: true, independentlyCorroborated: true,
 };
 assert.equal(classifyDetectiveSeriesAdmission(admissionFixture), 'verified');
 assert.equal(classifyDetectiveSeriesAdmission({ ...admissionFixture, anchoredAlias: true }), 'review');
 assert.equal(classifyDetectiveSeriesAdmission({ ...admissionFixture, independentlyCorroborated: false }), 'review');
 assert.equal(classifyDetectiveSeriesAdmission({ ...admissionFixture, structured: false }), 'review');
 assert.equal(classifyDetectiveSeriesAdmission({ ...admissionFixture, matchingAuthor: false }), 'review');
-const multiAuthorFixture = { ...admissionFixture, matchingAuthor: false, anchoredMembership: false,
-  structured: false, multiAuthorBrand: true };
-assert.equal(classifyDetectiveSeriesAdmission(multiAuthorFixture), 'review');
-assert.equal(classifyDetectiveSeriesAdmission({ ...multiAuthorFixture, hasSeriesAnchor: false }), null);
-assert.equal(classifyDetectiveSeriesAdmission({ ...multiAuthorFixture, explicitBrand: false }), null);
-assert.equal(classifyDetectiveSeriesAdmission({ ...multiAuthorFixture, multiAuthorBrand: false }), null);
-
-
-assert.equal(classifyDetectiveSeriesAdmission({ ...multiAuthorFixture, matchingPublisher: false }), null);
-assert.equal(classifyDetectiveSeriesAdmission({ ...admissionFixture, matchingAuthor: false, matchingPublisher: false }), null);
+assert.equal(classifyDetectiveSeriesAdmission({ ...admissionFixture, matchingAuthor: false, anchoredSeriesIdentity: false }), null);
 const rosterFixture = (title: string, author: string, publisher = 'Example Publishing', subtitle = '') => {
   const edition = { title, subtitle, publisher, authors: [author] };
   return { work: { title, subtitle, authors: [author], editions: [edition] }, edition } as unknown as Parameters<typeof isDetectiveRosterNoise>[0];

@@ -7,11 +7,12 @@ export interface DetectiveMembershipClaim {
   seriesName: string;
   position: number | null;
   recordId: string;
+  externalSeriesId?: string;
 }
 
-export const membershipClaim = (provider: SeriesDetectiveSource, recordId: string, seriesName?: string, position?: number | null): DetectiveMembershipClaim[] =>
+export const membershipClaim = (provider: SeriesDetectiveSource, recordId: string, seriesName?: string, position?: number | null, externalSeriesId?: string): DetectiveMembershipClaim[] =>
   seriesName?.trim() && recordId.trim()
-    ? [{ provider, recordId, seriesName: seriesName.trim(), position: typeof position === 'number' && Number.isFinite(position) && position >= 0 ? position : null }]
+    ? [{ provider, recordId, seriesName: seriesName.trim(), externalSeriesId: externalSeriesId?.trim() || undefined, position: typeof position === 'number' && Number.isFinite(position) && position >= 0 ? position : null }]
     : [];
 
 export const assessDetectiveClaims = (seriesName: string, claims: readonly DetectiveMembershipClaim[] = [], disputed = false) => {
