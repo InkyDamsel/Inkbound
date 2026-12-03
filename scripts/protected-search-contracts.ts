@@ -31,10 +31,13 @@ assert.match(catalog, /boundedCatalogRequest\('Open Library'/, 'General search m
 assert.match(catalog, /boundedCatalogRequest\('Hardcover'/, 'General search must bound Hardcover.');
 assert.match(catalog, /boundedCatalogRequest\('Penguin Random House'/, 'General search must bound PRH.');
 assert.match(catalog, /boundedCatalogRequest\(\s*'Trusted catalog'/, 'Trusted fallback must not block indefinitely.');
-assert.match(catalog, /timeout: PRIMARY_SEARCH_DEADLINE_MS/, 'Protected Firebase callable must have a network timeout.');
+assert.match(catalog, /timeout: Math\.min\(PRIMARY_SEARCH_DEADLINE_MS, remainingMs\)/, 'Protected Firebase callable must share the original network deadline.');
 assert.match(catalog, /partial: Boolean\(googleError \|\| supplementUnavailable\)/, 'Author pages must report degraded provider status.');
 assert.match(catalog, /if \(googleError && startIndex > 0\) throw/, 'Failed author pages must remain retryable.');
-assert.match(catalog, /getNativeAppCheckToken\(false\)/, 'Native search must validate App Check instead of silently substituting providers.');
+assert.match(catalog, /getToken\(verification, forceRefresh\)/, 'Native search must verify the Firebase JS App Check token actually used by the callable.');
+assert.match(catalog, /firebaseAuth\.authStateReady\(\)/, 'Wait for Auth restoration without requiring a signed-in user.');
+assert.match(catalog, /return requestProtectedCatalog\(/, 'Protected search must use the bounded retry policy.');
+assert.match(catalog, /isNativeRuntime\(\) \|\| \(functions && auth\)/, 'Missing Firebase services must not send native normal searches to a public endpoint.');
 assert.match(modal, /Retry author catalog/, 'Users must be able to retry a partial author catalog.');
 const openLibrary = readFileSync('src/features/book-search/data/openLibraryApi.ts', 'utf8');
 assert.match(openLibrary, /creditedKeys\.includes\(authorKey\)/, 'Open Library author results must verify the work author reference.');

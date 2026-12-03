@@ -1,9 +1,9 @@
 import { httpsCallable } from 'firebase/functions';
 import { Format } from '../../../types';
-import { auth, functions } from '../../../lib/firebase';
+import { appCheck, auth, functions } from '../../../lib/firebase';
 import { isNativeRuntime } from '../../../platform/runtimePlatform';
-import { getNativeAppCheckToken } from '../../../platform/runtimeNativeAppCheck';
-import { requireCatalogResponse } from './catalogRequestDeadline';
+import { getToken } from 'firebase/app-check';
+import { requestProtectedCatalog, requireCatalogResponse } from './catalogRequestDeadline';
 import { readRuntimeJson } from '../../../platform/runtimeStorage';
 import { searchInkboundTrustedCatalog } from '../../catalog/metadataContributions';
 import { searchHardcover, searchHardcoverAuthorBibliography } from './hardcoverApi';
@@ -306,20 +306,29 @@ async function requestProtectedGoogleBooks(
   if (!functions || !auth) {
     throw new Error('Protected Google Books search requires initialized Firebase services.');
   }
-  // Verify native attestation explicitly. A native token failure must surface
-  // as a failed protected catalog, not silently replace Google with another provider.
-  if (isNativeRuntime()) {
-    await requireCatalogResponse('Native device verification', getNativeAppCheckToken(false), 8000);
-  }
-  // Guest libraries are fully functional and local-only. Firebase App Check
-  // protects the callable independently of an optional signed-in account.
-  const callable = httpsCallable<
-    { query: string; provider: 'google-books'; startIndex?: number; maxResults?: number },
-    GoogleVolumesResponse
-  >(functions, 'searchHardcoverBooks', { timeout: PRIMARY_SEARCH_DEADLINE_MS });
-  const response = await callable({ query, provider: 'google-books', startIndex, maxResults });
-  if (signal?.aborted) throw new DOMException('Search aborted', 'AbortError');
-  return response.data;
+  const firebaseAuth = auth;
+  const firebaseFunctions = functions;
+  const native = isNativeRuntime();
+  const request = { query, provider: 'google-books' as const, startIndex, maxResults };
+  return requestProtectedCatalog({
+    native,
+    signal,
+    deadlineMs: PRIMARY_SEARCH_DEADLINE_MS,
+    verifyNative: async (forceRefresh) => {
+      const verification = appCheck;
+      if (!verification) throw new Error('Native Firebase App Check is not initialized.');
+      // Auth restoration is not a sign-in requirement; guest libraries remain supported.
+      await Promise.all([firebaseAuth.authStateReady(), getToken(verification, forceRefresh)]);
+    },
+    invoke: async (remainingMs) => {
+      const callable = httpsCallable<
+        { query: string; provider: 'google-books'; startIndex?: number; maxResults?: number },
+        GoogleVolumesResponse
+      >(firebaseFunctions, 'searchHardcoverBooks', { timeout: Math.min(PRIMARY_SEARCH_DEADLINE_MS, remainingMs) });
+      const response = await callable(request);
+      return response.data;
+    },
+  });
 }
 
 async function requestDirectGoogleBooks(
@@ -363,7 +372,7 @@ async function requestGoogleAuthorPage(
   const existing = googleAuthorPageInFlight.get(key);
   if (existing) return existing;
 
-  const request = (functions && auth
+  const request = (isNativeRuntime() || (functions && auth)
     ? requestProtectedGoogleBooks(authorQuery, signal, startIndex, GOOGLE_BOOKS_PAGE_SIZE)
     : requestDirectGoogleBooks(authorQuery, signal, startIndex, GOOGLE_BOOKS_PAGE_SIZE))
     .then((payload) => {
@@ -380,7 +389,7 @@ async function requestGoogleAuthorPage(
 
 async function requestGoogleBooks(query: string, signal?: AbortSignal): Promise<BookSearchResponse> {
   let payload: GoogleVolumesResponse;
-  if (functions && auth) {
+  if (isNativeRuntime() || (functions && auth)) {
     try {
       payload = await requestProtectedGoogleBooks(query, signal);
     } catch (protectedError) {
