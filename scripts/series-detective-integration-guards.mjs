@@ -29,15 +29,17 @@ for (const name of ['searchSeriesDetectiveHardcover', 'searchSeriesDetectiveGoog
 // changes. Pin the approved protected objects instead of reconstructing the
 // entire AddBookModal from an obsolete scanner snapshot.
 //
+// Re-pinned to the tested search-release baseline b856f18650816f973a9e42113ab19c24d3bd2ea4.
+// All six protected objects were compared against the baseline before updating.
 // Tree/blob hashes work in shallow CI checkouts and on Windows. Any later
 // protected Search/scanner edit must be reviewed and deliberately re-baselined.
 const approvedProtectedObjects = {
-  'src/components/AddBookModal.tsx': 'ed171f733a9c038a24da50c7276a6314e6af7f33',
-  'src/features/book-search': '3a13d0f8240cb0f91b745752b6a1481d1ac1d47a',
+  'src/components/AddBookModal.tsx': '504dd33f016371a9f09230049006a792814f47f3',
+  'src/features/book-search': 'b970049fbc8fa03695b5888a3c431099948041c6',
   'src/platform/runtimeBarcodeScanner.ts': 'c0f26bddbffccde10bff523b2b5fdb34190a059d',
   'scripts/scanner-cover-regressions.ts': '2b81d5dc041dbd1b651124cdcf6856d24db03e63',
   'scripts/scanner-verification-regressions.ts': '20ff7601d15d57b54f78e69ed268cb8acc753b4d',
-  'scripts/protected-search-contracts.ts': 'e5764cd0ba576d8b6871526c17828f175a48adc0',
+  'scripts/protected-search-contracts.ts': 'e62ff6e9d2f17bd7c6e659b111043ba59d911f78',
 };
 
 try {

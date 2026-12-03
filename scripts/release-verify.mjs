@@ -9,6 +9,8 @@ const checks = [
   { id: 'critical-reading', label: 'Critical reading regressions', script: 'test:critical:reading' },
   { id: 'reporting-math', label: 'Reporting math regressions', script: 'test:critical:reporting' },
   { id: 'catalog', label: 'Catalog / ISBN regressions', script: 'test:critical:catalog' },
+  { id: 'series-detective', label: 'Series Detective integration regressions', script: 'test:series:integration' },
+  { id: 'series-native-gate', label: 'Series Detective native release gate', script: 'test:series:native-gate' },
   { id: 'critical-sync', label: 'Critical sync / persistence regressions', script: 'test:critical:sync' },
   { id: 'backup-restore', label: 'Backup restore and historical integrity', script: 'test:critical:backup' },
   { id: 'critical-importer', label: 'Importer safety regressions', script: 'test:critical:importer' },
