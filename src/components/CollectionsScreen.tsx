@@ -32,6 +32,7 @@ import {
 } from '../features/collections/smartCollectionRules';
 import { BookCover } from './BookCover';
 import { ReferenceCatalogPanel } from './ReferenceCatalogPanel';
+import type { AddReferenceToLibrary } from '../features/collections/referenceToLibrary';
 import { CollectionBannerAdjuster } from './CollectionBannerAdjuster';
 import { PaginationControls } from './PaginationControls';
 
@@ -40,6 +41,7 @@ type CollectionSortMode = LibrarySectionSortMode | 'custom';
 
 interface CollectionsScreenProps {
   books: UserBookRecord[];
+  onAddReferenceToLibrary: AddReferenceToLibrary;
   onUpdateBook: (book: UserBookRecord) => void;
   onSelectBook: (book: UserBookRecord) => void;
 }
@@ -102,7 +104,7 @@ const booksForCollection = (collection: CollectionDefinition, books: UserBookRec
       ))
     : books.filter((book) => book.collections.includes(collection.name));
 
-export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onSelectBook }) => {
+export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onSelectBook, onAddReferenceToLibrary }) => {
   const [collections, setCollections] = usePersistentState<CollectionDefinition[]>(
     COLLECTIONS_STORAGE_KEY,
     starterCollections,
@@ -531,7 +533,7 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
         </div>
       </header>
 
-      <ReferenceCatalogPanel collections={visibleCollections} selectedCollectionId={selectedCollectionId} mode="browse" />
+      <ReferenceCatalogPanel collections={visibleCollections} selectedCollectionId={selectedCollectionId} mode="browse" books={books} onViewBook={onSelectBook} onAddReferenceToLibrary={onAddReferenceToLibrary} />
 
       <ResponsiveGrid minItemWidth={240} maxColumns={3} gap={16}>
         {visibleCollections.map((collection) => {

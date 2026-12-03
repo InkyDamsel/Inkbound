@@ -8,11 +8,15 @@ import { createReferenceDestination, readReferenceCatalog, referenceAccountReady
 import type { CollectionDefinition } from '../features/collections/collectionDefinitions';
 import { PaginationControls } from './PaginationControls';
 import { BookCover } from './BookCover';
+import { ReferenceLibraryAction } from './ReferenceLibraryAction';
+import type { AddReferenceToLibrary } from '../features/collections/referenceToLibrary';
+import { findReferenceLibraryMatches, indexSearchLibrary } from '../features/library/searchLibraryPresence';
+import type { UserBookRecord } from '../types';
 
 const PAGE_SIZE = 24;
 type Preview = Awaited<ReturnType<typeof planReferenceCsv>> & { uid: string; collectionId: string; fileName: string };
 
-type Props = { collections: CollectionDefinition[]; selectedCollectionId: string | null; mode: ReferenceCatalogView };
+type Props = { collections: CollectionDefinition[]; selectedCollectionId: string | null; mode: ReferenceCatalogView; books?: UserBookRecord[]; onViewBook?: (book: UserBookRecord) => void; onAddReferenceToLibrary?: AddReferenceToLibrary };
 
 /** The import center reads the same saved definitions as Collections. Never
  * promote a presentation-only starter shelf into a persisted destination. */
@@ -31,7 +35,8 @@ export function ReferenceCatalogPanel(props: Props) {
   return <ReferenceCatalogPanelContent key={user.uid} {...props} uid={user.uid} />;
 }
 
-function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode, uid }: Props & { uid: string }) {
+function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode, uid, books, onViewBook, onAddReferenceToLibrary }: Props & { uid: string }) {
+  const libraryIndex = useMemo(() => indexSearchLibrary(books ?? []), [books]);
   const [stored] = usePersistentState<ReferenceCatalog>(referenceCatalogStorageKey(uid), {});
   const [destination, setDestination] = useState(selectedCollectionId ?? '');
   const [query, setQuery] = useState('');
@@ -206,6 +211,7 @@ function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode,
                 <p className="mt-1 text-xs text-[var(--ink-muted)]">{entry.format ?? 'Format not supplied'}{entry.isbn ? ' · ISBN ' + entry.isbn : ''}</p>
                 {entry.series && <p className="text-xs">{entry.series}</p>}
                 <p className="mt-1 text-xs font-medium text-[#c5a059]">In reference catalog: {selected.name}</p>
+                {onAddReferenceToLibrary && onViewBook && <ReferenceLibraryAction uid={uid} entryId={id} entry={entry} matches={findReferenceLibraryMatches(libraryIndex, entry)} onAdd={onAddReferenceToLibrary} onView={onViewBook} />}
               </div>
             </article>)}
           </div>

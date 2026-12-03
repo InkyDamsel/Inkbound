@@ -27,6 +27,7 @@ import { INKBOUND_RUNTIME_STORAGE_REFRESH_EVENT } from '../platform/runtimeStora
 import type { ReadingStatus, UserBookRecord } from '../types';
 import { BookCover } from './BookCover';
 import { CollectionsScreen } from './CollectionsScreen';
+import type { AddReferenceToLibrary } from '../features/collections/referenceToLibrary';
 import { LibraryBookGrid } from './library/LibraryBookGrid';
 import { LoansLibraryPanel } from './library/LoansLibraryPanel';
 import { SeriesLibraryPanel } from './library/SeriesLibraryPanel';
@@ -35,6 +36,7 @@ import { ChiliPepperIcon } from './reading/IconStepRating';
 
 interface LibraryScreenProps {
   books: UserBookRecord[];
+  onAddReferenceToLibrary: AddReferenceToLibrary;
   selectedBookIds: string[];
   onToggleSelectBook: (id: string) => void;
   onSelectAll: (ids: string[]) => void;
@@ -55,6 +57,7 @@ const normalizeTag = tagIdentity;
 
 export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   books,
+  onAddReferenceToLibrary,
   selectedBookIds,
   onToggleSelectBook,
   onSelectAll,
@@ -254,7 +257,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       {section === 'series' ? (
         <SeriesLibraryPanel books={books} onSelectBook={onSelectBook} />
       ) : section === 'collections' ? (
-        <CollectionsScreen books={books} onUpdateBook={updateLibraryBook} onSelectBook={onSelectBook} />
+        <CollectionsScreen books={books} onAddReferenceToLibrary={onAddReferenceToLibrary} onUpdateBook={updateLibraryBook} onSelectBook={onSelectBook} />
       ) : section === 'loans' ? (
         <LoansLibraryPanel books={books} onSelectBook={onSelectBook} />
       ) : <>

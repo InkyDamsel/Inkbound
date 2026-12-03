@@ -9,6 +9,7 @@ const checks = [
   'scripts/importer-history-regressions.ts',
   'scripts/reference-catalog-regressions.ts',
   'scripts/search-library-presence-regressions.ts',
+  'scripts/reference-to-library-regressions.ts',
 ];
 
 const failures = [];

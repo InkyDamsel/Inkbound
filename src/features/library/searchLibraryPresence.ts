@@ -27,6 +27,11 @@ export function indexSearchLibrary(books: readonly UserBookRecord[]) {
   return indexByWork(books, (book) => workKey(book.work.title, book.work.author));
 }
 
+export function findReferenceLibraryMatches(index: ReturnType<typeof indexSearchLibrary>, entry: Pick<ReferenceEntry, 'title' | 'author'>): UserBookRecord[] {
+  const key = workKey(entry.title, entry.author);
+  return key ? index.get(key) ?? [] : [];
+}
+
 export function indexSearchReferences(catalog: ReferenceCatalog) {
   return indexByWork(Object.values(catalog), (entry) => workKey(entry.title, entry.author));
 }
