@@ -3,8 +3,9 @@ import { BookWork, Edition } from '../types';
 import { BookOpen, Headphones, Tablet, Bookmark, Star } from 'lucide-react';
 
 interface BookCoverProps {
-  work: BookWork;
-  edition?: Edition;
+  // Cover rendering only requires display metadata, not a personal book record.
+  work: Pick<BookWork, 'title' | 'author'>;
+  edition?: Partial<Pick<Edition, 'format' | 'coverGradient' | 'coverUrl'>>;
   size?: 'sm' | 'md' | 'lg' | 'xl';
   progressPercentage?: number;
   isFinished?: boolean;

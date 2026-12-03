@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { referenceCatalogStorageKey } from '../src/features/sync/storageKeys';
-import { assertReferenceCatalogFits, mergeReferenceCatalogs, planReferenceCsv, referenceCollectionChoices, referenceMatches, validateReferenceCatalog } from '../src/features/collections/referenceCatalog';
+import { assertReferenceCatalogFits, mergeReferenceCatalogs, planReferenceCsv, referenceCollectionChoices, referenceCoverUrl, referenceMatches, validateReferenceCatalog } from '../src/features/collections/referenceCatalog';
 
 async function run() {
   const collection = { id: 'reference-test', name: 'Test Collection' };
+  assert.equal(referenceCoverUrl({ isbn: '037304075X' }), 'https://covers.openlibrary.org/b/isbn/037304075X-M.jpg?default=false');
+  assert.equal(referenceCoverUrl({ isbn: '978-0-545-39210-5' }), 'https://covers.openlibrary.org/b/isbn/9780545392105-M.jpg?default=false');
+  assert.equal(referenceCoverUrl({ isbn: 'invalid' }), undefined);
+  assert.equal(referenceCoverUrl({}), undefined);
+  assert.equal(referenceCoverUrl({ isbn: '9780545392106' }), undefined);
   const header = 'title,author,isbn,format,status,rating,dateRead,progress,tags';
   const rows = [
     'Story One,Author A,9781234567890,,finished,5,2020-01-01,100,catalog',

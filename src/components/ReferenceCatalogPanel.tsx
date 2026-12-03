@@ -3,10 +3,11 @@ import { CheckCircle2, FileSpreadsheet, Loader2, ShieldCheck, Upload } from 'luc
 import { useAccountSync } from '../context/AccountSyncContext';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { ACCOUNT_DATA_STORAGE_KEYS, referenceCatalogStorageKey } from '../features/sync/storageKeys';
-import { mergeReferenceCatalogs, planReferenceCsv, referenceCollectionChoices, referenceMatches, type ReferenceCatalog, type ReferenceCatalogView } from '../features/collections/referenceCatalog';
+import { mergeReferenceCatalogs, planReferenceCsv, referenceCollectionChoices, referenceCoverUrl, referenceMatches, type ReferenceCatalog, type ReferenceCatalogView } from '../features/collections/referenceCatalog';
 import { readReferenceCatalog, referenceAccountReady, saveReferenceImport } from '../features/collections/referenceCatalogStorage';
 import type { CollectionDefinition } from '../features/collections/collectionDefinitions';
 import { PaginationControls } from './PaginationControls';
+import { BookCover } from './BookCover';
 
 const PAGE_SIZE = 24;
 type Preview = Awaited<ReturnType<typeof planReferenceCsv>> & { uid: string; collectionId: string; fileName: string };
@@ -169,11 +170,14 @@ function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode,
           <input type="search" aria-label="Search reference catalog" placeholder="Search title, author or ISBN" className="inkbound-select min-h-11 w-full" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} />
           {!filtered.length && <p className="text-sm text-[var(--ink-muted)]">No matching reference entries.</p>}
           <div className="grid gap-2 sm:grid-cols-2">
-            {filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE).map(([id, entry]) => <article key={id} className="min-w-0 break-words rounded-xl border border-[var(--ink-border)] p-3">
-              <h3 className="font-semibold">{entry.title}</h3><p className="text-sm text-[var(--ink-muted)]">{entry.author || 'Author not supplied'}</p>
-              <p className="mt-1 text-xs text-[var(--ink-muted)]">{entry.format ?? 'Format not supplied'}{entry.isbn ? ' · ISBN ' + entry.isbn : ''}</p>
-              {entry.series && <p className="text-xs">{entry.series}</p>}
-              <p className="mt-1 text-xs font-medium text-[#c5a059]">In reference catalog: {selected.name}</p>
+            {filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE).map(([id, entry]) => <article key={id} className="flex min-w-0 items-start gap-3 rounded-xl border border-[var(--ink-border)] p-3">
+              <BookCover work={entry} edition={{ format: entry.format, coverUrl: referenceCoverUrl(entry), coverGradient: 'from-[#5c3d62] via-[#35243f] to-[#171117]' }} size="sm" showFormatBadge={false} />
+              <div className="min-w-0 flex-1 break-words">
+                <h3 className="font-semibold">{entry.title}</h3><p className="text-sm text-[var(--ink-muted)]">{entry.author || 'Author not supplied'}</p>
+                <p className="mt-1 text-xs text-[var(--ink-muted)]">{entry.format ?? 'Format not supplied'}{entry.isbn ? ' · ISBN ' + entry.isbn : ''}</p>
+                {entry.series && <p className="text-xs">{entry.series}</p>}
+                <p className="mt-1 text-xs font-medium text-[#c5a059]">In reference catalog: {selected.name}</p>
+              </div>
             </article>)}
           </div>
           <PaginationControls page={safePage} totalItems={filtered.length} pageSize={PAGE_SIZE} onPageChange={setPage} itemLabel="references" />

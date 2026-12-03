@@ -1,15 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, CheckSquare, FolderHeart, Pencil, Plus, Search, Trash2, Undo2, X } from 'lucide-react';
-import type { ReadingStatus, UserBookRecord } from '../types';
+import type { UserBookRecord } from '../types';
 import type { CollectionDefinition, CollectionKind } from '../features/collections/collectionDefinitions';
 import { usePersistentState } from '../hooks/usePersistentState';
+import { tagIdentity } from '../features/library/privateTags';
+import { CUSTOM_READING_STATUSES_KEY, type CustomReadingStatus } from '../features/reading/customReadingStatuses';
 import { ResponsiveGrid } from '../layout/responsive';
 import {
   FORMAT_OPTIONS,
   OWNERSHIP_OPTIONS,
   PRIORITY_OPTIONS,
-  READING_STATUS_OPTIONS,
 } from '../domain/libraryTaxonomy';
 import { replaceCanonicalLibrary } from '../features/library/libraryMutations';
 import { LIBRARY_SECTION_SORT_OPTIONS, compareLibraryLabels, type LibrarySectionSortMode } from '../features/library/librarySectionSort';
@@ -22,6 +23,8 @@ import {
   migrateLegacySmartCollectionRule,
   smartCollectionMatches,
   smartCollectionOperatorOptions,
+  smartCollectionStatusMatches,
+  smartCollectionStatusOptions,
   type SmartCollectionField,
   type SmartCollectionMatchMode,
   type SmartCollectionRule,
@@ -126,7 +129,9 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
   const [coverBookId, setCoverBookId] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('title');
-  const [statusFilter, setStatusFilter] = useState<'all' | ReadingStatus>('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [customStatuses] = usePersistentState<CustomReadingStatus[]>(CUSTOM_READING_STATUSES_KEY, []);
+  const statusOptions = useMemo(() => smartCollectionStatusOptions(customStatuses), [customStatuses]);
   const [selectedBookIds, setSelectedBookIds] = useState<string[]>([]);
   const [collectionShelfPage, setCollectionShelfPage] = useState(1);
   const [manageBooksPage, setManageBooksPage] = useState(1);
@@ -229,11 +234,11 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
       ? selectedBooks
       : books;
     return source
-      .filter((book) => statusFilter === 'all' || book.status === statusFilter)
+      .filter((book) => statusFilter === 'all' || smartCollectionStatusMatches(book, statusFilter))
       .filter((book) => !query
         || normalized(book.work.title).includes(query)
         || normalized(book.work.author).includes(query)
-        || book.privateTags.some((tag) => normalized(tag).includes(query)))
+        || (book.privateTags ?? []).some((tag) => tagIdentity(tag).includes(tagIdentity(searchQuery))))
       .sort((a, b) => {
         if (sortMode === 'author') return a.work.author.localeCompare(b.work.author);
         if (sortMode === 'rating') return (b.rating ?? 0) - (a.rating ?? 0);
@@ -261,7 +266,7 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
   }, [manageBooksPage, totalManageBooksPages]);
 
   const defaultSmartValueForField = (field: SmartCollectionField): string => {
-    if (field === 'status') return READING_STATUS_OPTIONS[0].value;
+    if (field === 'status') return statusOptions[0].value;
     if (field === 'format') return FORMAT_OPTIONS[0].value;
     if (field === 'ownership') return OWNERSHIP_OPTIONS[0].value;
     if (field === 'priority') return PRIORITY_OPTIONS[0].value;
@@ -451,7 +456,8 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
     if (rule.field === 'status') {
       return (
         <select value={rule.value} onChange={(event) => updateSmartRule(rule.id, { value: event.target.value })} className={inputClass}>
-          {READING_STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          {!statusOptions.some((option) => option.value === rule.value) && rule.value && <option value={rule.value}>Saved status (unavailable)</option>}
+          {statusOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       );
     }
@@ -651,9 +657,10 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
             </div>
             <div className="grid w-full gap-2 sm:grid-cols-2 xl:w-auto xl:grid-cols-[minmax(240px,1fr)_180px_180px]">
               <label className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--ink-muted)]" /><input value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search title, author, or tag" className="min-h-11 w-full rounded-xl border border-[var(--ink-border)] bg-[var(--ink-surface-soft)] pl-10 pr-3 text-sm text-[var(--ink-ivory)]" /></label>
-              <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as 'all' | ReadingStatus)} className="min-h-11 rounded-xl border border-[var(--ink-border)] bg-[var(--ink-surface-soft)] px-3 text-sm text-[var(--ink-ivory)]">
+              <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="min-h-11 rounded-xl border border-[var(--ink-border)] bg-[var(--ink-surface-soft)] px-3 text-sm text-[var(--ink-ivory)]">
                 <option value="all">All statuses</option>
-                {READING_STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                {statusFilter !== 'all' && !statusOptions.some((option) => option.value === statusFilter) && <option value={statusFilter}>Saved status (unavailable)</option>}
+                {statusOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
               <select value={sortMode} onChange={(event) => setSortMode(event.target.value as SortMode)} className="min-h-11 rounded-xl border border-[var(--ink-border)] bg-[var(--ink-surface-soft)] px-3 text-sm text-[var(--ink-ivory)]">
                 <option value="title">Sort: Title</option><option value="author">Sort: Author</option><option value="rating">Sort: Rating</option><option value="progress">Sort: Progress</option><option value="recent">Sort: Recent</option>
@@ -676,7 +683,7 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
                 <article key={book.id} className="rounded-2xl border border-[var(--ink-border)] bg-[var(--ink-surface-soft)] p-4">
                   <div className="flex gap-3">
                     <button type="button" onClick={() => onSelectBook(book)} className="shrink-0"><BookCover work={book.work} edition={readingState.activeEdition} progressPercentage={readingState.progressPercentage} isFinished={readingState.isFinished} rating={book.rating} className="h-24 w-16" /></button>
-                    <div className="min-w-0 flex-1"><button type="button" onClick={() => onSelectBook(book)} className="text-left"><p className="line-clamp-2 font-serif font-bold text-[var(--ink-ivory)]">{book.work.title}</p><p className="truncate text-xs text-[var(--ink-muted)]">{book.work.author}</p></button><p className="mt-2 text-[11px] text-[var(--ink-muted)]">{readingState.status.replaceAll('-', ' ')} · {readingState.progressPercentage}%</p></div>
+                    <div className="min-w-0 flex-1"><button type="button" onClick={() => onSelectBook(book)} className="text-left"><p className="line-clamp-2 font-serif font-bold text-[var(--ink-ivory)]">{book.work.title}</p><p className="truncate text-xs text-[var(--ink-muted)]">{book.work.author}</p></button><p className="mt-2 text-[11px] text-[var(--ink-muted)]">{statusOptions.find((option) => smartCollectionStatusMatches(book, option.value))?.label ?? readingState.status.replaceAll('-', ' ')} · {readingState.progressPercentage}%</p></div>
                   </div>
                   {(selectedCollection.kind ?? 'manual') === 'smart' ? (
                     <p className="mt-3 text-xs font-semibold text-[var(--ink-gold-bright)]">Matches this smart collection</p>

@@ -1,5 +1,6 @@
 import { detectImportColumnMapping, mappedValue } from '../import/columnMapping';
 import { parseCsv } from '../import/csvImport';
+import { compactCatalogIsbn, isValidCatalogIsbn } from '../book-search/isbnResolution';
 
 /** A reference is not a UserBookRecord. It has no reading or personal ownership fields. */
 export interface ReferenceEntry {
@@ -153,6 +154,16 @@ export async function planReferenceCsv(csv: string, collection: { id: string; na
   }));
   const catalog = mergeReferenceCatalogs(Object.fromEntries(planned.filter((entry): entry is NonNullable<typeof entry> => entry !== null)));
   return { catalog, rows: rows.length, missingTitle, repeated: rows.length - missingTitle - Object.keys(catalog).length };
+}
+
+/** The existing Open Library ISBN cover endpoint resolves publication art.
+ * Use only a checksum-valid source ISBN, not a title guess. A shared anthology
+ * ISBN intentionally resolves the same physical cover for all its stories.
+ * Presentation only: never add cover lookup results to a reference identity. */
+export function referenceCoverUrl(entry: Pick<ReferenceEntry, 'isbn'>): string | undefined {
+  const isbn = entry.isbn ? compactCatalogIsbn(entry.isbn) : '';
+  if (!isValidCatalogIsbn(isbn)) return undefined;
+  return `https://covers.openlibrary.org/b/isbn/${isbn}-M.jpg?default=false`;
 }
 
 export function referenceMatches(entry: ReferenceEntry, query: string): boolean {
