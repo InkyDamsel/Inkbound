@@ -31,3 +31,25 @@ export const hasExplicitDetectiveSeriesBrand = (
     });
 };
 
+
+
+/** Separate catalog membership from custom reading-order aliases. Cross-author
+ * discoveries are suggestions only, even when a provider claims membership. */
+export const classifyDetectiveSeriesAdmission = (evidence: {
+  matchingAuthor: boolean;
+  anchoredMembership: boolean;
+  anchoredAlias: boolean;
+  structured: boolean;
+  independentlyCorroborated: boolean;
+  explicitBrand: boolean;
+  multiAuthorBrand: boolean;
+  hasSeriesAnchor: boolean;
+}): 'verified' | 'review' | null => {
+  if (!evidence.matchingAuthor) {
+    return evidence.anchoredMembership || (
+      evidence.hasSeriesAnchor && evidence.multiAuthorBrand && evidence.explicitBrand
+    ) ? 'review' : null;
+  }
+  return evidence.structured && evidence.independentlyCorroborated && !evidence.anchoredAlias
+    ? 'verified' : 'review';
+};

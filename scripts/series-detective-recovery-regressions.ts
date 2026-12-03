@@ -23,7 +23,7 @@ assert.equal(distantPlan.targetPositions.length, MAX_GAP_QUERY_TARGETS + FORWARD
 assert.ok(!distantPlan.targetPositions.includes(1000000000));
 
 import { planSeriesDiscoveryQueries, MAX_GAP_QUERY_TARGETS, FORWARD_QUERY_TARGETS } from '../src/features/series/seriesDetectiveQueryPlan';
-import { hasExplicitDetectiveSeriesBrand } from '../src/features/series/seriesDetectiveBranding';
+import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission } from '../src/features/series/seriesDetectiveBranding';
 import { parseDetectiveOpenLibrarySeries } from '../src/features/series/seriesDetectiveOpenLibraryApi';
 import { mergeDetectiveCandidates } from '../src/features/series/seriesDetectiveMerge';
 import {
@@ -1115,3 +1115,23 @@ assert.equal(comparableDetectiveTitle('Tending to the Rot (High Crest Chronicles
 assert.notEqual(comparableDetectiveTitle('Tending to the Rot (High Crest Chronicles 1)', 'Grant County'), comparableDetectiveTitle('Tending to the Rot'));
 
 console.log('Inkbound Series Detective recovery regressions passed.');
+
+
+// An exact anchored series is not a custom alias. Keep true aliases and
+// cross-author discoveries review-only; do not promote title branding alone.
+const admissionFixture = {
+  matchingAuthor: true, anchoredMembership: true, anchoredAlias: false,
+  structured: true, independentlyCorroborated: true, explicitBrand: true,
+  multiAuthorBrand: false, hasSeriesAnchor: true,
+};
+assert.equal(classifyDetectiveSeriesAdmission(admissionFixture), 'verified');
+assert.equal(classifyDetectiveSeriesAdmission({ ...admissionFixture, anchoredAlias: true }), 'review');
+assert.equal(classifyDetectiveSeriesAdmission({ ...admissionFixture, independentlyCorroborated: false }), 'review');
+assert.equal(classifyDetectiveSeriesAdmission({ ...admissionFixture, structured: false }), 'review');
+assert.equal(classifyDetectiveSeriesAdmission({ ...admissionFixture, matchingAuthor: false }), 'review');
+const multiAuthorFixture = { ...admissionFixture, matchingAuthor: false, anchoredMembership: false,
+  structured: false, multiAuthorBrand: true };
+assert.equal(classifyDetectiveSeriesAdmission(multiAuthorFixture), 'review');
+assert.equal(classifyDetectiveSeriesAdmission({ ...multiAuthorFixture, hasSeriesAnchor: false }), null);
+assert.equal(classifyDetectiveSeriesAdmission({ ...multiAuthorFixture, explicitBrand: false }), null);
+assert.equal(classifyDetectiveSeriesAdmission({ ...multiAuthorFixture, multiAuthorBrand: false }), null);

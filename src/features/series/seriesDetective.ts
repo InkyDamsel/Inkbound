@@ -41,7 +41,7 @@ import {
   type DetectiveMergeCandidate,
 } from './seriesDetectiveMerge';
 import { mapWithConcurrency, planSeriesDiscoveryQueries } from './seriesDetectiveQueryPlan';
-import { hasExplicitDetectiveSeriesBrand } from './seriesDetectiveBranding';
+import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission } from './seriesDetectiveBranding';
 
 type DetectiveSeriesAwareEdition = SeriesDetectiveEdition & {
   seriesName?: string;
@@ -1200,8 +1200,9 @@ export async function findMissingSeriesBooks(
         && (hasMergedKnownSeriesContext(candidate, seriesName)
           || explicitBrand);
       const resolvedSeriesName = candidate.seriesName ?? (contextual ? seriesName : undefined);
-      const anchoredAlias = Boolean(candidate.seriesStructured && resolvedSeriesName
+      const anchoredMembership = Boolean(candidate.seriesStructured && resolvedSeriesName
         && anchoredSeriesAliases.has(canonicalDetectiveSeries(resolvedSeriesName)));
+      const anchoredAlias = anchoredMembership && !detectiveSeriesNamesCompatible(resolvedSeriesName!, seriesName);
       if (!resolvedSeriesName || (!detectiveSeriesNamesCompatible(resolvedSeriesName, seriesName) && !anchoredAlias)) {
         diagnostics.rejectedSeries += 1;
         return;
@@ -1213,7 +1214,19 @@ export async function findMissingSeriesBooks(
         || ownedAuthors.some((ownedAuthor) => detectiveAuthorsCompatible(ownedAuthor, name)));
       // Cross-author anthologies are legitimate, but a shared title phrase
       // is not enough to admit a different author's unrelated work.
-      if (!matchingAuthor && !(candidate.seriesStructured && anchoredAlias)) {
+      const admission = classifyDetectiveSeriesAdmission({
+        matchingAuthor,
+        anchoredMembership,
+        anchoredAlias,
+        structured: Boolean(candidate.seriesStructured),
+        independentlyCorroborated,
+        explicitBrand,
+        multiAuthorBrand: verifiedMultiAuthorBrand,
+        // A different author needs explicit series evidence plus a catalog
+        // anchor belonging to the reader's actual series, not a shared topic.
+        hasSeriesAnchor: anchoredSeriesAliases.has(canonicalDetectiveSeries(seriesName)),
+      });
+      if (!admission) {
         diagnostics.rejectedAuthor += 1;
         return;
       }
@@ -1226,8 +1239,7 @@ export async function findMissingSeriesBooks(
       // providers may repeat the same title/description branding. Require
       // explicit structured series evidence as well as corroboration before
       // offering bulk addition. Brand-only discoveries remain reviewable.
-      const verification: 'verified' | 'review' =
-        candidate.seriesStructured && independentlyCorroborated && !anchoredAlias ? 'verified' : 'review';
+      const verification = admission;
 
       addCandidate({
         work: candidate.work,
