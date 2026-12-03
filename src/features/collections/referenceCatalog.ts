@@ -18,6 +18,32 @@ export interface ReferenceEntry {
 
 /** Immutable content-addressed entries. Never infer deletion from an absent key. */
 export type ReferenceCatalog = Record<string, ReferenceEntry>;
+export type ReferenceCatalogView = 'import' | 'browse';
+
+/** Collection IDs come from the existing account-owned definitions, not names,
+ * tags, or personal membership rules. Smart and manual shelves are equally
+ * valid reference destinations; their personal membership remains independent. */
+export function referenceCollectionChoices(
+  definitions: readonly { id: string; name: string }[],
+  catalog: ReferenceCatalog,
+  view: ReferenceCatalogView,
+): Map<string, { name: string; available: boolean }> {
+  const result = new Map<string, { name: string; available: boolean }>();
+  if (view === 'import') {
+    for (const definition of definitions) result.set(definition.id, { name: definition.name, available: true });
+  } else {
+    const names = new Map(definitions.map((definition) => [definition.id, definition.name]));
+    // Browse only saved reference catalogs. Missing collection definitions
+    // never delete entries and cannot authorize a new import.
+    for (const entry of Object.values(catalog)) {
+      if (!result.has(entry.collectionId)) result.set(entry.collectionId, {
+        name: names.get(entry.collectionId) ?? entry.collectionName,
+        available: names.has(entry.collectionId),
+      });
+    }
+  }
+  return new Map([...result].sort(([, a], [, b]) => a.name.localeCompare(b.name)));
+}
 const optionalText = ['isbn', 'series', 'publisher', 'publishedDate', 'tags'] as const;
 const allowedFields = new Set<string>(['collectionId', 'collectionName', 'title', 'author', 'format', 'pages', ...optionalText]);
 const formats = ['hardcover', 'paperback', 'ebook', 'audiobook'] as const;

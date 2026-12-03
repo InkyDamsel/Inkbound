@@ -526,7 +526,7 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
         </div>
       </header>
 
-      <ReferenceCatalogPanel collections={visibleCollections} selectedCollectionId={selectedCollectionId} />
+      <ReferenceCatalogPanel collections={visibleCollections} selectedCollectionId={selectedCollectionId} mode="browse" />
 
       <ResponsiveGrid minItemWidth={240} maxColumns={3} gap={16}>
         {visibleCollections.map((collection) => {
@@ -561,7 +561,7 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <h2 className="break-words font-serif text-xl font-bold text-[var(--ink-ivory)]">{collection.name}</h2>
-                    <p className="mt-1 text-xs text-[var(--ink-muted)]">{collectionBooks.length} {collectionBooks.length === 1 ? 'book' : 'books'}</p>
+                    <p className="mt-1 text-xs text-[var(--ink-muted)]">{collectionBooks.length} {collectionBooks.length === 1 ? 'personal book' : 'personal books'}</p>
                   </div>
                   <div className="flex shrink-0 gap-1">
                     {collectionSortMode === 'custom' && (

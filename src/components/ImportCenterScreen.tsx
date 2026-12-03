@@ -40,6 +40,7 @@ import { ImportAnalysisSummaryGrid } from './import/ImportAnalysisSummaryGrid';
 import { ImportColumnMappingPanel } from './import/ImportColumnMappingPanel';
 import { ImportSourceGrid } from './import/ImportSourceGrid';
 import { ImportHistoryScreen } from './ImportHistoryScreen';
+import { ReferenceCatalogImport } from './ReferenceCatalogPanel';
 
 interface ImportCenterScreenProps {
   books: UserBookRecord[];
@@ -58,7 +59,7 @@ export const IMPORT_SOURCES: ImportSourceInfo[] = [
 const steps = ['Select Source', 'Upload File', 'Analyze', 'Select Books', 'Complete'];
 const IMPORT_CENTER_VIEW_KEY = 'inkbound_import_center_view';
 const LARGE_LIBRARY_IMPORT_THRESHOLD = 5_000;
-type ImportCenterView = 'import' | 'history';
+type ImportCenterView = 'import' | 'reference' | 'history';
 
 const sourceInstructions: Record<string, string[]> = {
   goodreads: [
@@ -84,7 +85,10 @@ const sourceInstructions: Record<string, string[]> = {
 };
 
 function readImportCenterView(): ImportCenterView {
-  try { return localStorage.getItem(IMPORT_CENTER_VIEW_KEY) === 'history' ? 'history' : 'import'; } catch { return 'import'; }
+  try {
+    const view = localStorage.getItem(IMPORT_CENTER_VIEW_KEY);
+    return view === 'history' || view === 'reference' ? view : 'import';
+  } catch { return 'import'; }
 }
 
 
@@ -323,8 +327,8 @@ export const ImportCenterScreen: React.FC<ImportCenterScreenProps> = ({ books, o
   return (
     <div className="space-y-6 pb-20">
       <header><span className="rounded border border-[#c5a059]/30 bg-[#c5a059]/15 px-2.5 py-1 text-xs font-bold uppercase tracking-wider text-[#e5c158]">Library Import</span><h1 className="mt-2 font-serif text-3xl font-bold text-[#f4efe6]">Import Center</h1><p className="mt-1 text-sm text-stone-400">Import a library or safely update missing information from a newer export.</p></header>
-      <div className="grid grid-cols-2 gap-1 rounded-2xl border border-[#3d2448] bg-[#120817] p-1" role="tablist" aria-label="Import Center views"><button type="button" role="tab" aria-selected={centerView === 'import'} onClick={() => switchCenterView('import')} className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-bold transition ${centerView === 'import' ? 'bg-[#c5a059] text-[#120817]' : 'text-stone-400 hover:bg-[#1c0f24] hover:text-[#f4efe6]'}`}><Upload className="h-4 w-4" /> Import Books</button><button type="button" role="tab" aria-selected={centerView === 'history'} onClick={() => switchCenterView('history')} className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-bold transition ${centerView === 'history' ? 'bg-[#c5a059] text-[#120817]' : 'text-stone-400 hover:bg-[#1c0f24] hover:text-[#f4efe6]'}`}><FileClock className="h-4 w-4" /> History</button></div>
-      {centerView === 'history' ? <ImportHistoryScreen books={books} onResumeEnrichment={resumeHistoryEnrichment} onRetryEnrichment={onRetryEnrichment} /> : <>
+      <div className="grid grid-cols-1 gap-1 rounded-2xl border border-[#3d2448] bg-[#120817] p-1 sm:grid-cols-3" role="tablist" aria-label="Import Center views"><button type="button" role="tab" aria-selected={centerView === 'import'} onClick={() => switchCenterView('import')} className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-bold transition ${centerView === 'import' ? 'bg-[#c5a059] text-[#120817]' : 'text-stone-400 hover:bg-[#1c0f24] hover:text-[#f4efe6]'}`}><Upload className="h-4 w-4" /> Import Books</button><button type="button" role="tab" aria-selected={centerView === 'reference'} onClick={() => switchCenterView('reference')} className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-bold transition ${centerView === 'reference' ? 'bg-[#c5a059] text-[#120817]' : 'text-stone-400 hover:bg-[#1c0f24] hover:text-[#f4efe6]'}`}><FileSpreadsheet className="h-4 w-4" /> Reference Catalog</button><button type="button" role="tab" aria-selected={centerView === 'history'} onClick={() => switchCenterView('history')} className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-4 text-sm font-bold transition ${centerView === 'history' ? 'bg-[#c5a059] text-[#120817]' : 'text-stone-400 hover:bg-[#1c0f24] hover:text-[#f4efe6]'}`}><FileClock className="h-4 w-4" /> History</button></div>
+      {centerView === 'history' ? <ImportHistoryScreen books={books} onResumeEnrichment={resumeHistoryEnrichment} onRetryEnrichment={onRetryEnrichment} /> : centerView === 'reference' ? <ReferenceCatalogImport /> : <>
         <div className="flex items-start gap-3 rounded-2xl border border-[#3d2448] bg-[#1c0f24] p-4 text-xs text-stone-300"><Sparkles className="mt-0.5 h-5 w-5 shrink-0 text-[#c5a059]" /><div><p className="font-bold text-[#f4efe6]">Your export is the source of truth on first import</p><p className="mt-1 text-stone-400">On a re-import, Inkbound keeps your existing reader-edited data and only fills missing information or merges additive fields such as tags and Collections. Manual covers, existing finished dates, Collections, and manual series work are never replaced by a re-import.</p></div></div>
         <div className="overflow-x-auto rounded-2xl border border-[#3d2448] bg-[#120817] p-3"><div className="flex min-w-[560px] items-center justify-between gap-2">{steps.map((label, index) => { const step = index + 1; const active = step === currentStep; const complete = step < currentStep; return <div key={label} className={`flex items-center gap-2 text-xs font-semibold ${active ? 'text-[#e5c158]' : complete ? 'text-emerald-400' : 'text-stone-500'}`}><span className={`grid h-7 w-7 place-items-center rounded-full ${active ? 'bg-[#c5a059] text-[#120817]' : complete ? 'bg-emerald-950 text-emerald-300' : 'bg-[#25132f] text-stone-500'}`}>{complete ? '✓' : step}</span><span>{label}</span></div>; })}</div></div>
 

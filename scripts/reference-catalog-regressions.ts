@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { referenceCatalogStorageKey } from '../src/features/sync/storageKeys';
-import { assertReferenceCatalogFits, mergeReferenceCatalogs, planReferenceCsv, referenceMatches, validateReferenceCatalog } from '../src/features/collections/referenceCatalog';
+import { assertReferenceCatalogFits, mergeReferenceCatalogs, planReferenceCsv, referenceCollectionChoices, referenceMatches, validateReferenceCatalog } from '../src/features/collections/referenceCatalog';
 
 async function run() {
   const collection = { id: 'reference-test', name: 'Test Collection' };
@@ -32,6 +33,21 @@ async function run() {
   assert.equal(Object.values(plan.catalog).filter((entry) => referenceMatches(entry, 'Story Two')).length, 1);
   assert.equal(Object.values(plan.catalog).filter((entry) => referenceMatches(entry, '978-1234567890')).length, 5);
   assert.equal(Object.values(plan.catalog).find((entry) => entry.title === 'Story Two')?.format, undefined);
+  const definitions = [{ ...collection, kind: 'smart', rules: [{ field: 'tag', value: 'example' }] }, { id: 'manual-test', name: 'Another shelf', kind: 'manual' }];
+  const definitionsBefore = JSON.stringify(definitions);
+  const destinations = referenceCollectionChoices(definitions, {}, 'import');
+  assert.equal(destinations.get(collection.id)?.available, true, 'Existing smart shelves are valid reference destinations');
+  assert.equal(destinations.get('manual-test')?.available, true, 'Existing manual shelves are valid reference destinations');
+  assert.equal(referenceCollectionChoices(definitions, plan.catalog, 'browse').size, 1, 'Browse shows only populated reference catalogs');
+  assert.equal(referenceCollectionChoices([], plan.catalog, 'browse').get(collection.id)?.available, false, 'Orphaned reference catalogs remain browseable');
+  assert.equal(referenceCollectionChoices([], plan.catalog, 'import').size, 0, 'Missing definitions cannot authorize import');
+  assert.equal(JSON.stringify(definitions), definitionsBefore, 'Reference destinations do not mutate smart rules');
+  const importCenter = readFileSync('src/components/ImportCenterScreen.tsx', 'utf8');
+  const collectionsScreen = readFileSync('src/components/CollectionsScreen.tsx', 'utf8');
+  const referencePanel = readFileSync('src/components/ReferenceCatalogPanel.tsx', 'utf8');
+  assert.match(importCenter, /centerView === 'reference' \? <ReferenceCatalogImport \/>/);
+  assert.match(collectionsScreen, /<ReferenceCatalogPanel[^>]*mode="browse"/);
+  assert.match(referencePanel, /mode === 'import' && selected\.available/);
   const repeat = await planReferenceCsv(csv, { ...collection, name: 'Renamed' });
   assert.deepEqual(Object.keys(repeat.catalog), Object.keys(plan.catalog));
   assert.deepEqual(mergeReferenceCatalogs(plan.catalog, repeat.catalog), mergeReferenceCatalogs(repeat.catalog, plan.catalog));

@@ -3,7 +3,7 @@ import { doc, getDocFromServer } from 'firebase/firestore';
 import { flushRuntimeStorage, getRuntimeStorage, notifyRuntimeStorageChanged, writeRuntimeJson } from '../../platform/runtimeStorage';
 import { ACCOUNT_DATA_STORAGE_KEYS, SYNC_STORAGE_KEYS, referenceCatalogStorageKey } from '../sync/storageKeys';
 import { isBackupRestoreInProgress } from '../sync/backupRestoreSync';
-import { assertReferenceCatalogFits, mergeReferenceCatalogs, type ReferenceCatalog } from './referenceCatalog';
+import { assertReferenceCatalogFits, mergeReferenceCatalogs, referenceCollectionChoices, type ReferenceCatalog } from './referenceCatalog';
 import type { CollectionDefinition } from './collectionDefinitions';
 
 export function referenceAccountReady(uid: string | undefined): boolean {
@@ -24,8 +24,8 @@ export async function saveReferenceImport(uid: string, collectionId: string, add
   const storage = getRuntimeStorage();
   const rawDefinitions = storage.getItem(ACCOUNT_DATA_STORAGE_KEYS.collectionDefinitions);
   const definitions = rawDefinitions === null ? [] : JSON.parse(rawDefinitions) as CollectionDefinition[];
-  if (!definitions.some((definition) => definition.id === collectionId && (definition.kind ?? 'manual') === 'manual')) {
-    throw new Error('The destination collection changed. Choose an existing manual collection again.');
+  if (!referenceCollectionChoices(definitions, {}, 'import').has(collectionId)) {
+    throw new Error('The destination collection changed. Choose an existing collection again.');
   }
   if (Object.values(additions).some((entry) => entry.collectionId !== collectionId)) throw new Error('Reference destination mismatch.');
   const key = referenceCatalogStorageKey(uid);
