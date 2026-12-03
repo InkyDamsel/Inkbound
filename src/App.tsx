@@ -39,7 +39,7 @@ import { SettingsScreen } from './components/SettingsScreen';
 import { ProfileScreen } from './components/ProfileScreen';
 import { AdminScreen } from './components/AdminScreen';
 import { AddBookModal } from './components/AddBookModal';
-import { appendSearchEdition, findSearchLibraryPresence, indexSearchLibrary } from './features/library/searchLibraryPresence';
+import { findSearchLibraryPresence, indexSearchLibrary } from './features/library/searchLibraryPresence';
 import type { BookSearchEdition, BookSearchWorkGroup } from './features/book-search/model/bookSearch';
 import { createBookFromSearchEdition } from './features/book-search/mapping/bookSearchMapper';
 import { findLibraryBookForCandidate, type SeriesDetectiveCandidate } from './features/series/seriesDetective';
@@ -466,30 +466,13 @@ export default function App() {
 
   const addCatalogSearchBook = (work: BookSearchWorkGroup, edition: BookSearchEdition, newBook: UserBookRecord): boolean => {
     const presence = findSearchLibraryPresence(indexSearchLibrary(booksRef.current), work, edition);
-    if (presence.exact.length || presence.editionTarget) {
-      showToast('Your library already has this book. Review the existing record or add the edition instead.');
+    if (presence.matches.length) {
+      showToast('This book is already in your library. Open Book Details to manage its editions.');
       return false;
     }
     const next = [newBook, ...booksRef.current];
     if (commitCanonicalBooks(next) !== next) return false;
     showToast(`Added “${newBook.work.title}” to Inkbound.`);
-    return true;
-  };
-
-  const addCatalogSearchEdition = (bookId: string, work: BookSearchWorkGroup, edition: BookSearchEdition): boolean => {
-    const current = booksRef.current;
-    const presence = findSearchLibraryPresence(indexSearchLibrary(current), work, edition);
-    if (presence.editionTarget?.id !== bookId) {
-      showToast('The saved editions changed. Review your library before adding another edition.');
-      return false;
-    }
-    const book = presence.editionTarget;
-    const mapped = createBookFromSearchEdition({ work, edition });
-    const nextBook = appendSearchEdition(book, work, edition, mapped.editions[0]);
-    if (nextBook === book) { showToast('Edition identity could not be confirmed. Review Book Details before adding it.'); return false; }
-    const next = current.map((item) => item.id === bookId ? nextBook : item);
-    if (commitCanonicalBooks(next) !== next) return false;
-    showToast(`Added an edition of “${book.work.title}”. Reading progress is unchanged.`);
     return true;
   };
 
@@ -972,7 +955,7 @@ export default function App() {
       {currentSelectedBook && <BookDetailsModal libraryBooks={books} book={currentSelectedBook} sessions={sessions} onClose={() => setSelectedBookForDetails(null)} onViewSeries={(book) => { openLibrarySeriesForBook(book.id); setActiveTab('library'); setSelectedBookForDetails(null); }} onUpdateBook={handleUpdateBook} onCorrectProgress={handleCorrectBookProgress} onDeleteBook={handleDeleteBook} onStartSession={(book) => { setSelectedBookForDetails(null); openTimer(book.id); }} onSaveManualSession={handleSaveManualSession} onSaveManualSessions={handleSaveManualSessions} onUpdateSession={handleUpdateSession} onDeleteSession={handleDeleteSession} />}
       {isBatchEditOpen && <BatchEditModal selectedBookIds={selectedBookIds} books={books} onClose={() => setIsBatchEditOpen(false)} onApplyBatchChanges={handleApplyBatchChanges} onDeleteSelected={handleDeleteSelected} onUndoLastBatch={handleUndoLastBatch} />}
       {isTimerOpen && <ReadingSessionModal books={books} sessions={sessions} initialBookId={timerInitialBookId} onClose={closeTimer} onSaveSession={handleSaveSession} />}
-      {isAddBookOpen && <AddBookModal key={user?.uid ?? 'signed-out'} accountUid={user?.uid} books={books} initialSearchQuery={detectiveAddQuery} currentBookCount={books.length} onClose={() => setIsAddBookOpen(false)} onAddSearchBook={addCatalogSearchBook} onAddSearchEdition={addCatalogSearchEdition} onViewBook={(bookId) => { const book = booksRef.current.find((item) => item.id === bookId); if (!book) return; setIsAddBookOpen(false); setSelectedBookForDetails(book); }} onAddBook={(newBook) => { const next = [newBook, ...booksRef.current]; if (commitCanonicalBooks(next) !== next) return false; showToast(`Added “${newBook.work.title}” to Inkbound.`); return true; }} onAddMultipleBooks={(newBooks) => { const next = [...newBooks, ...booksRef.current]; const committed = commitCanonicalBooks(next); const saved = committed === next && newBooks.every((book) => committed.some((candidate) => candidate.id === book.id)); if (saved) showToast(`Saved ${newBooks.length} books locally to Inkbound.`); return saved; }} onRemoveBook={(book) => { const current = booksRef.current.find((candidate) => candidate.id === book.id); if (!current || JSON.stringify(current) !== JSON.stringify(book) || sessionsRef.current.some((session) => session.bookId === book.id)) { showToast('This book has changed since adding. Open Book Details to manage it safely.'); return false; } const next = booksRef.current.filter((candidate) => candidate.id !== book.id); if (commitCanonicalBooks(next, { deletedBookIds: [book.id] }) !== next) return false; showToast(`Removed “${book.work.title}” from Inkbound.`); return true; }} />}
+      {isAddBookOpen && <AddBookModal key={user?.uid ?? 'signed-out'} accountUid={user?.uid} books={books} initialSearchQuery={detectiveAddQuery} currentBookCount={books.length} onClose={() => setIsAddBookOpen(false)} onAddSearchBook={addCatalogSearchBook} onViewBook={(bookId) => { const book = booksRef.current.find((item) => item.id === bookId); if (!book) return; setIsAddBookOpen(false); setSelectedBookForDetails(book); }} onAddBook={(newBook) => { const next = [newBook, ...booksRef.current]; if (commitCanonicalBooks(next) !== next) return false; showToast(`Added “${newBook.work.title}” to Inkbound.`); return true; }} onAddMultipleBooks={(newBooks) => { const next = [...newBooks, ...booksRef.current]; const committed = commitCanonicalBooks(next); const saved = committed === next && newBooks.every((book) => committed.some((candidate) => candidate.id === book.id)); if (saved) showToast(`Saved ${newBooks.length} books locally to Inkbound.`); return saved; }} onRemoveBook={(book) => { const current = booksRef.current.find((candidate) => candidate.id === book.id); if (!current || JSON.stringify(current) !== JSON.stringify(book) || sessionsRef.current.some((session) => session.bookId === book.id)) { showToast('This book has changed since adding. Open Book Details to manage it safely.'); return false; } const next = booksRef.current.filter((candidate) => candidate.id !== book.id); if (commitCanonicalBooks(next, { deletedBookIds: [book.id] }) !== next) return false; showToast(`Removed “${book.work.title}” from Inkbound.`); return true; }} />}
       {progressActivityPrompt && <div className="fixed inset-0 z-[230] grid place-items-center bg-black/70 p-4 backdrop-blur-sm"><section className="w-full max-w-md rounded-3xl border border-[#c5a059]/35 bg-[#17101b] p-5 text-[#f4efe6] shadow-2xl sm:p-6" role="dialog" aria-modal="true" aria-labelledby="progress-activity-title"><p className="text-xs font-bold uppercase tracking-[0.18em] text-[#c5a059]">Reading activity</p><h2 id="progress-activity-title" className="mt-2 font-serif text-2xl font-bold">{progressActivityPrompt.kind === 'pages' ? `Count these ${progressActivityPrompt.delta} page${progressActivityPrompt.delta === 1 ? '' : 's'} toward today’s reading?` : `Count these ${progressActivityPrompt.delta} audiobook minute${progressActivityPrompt.delta === 1 ? '' : 's'} toward today’s reading?`}</h2><p className="mt-3 text-sm leading-6 text-stone-400">Your book progress is already saved. Confirming will also add one canonical reading activity for today so goals, streaks, stats, and reports can use the same recorded evidence.</p><div className="mt-6 grid gap-3 sm:grid-cols-2"><button type="button" onClick={declineProgressActivity} className="quiet-shelf-secondary-action justify-center">Progress only</button><button type="button" onClick={confirmProgressActivity} className="quiet-shelf-primary-action justify-center">Count toward today</button></div></section></div>}
       {sessionMilestone && <div className="fixed bottom-24 left-1/2 z-[150] w-[min(92vw,560px)] -translate-x-1/2 rounded-2xl border border-[#c5a059]/45 bg-[#1c0f24]/95 p-4 text-[#f4efe6] shadow-2xl backdrop-blur"><div className="flex items-center justify-between gap-4"><div className="flex items-center gap-2"><Flame className="h-5 w-5 text-[#e5c158]" /><div><p className="text-xs font-bold uppercase tracking-wider text-stone-400">Reading streak</p><p className="font-serif text-xl font-bold">{sessionMilestone.streak} day{sessionMilestone.streak === 1 ? '' : 's'}</p></div></div><div className="flex items-center gap-2 text-right"><Target className="h-5 w-5 text-[#e5c158]" /><div><p className="text-xs font-bold uppercase tracking-wider text-stone-400">Today</p><p className="font-serif text-xl font-bold">{sessionMilestone.dailyValue} / {sessionMilestone.dailyGoal} {sessionMilestone.unit}</p><p className="text-xs text-stone-400">{sessionMilestone.dailyValue >= sessionMilestone.dailyGoal ? 'Goal reached!' : `${sessionMilestone.dailyGoal - sessionMilestone.dailyValue} ${sessionMilestone.unit} to go.`} · {sessionMilestone.activityCount} recorded activit{sessionMilestone.activityCount === 1 ? 'y' : 'ies'}</p></div></div></div></div>}
       {toastMessage && <div className="inkbound-toast" role="status"><Check className="h-4 w-4 text-[var(--ink-gold)]" /><span>{toastMessage}</span>{previousBooksState && <button type="button" onClick={handleUndoLastBatch}><RotateCcw className="h-3 w-3" /> Undo</button>}</div>}

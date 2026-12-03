@@ -58,33 +58,10 @@ export function findSearchLibraryPresence(index: ReturnType<typeof indexSearchLi
   const matches = key ? index.get(key) ?? [] : [];
   const editionAgreesWithWork = Boolean(key && key === workKey(edition.title, edition.authors.join(', ')));
   const exact = editionAgreesWithWork ? matches.filter((book) => book.editions.some((saved) => searchEditionRelation(saved, edition) === 'exact')) : [];
-  const editionTarget = editionAgreesWithWork && matches.length === 1 && matches[0].editions.length > 0
-    && matches[0].editions.every((saved) => searchEditionRelation(saved, edition) === 'different') ? matches[0] : undefined;
-  return { matches, exact, editionTarget };
+  return { matches, exact };
 }
 
 export function findSearchReferencePresence(index: ReturnType<typeof indexSearchReferences>, work: BookSearchWorkGroup): ReferenceEntry[] {
   const key = workKey(work.title, work.authors.join(', '));
   return key ? index.get(key) ?? [] : [];
-}
-
-/** Append a proven distinct edition only; preserve every personal field,
- * active edition, history and prior edition tombstone. */
-export function appendSearchEdition(book: UserBookRecord, work: BookSearchWorkGroup, candidate: BookSearchEdition, newEdition: Edition): UserBookRecord {
-  const presence = findSearchLibraryPresence(indexSearchLibrary([book]), work, candidate);
-  // The mapper can fill missing provider metadata. Recheck the exact
-  // mapped edition so enrichment cannot introduce a duplicate on save.
-  const mappedCandidate: BookSearchEdition = {
-    ...candidate,
-    isbn10: newEdition.isbn10 ?? (newEdition.isbn?.length === 10 ? newEdition.isbn : undefined),
-    isbn13: newEdition.isbn13 ?? (newEdition.isbn?.length === 13 ? newEdition.isbn : undefined),
-    externalEditionId: newEdition.externalEditionId ?? '',
-    format: newEdition.format,
-  };
-  if (presence.editionTarget?.id !== book.id || newEdition.externalSource !== candidate.source
-      || searchEditionRelation(newEdition, candidate) !== 'exact'
-      || !book.editions.every((saved) => searchEditionRelation(saved, mappedCandidate) === 'different')
-      || book.editions.some((edition) => edition.id === newEdition.id)
-      || book.removedEditionIds?.includes(newEdition.id)) return book;
-  return { ...book, editions: [...book.editions, newEdition] };
 }
