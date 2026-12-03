@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import type { UserBookRecord } from '../src/types';
 import {
   smartCollectionMatches,
+  smartCollectionOwnershipOptions,
+  smartCollectionOwnershipMatches,
   smartCollectionStatusMatches,
   smartCollectionStatusOptions,
   type SmartCollectionRule,
@@ -98,4 +100,26 @@ assert.equal(smartCollectionMatches(parkingLot, [rule('tag', 'not-equals', 'PARK
 assert.equal(smartCollectionMatches(parkingLot, [rule('tag', 'not-contains', 'pArKiNg')], 'all'), false);
 assert.equal(smartCollectionMatches(parkingLot, [rule('tag', 'equals', 'fantasy')], 'all'), true);
 assert.deepEqual(parkingLot.privateTags, ['Parking Lot', 'Ｆａｎｔａｓｙ']);
+const ownershipDefinitions = [{ id: 'ownership-home', name: 'Home Library', createdAt: '2026-01-01' }, { id: 'ownership-gift', name: 'Gift Shelf', createdAt: '2026-01-01' }];
+const customOwned: UserBookRecord = { ...customBook, ownership: 'custom', customOwnershipCategoryId: 'ownership-home' };
+const giftOwned: UserBookRecord = { ...customOwned, customOwnershipCategoryId: 'ownership-gift' };
+const ownershipOptions = smartCollectionOwnershipOptions(ownershipDefinitions);
+assert.ok(ownershipOptions.some((option) => option.value === 'custom:ownership-home' && option.label === 'Home Library'));
+assert.ok(ownershipOptions.some((option) => option.value === 'custom' && option.label === 'Any custom ownership'));
+assert.ok(smartCollectionOwnershipOptions([{ ...ownershipDefinitions[0], name: 'Renamed' }]).some((option) => option.value === 'custom:ownership-home' && option.label === 'Renamed'));
+assert.equal(smartCollectionOwnershipMatches(customOwned, 'custom:ownership-home'), true);
+assert.equal(smartCollectionOwnershipMatches(giftOwned, 'custom:ownership-home'), false);
+assert.equal(smartCollectionOwnershipMatches(customOwned, 'custom:ownership-home', 'not-equals'), false);
+assert.equal(smartCollectionOwnershipMatches(giftOwned, 'custom:ownership-home', 'not-equals'), true);
+assert.equal(smartCollectionOwnershipMatches(book, 'owned'), true);
+assert.equal(smartCollectionOwnershipMatches(book, 'custom:ownership-home'), false);
+assert.equal(smartCollectionOwnershipMatches(customOwned, 'custom'), true);
+assert.equal(smartCollectionOwnershipMatches(giftOwned, 'custom'), true);
+assert.equal(smartCollectionOwnershipMatches({ ...customOwned, customOwnershipCategoryId: undefined }, 'custom:ownership-home', 'not-equals'), false);
+assert.equal(smartCollectionOwnershipMatches({ ...customOwned, ownership: 'owned' }, 'custom:ownership-home'), false);
+assert.equal(smartCollectionOwnershipMatches(customOwned, 'custom:'), false);
+assert.equal(smartCollectionMatches(customOwned, [rule('ownership', 'equals', 'custom:ownership-home'), rule('status', 'equals', 'custom:status-parking')], 'all'), true);
+assert.equal(smartCollectionMatches(giftOwned, [rule('ownership', 'equals', 'custom:ownership-home'), rule('status', 'equals', 'custom:status-parking')], 'all'), false);
+assert.equal(smartCollectionMatches(customOwned, [rule('status', 'equals', 'custom:ownership-home')], 'all'), false);
+assert.equal(smartCollectionMatches(customOwned, [rule('ownership', 'equals', 'custom:status-parking')], 'all'), false);
 console.log('Inkbound smart collection regressions passed.');

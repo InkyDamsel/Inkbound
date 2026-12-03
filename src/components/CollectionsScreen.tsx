@@ -6,10 +6,10 @@ import type { CollectionDefinition, CollectionKind } from '../features/collectio
 import { usePersistentState } from '../hooks/usePersistentState';
 import { tagIdentity } from '../features/library/privateTags';
 import { CUSTOM_READING_STATUSES_KEY, type CustomReadingStatus } from '../features/reading/customReadingStatuses';
+import { CUSTOM_OWNERSHIP_CATEGORIES_KEY, type CustomOwnershipCategory } from '../features/ownership/customOwnershipCategories';
 import { ResponsiveGrid } from '../layout/responsive';
 import {
   FORMAT_OPTIONS,
-  OWNERSHIP_OPTIONS,
   PRIORITY_OPTIONS,
 } from '../domain/libraryTaxonomy';
 import { replaceCanonicalLibrary } from '../features/library/libraryMutations';
@@ -23,6 +23,7 @@ import {
   migrateLegacySmartCollectionRule,
   smartCollectionMatches,
   smartCollectionOperatorOptions,
+  smartCollectionOwnershipOptions,
   smartCollectionStatusMatches,
   smartCollectionStatusOptions,
   type SmartCollectionField,
@@ -132,6 +133,8 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
   const [statusFilter, setStatusFilter] = useState('all');
   const [customStatuses] = usePersistentState<CustomReadingStatus[]>(CUSTOM_READING_STATUSES_KEY, []);
   const statusOptions = useMemo(() => smartCollectionStatusOptions(customStatuses), [customStatuses]);
+  const [customOwnershipCategories] = usePersistentState<CustomOwnershipCategory[]>(CUSTOM_OWNERSHIP_CATEGORIES_KEY, []);
+  const ownershipOptions = useMemo(() => smartCollectionOwnershipOptions(customOwnershipCategories), [customOwnershipCategories]);
   const [selectedBookIds, setSelectedBookIds] = useState<string[]>([]);
   const [collectionShelfPage, setCollectionShelfPage] = useState(1);
   const [manageBooksPage, setManageBooksPage] = useState(1);
@@ -268,7 +271,7 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
   const defaultSmartValueForField = (field: SmartCollectionField): string => {
     if (field === 'status') return statusOptions[0].value;
     if (field === 'format') return FORMAT_OPTIONS[0].value;
-    if (field === 'ownership') return OWNERSHIP_OPTIONS[0].value;
+    if (field === 'ownership') return ownershipOptions[0].value;
     if (field === 'priority') return PRIORITY_OPTIONS[0].value;
     return '';
   };
@@ -471,7 +474,8 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
     if (rule.field === 'ownership') {
       return (
         <select value={rule.value} onChange={(event) => updateSmartRule(rule.id, { value: event.target.value })} className={inputClass}>
-          {OWNERSHIP_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          {!ownershipOptions.some((option) => option.value === rule.value) && rule.value && <option value={rule.value}>Saved ownership (unavailable)</option>}
+          {ownershipOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       );
     }

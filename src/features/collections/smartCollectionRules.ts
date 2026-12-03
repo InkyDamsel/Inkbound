@@ -1,13 +1,13 @@
 import type {
   Format,
-  OwnershipStatus,
   Priority,
   UserBookRecord,
 } from '../../types';
 import { getActiveEdition, getBookReadingState } from '../reading/bookReadingState';
-import { READING_STATUS_OPTIONS } from '../../domain/libraryTaxonomy';
+import { OWNERSHIP_OPTIONS, READING_STATUS_OPTIONS } from '../../domain/libraryTaxonomy';
 import { tagIdentity } from '../library/privateTags';
 import type { CustomReadingStatus } from '../reading/customReadingStatuses';
+import type { CustomOwnershipCategory } from '../ownership/customOwnershipCategories';
 
 export type SmartCollectionMatchMode = 'all' | 'any';
 
@@ -142,28 +142,45 @@ function compareEnum(actual: string | undefined, expected: string, operator: Sma
   return operator === 'not-equals' ? !matches : matches;
 }
 
-/** Use the same stable selection identity as Book Details. The name is only
- * presentation; renaming a status must never change a saved rule. */
-export function smartCollectionStatusOptions(definitions: readonly CustomReadingStatus[]): Array<{ value: string; label: string }> {
+/** Both account-defined enum domains use the same stable custom:<id>
+ * selection as Book Details. Labels are presentation, not rule identity. */
+type SelectionOption = { value: string; label: string };
+function customSelectionOptions(builtIn: readonly SelectionOption[], definitions: readonly { id: string; name: string }[]): SelectionOption[] {
   return [
-    ...READING_STATUS_OPTIONS,
-    ...definitions.filter((status) => Boolean(status?.id && status?.name?.trim()))
+    ...builtIn,
+    ...definitions.filter((definition) => Boolean(definition?.id && definition?.name?.trim()))
       .slice().sort((a, b) => a.name.localeCompare(b.name))
-      .map((status) => ({ value: `custom:${status.id}`, label: status.name })),
+      .map((definition) => ({ value: `custom:${definition.id}`, label: definition.name })),
   ];
 }
 
-export function smartCollectionStatusMatches(book: Pick<UserBookRecord, 'status' | 'customReadingStatusId'>, value: string, operator: SmartCollectionOperator = 'equals'): boolean {
+export function smartCollectionStatusOptions(definitions: readonly CustomReadingStatus[]): SelectionOption[] {
+  return customSelectionOptions(READING_STATUS_OPTIONS, definitions);
+}
+
+export function smartCollectionOwnershipOptions(definitions: readonly CustomOwnershipCategory[]): SelectionOption[] {
+  // Retain the existing generic custom rule's semantics. A specific custom
+  // category is opt-in; never reinterpret a legacy rule as a particular ID.
+  return customSelectionOptions(OWNERSHIP_OPTIONS.map((option) => option.value === 'custom'
+    ? { ...option, label: 'Any custom ownership' } : option), definitions);
+}
+
+function compareCustomEnum(actual: string | undefined, customId: string | undefined, value: string, operator: SmartCollectionOperator): boolean {
   if (value.startsWith('custom:')) {
     const id = value.slice('custom:'.length);
-    if (!id) return false;
-    // An orphaned custom assignment is not evidence of either a match or a
-    // non-match to a particular custom definition.
-    if (book.status === 'custom' && !book.customReadingStatusId) return false;
-    const matches = book.status === 'custom' && book.customReadingStatusId === id;
+    if (!id || !actual || (actual === 'custom' && !customId)) return false;
+    const matches = actual === 'custom' && customId === id;
     return operator === 'not-equals' ? !matches : matches;
   }
-  return compareEnum(book.status, value, operator);
+  return compareEnum(actual, value, operator);
+}
+
+export function smartCollectionStatusMatches(book: Pick<UserBookRecord, 'status' | 'customReadingStatusId'>, value: string, operator: SmartCollectionOperator = 'equals'): boolean {
+  return compareCustomEnum(book.status, book.customReadingStatusId, value, operator);
+}
+
+export function smartCollectionOwnershipMatches(book: Pick<UserBookRecord, 'ownership' | 'customOwnershipCategoryId'>, value: string, operator: SmartCollectionOperator = 'equals'): boolean {
+  return compareCustomEnum(book.ownership, book.customOwnershipCategoryId, value, operator);
 }
 
 function compareNumber(actual: number | undefined, expected: string, operator: SmartCollectionOperator): boolean {
@@ -193,7 +210,7 @@ export function smartCollectionRuleMatches(book: UserBookRecord, rule: SmartColl
     case 'format':
       return compareEnum(getActiveEdition(book)?.format as Format | undefined, rule.value, rule.operator);
     case 'ownership':
-      return compareEnum(book.ownership as OwnershipStatus, rule.value, rule.operator);
+      return smartCollectionOwnershipMatches(book, rule.value, rule.operator);
     case 'priority':
       return compareEnum(book.priority as Priority, rule.value, rule.operator);
     case 'rating':
