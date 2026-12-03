@@ -77,7 +77,7 @@ async function waitForBackupRestoreToFinish(): Promise<void> {
   });
 }
 
-function clearSignedInDataFromDevice(uid: string, verifiedReferenceRaw: string | null) {
+function clearSignedInDataFromDevice(uid: string, verifiedReferenceRaw?: string | null) {
   // Keep the clear-intent flag set while removal events fire so persistence
   // bridges do not interpret sign-out cleanup as a user request to delete the
   // reader's cloud library. signOutAccount removes the flag after Firebase Auth
@@ -87,7 +87,7 @@ function clearSignedInDataFromDevice(uid: string, verifiedReferenceRaw: string |
   // If new reference intent arrived after verification, retain the UID-scoped
   // copy for the next sign-in rather than clearing an unacknowledged write.
   const referenceKey = referenceCatalogStorageKey(uid);
-  if (getRuntimeStorage().getItem(referenceKey) === verifiedReferenceRaw) removeRuntimeValue(referenceKey);
+  if (verifiedReferenceRaw !== undefined && getRuntimeStorage().getItem(referenceKey) === verifiedReferenceRaw) removeRuntimeValue(referenceKey);
   // Persistence is law: keep the UID-scoped profile media queue across sign-out.
   // If an avatar/banner upload was interrupted, this may be the only recoverable copy.
   removeRuntimeValue(getAuxiliaryPendingKey(uid));
