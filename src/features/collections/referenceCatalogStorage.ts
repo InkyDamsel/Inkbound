@@ -1,10 +1,10 @@
 import { auth, db } from '../../lib/firebase';
 import { doc, getDocFromServer } from 'firebase/firestore';
 import { flushRuntimeStorage, getRuntimeStorage, notifyRuntimeStorageChanged, writeRuntimeJson } from '../../platform/runtimeStorage';
-import { ACCOUNT_DATA_STORAGE_KEYS, SYNC_STORAGE_KEYS, referenceCatalogStorageKey } from '../sync/storageKeys';
+import { ACCOUNT_DATA_STORAGE_KEYS, DEVICE_STORAGE_KEYS, SYNC_STORAGE_KEYS, referenceCatalogStorageKey } from '../sync/storageKeys';
 import { isBackupRestoreInProgress } from '../sync/backupRestoreSync';
 import { assertReferenceCatalogFits, mergeReferenceCatalogs, referenceCollectionChoices, type ReferenceCatalog } from './referenceCatalog';
-import type { CollectionDefinition } from './collectionDefinitions';
+import { appendNewCollection, createCollectionDefinition, type CollectionDefinition } from './collectionDefinitions';
 
 export function referenceAccountReady(uid: string | undefined): boolean {
   const storage = getRuntimeStorage();
@@ -17,6 +17,30 @@ export function referenceAccountReady(uid: string | undefined): boolean {
 export function readReferenceCatalog(uid: string): ReferenceCatalog {
   const raw = getRuntimeStorage().getItem(referenceCatalogStorageKey(uid));
   return raw === null ? {} : mergeReferenceCatalogs(JSON.parse(raw));
+}
+
+/** Quick-create uses the same account-owned definitions and sync boundary as
+ * the full Collections builder. Read the latest value, not a UI snapshot. */
+export async function createReferenceDestination(uid: string, name: string, description: string): Promise<CollectionDefinition> {
+  if (!referenceAccountReady(uid)) throw new Error('Wait for your signed-in library to finish opening.');
+  const key = ACCOUNT_DATA_STORAGE_KEYS.collectionDefinitions;
+  const storage = getRuntimeStorage();
+  const raw = storage.getItem(key);
+  const definitions = raw === null ? [] : JSON.parse(raw) as CollectionDefinition[];
+  const collection = createCollectionDefinition({ name, description });
+  const next = appendNewCollection(definitions, collection);
+  if (storage.getItem(DEVICE_STORAGE_KEYS.collectionSort)?.replace(/^"|"$/g, '') === 'custom') {
+    collection.sortOrder = Math.max(-1, ...definitions.map((item) => typeof item.sortOrder === 'number' ? item.sortOrder : -1)) + 1;
+  }
+  if (!writeRuntimeJson(key, next, { trustedReaderIntent: true })) throw new Error('Collection could not be saved.');
+  await flushRuntimeStorage();
+  if (!referenceAccountReady(uid)) throw new Error('Account changed. Reopen Collections before retrying.');
+  const saved = JSON.parse(storage.getItem(key) ?? '[]') as CollectionDefinition[];
+  if (!Array.isArray(saved) || !saved.some((item) => item.id === collection.id && item.name === collection.name)) {
+    throw new Error('Collection save could not be verified. Check Collections before retrying.');
+  }
+  notifyRuntimeStorageChanged(key);
+  return collection;
 }
 
 export async function saveReferenceImport(uid: string, collectionId: string, additions: ReferenceCatalog): Promise<number> {

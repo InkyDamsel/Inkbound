@@ -1,9 +1,22 @@
 import assert from 'node:assert/strict';
+import { appendNewCollection, createCollectionDefinition } from '../src/features/collections/collectionDefinitions';
 import { readFileSync } from 'node:fs';
 import { referenceCatalogStorageKey } from '../src/features/sync/storageKeys';
 import { assertReferenceCatalogFits, mergeReferenceCatalogs, planReferenceCsv, referenceCollectionChoices, referenceCoverUrl, referenceMatches, validateReferenceCatalog } from '../src/features/collections/referenceCatalog';
 
 async function run() {
+  const original = createCollectionDefinition({ id: 'old', name: 'Existing', now: '2026-12-02T00:00:00Z' });
+  const created = createCollectionDefinition({ id: 'new', name: '  Reference shelf  ', description: '  Catalog  ', now: '2026-12-02T00:00:00Z' });
+  const originals = [original];
+  assert.equal(created.kind, 'manual');
+  assert.equal(created.name, 'Reference shelf');
+  assert.equal(created.description, 'Catalog');
+  assert.deepEqual(appendNewCollection(originals, created), [original, created]);
+  assert.deepEqual(originals, [original]);
+  assert.throws(() => appendNewCollection(originals, { ...created, name: ' EXISTING ' }));
+  assert.throws(() => appendNewCollection(originals, { ...created, id: 'old' }));
+  assert.throws(() => appendNewCollection([null] as never, created));
+  assert.throws(() => createCollectionDefinition({ name: ' ' }));
   const collection = { id: 'reference-test', name: 'Test Collection' };
   assert.equal(referenceCoverUrl({ isbn: '037304075X' }), 'https://covers.openlibrary.org/b/isbn/037304075X-M.jpg?default=false');
   assert.equal(referenceCoverUrl({ isbn: '978-0-545-39210-5' }), 'https://covers.openlibrary.org/b/isbn/9780545392105-M.jpg?default=false');

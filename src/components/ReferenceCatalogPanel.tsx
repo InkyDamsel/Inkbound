@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, FileSpreadsheet, Loader2, ShieldCheck, Upload } from 'lucide-react';
+import { CheckCircle2, FileSpreadsheet, FolderHeart, Loader2, Plus, ShieldCheck, Upload } from 'lucide-react';
 import { useAccountSync } from '../context/AccountSyncContext';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { ACCOUNT_DATA_STORAGE_KEYS, referenceCatalogStorageKey } from '../features/sync/storageKeys';
 import { mergeReferenceCatalogs, planReferenceCsv, referenceCollectionChoices, referenceCoverUrl, referenceMatches, type ReferenceCatalog, type ReferenceCatalogView } from '../features/collections/referenceCatalog';
-import { readReferenceCatalog, referenceAccountReady, saveReferenceImport } from '../features/collections/referenceCatalogStorage';
+import { createReferenceDestination, readReferenceCatalog, referenceAccountReady, saveReferenceImport } from '../features/collections/referenceCatalogStorage';
 import type { CollectionDefinition } from '../features/collections/collectionDefinitions';
 import { PaginationControls } from './PaginationControls';
 import { BookCover } from './BookCover';
@@ -38,6 +38,11 @@ function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode,
   const [page, setPage] = useState(1);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newDescription, setNewDescription] = useState('');
+  const [createError, setCreateError] = useState('');
+  const [creatingBusy, setCreatingBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState('');
   const ready = referenceAccountReady(uid);
@@ -57,6 +62,16 @@ function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode,
   const filtered = useMemo(() => selectedEntries.filter(([, entry]) => referenceMatches(entry, query))
     .sort(([, a], [, b]) => a.title.localeCompare(b.title) || a.author.localeCompare(b.author)), [selectedEntries, query]);
   const safePage = Math.min(page, Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)));
+  const createDestination = async () => {
+    if (mode !== 'import' || !ready || busy || creatingBusy || !newName.trim()) return;
+    setCreatingBusy(true); setCreateError('');
+    try {
+      const collection = await createReferenceDestination(uid, newName, newDescription);
+      setDestination(collection.id); setPreview(null); setMessage('');
+      setCreating(false); setNewName(''); setNewDescription('');
+    } catch (error) { setCreateError(error instanceof Error ? error.message : String(error)); }
+    finally { setCreatingBusy(false); }
+  };
   const load = async (file: File) => {
     if (mode !== 'import' || !ready || !selected?.available || busy) return;
     if (!/\.csv$/i.test(file.name)) {
@@ -92,14 +107,28 @@ function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode,
       <header><p className="inkbound-kicker">Catalog only</p><h2 className="font-serif text-2xl font-bold text-[var(--ink-ivory)]">{mode === 'import' ? 'Import Reference Catalog' : 'Reference Collections'}</h2>
         <p className="mt-1 text-sm text-[var(--ink-muted)]">{mode === 'import' ? 'Choose any saved collection and import its catalog-only CSV. Personal books, smart rules, ownership, TBR and reading history stay unchanged.' : "Browse someone else's collection without adding to your personal library, TBR, ownership or reading history."}</p></header>
       {!ready ? <p className="text-sm text-[var(--ink-muted)]">Sign in and let your account finish opening to access reference catalogs.</p> : catalog === null ? <p role="alert">Saved reference catalog could not be read. Import is blocked to preserve it.</p> : <>
-        {choices.size === 0 ? <p className="text-sm text-[var(--ink-muted)]">{mode === 'import' ? 'Create and save a collection in Library → Collections first, then return here to import its reference catalog.' : 'No reference catalogs yet. Open Import Center → Reference Catalog to import a CSV.'}</p> : <label className="block text-sm">Collection
-          <select aria-label="Reference collection" className="inkbound-select mt-1 min-h-11 w-full" value={activeDestination} disabled={busy}
-            onChange={(event) => { setDestination(event.target.value); setPreview(null); setQuery(''); setPage(1); setMessage(''); }}>
-            <option value="">Choose a collection</option>
-            {[...choices].map(([id, choice]) => <option key={id} value={id}>{choice.name}{choice.available ? '' : ' (saved reference catalog)'}</option>)}
-          </select>
-        </label>}
-        {selected && <>
+        {mode === 'browse' && choices.size === 0 ? <p className="text-sm text-[var(--ink-muted)]">No reference catalogs yet. Open Import Center → Reference Catalog to import a CSV.</p> : <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <label className="block min-w-0 flex-1 text-sm">Collection
+            <select aria-label="Reference collection" className="inkbound-select mt-1 min-h-11 w-full" value={activeDestination} disabled={busy || creating}
+              onChange={(event) => { setDestination(event.target.value); setPreview(null); setQuery(''); setPage(1); setMessage(''); }}>
+              <option value="">Choose a collection</option>
+              {[...choices].map(([id, choice]) => <option key={id} value={id}>{choice.name}{choice.available ? '' : ' (saved reference catalog)'}</option>)}
+            </select>
+          </label>
+          {mode === 'import' && <button type="button" disabled={busy || creating} onClick={() => { setCreating(true); setCreateError(''); }} className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-[var(--ink-border)] px-4 py-2 text-sm font-semibold text-[var(--ink-ivory)] disabled:opacity-50"><Plus className="h-4 w-4" aria-hidden="true" /> New Collection</button>}
+        </div>}
+        {mode === 'import' && creating && <form className="space-y-4 rounded-2xl border border-[var(--ink-border)] bg-[var(--ink-surface-soft)] p-4 sm:p-6" onSubmit={(event) => { event.preventDefault(); void createDestination(); }}>
+          <div className="flex items-center gap-2"><FolderHeart className="h-5 w-5 text-[#c5a059]" aria-hidden="true" /><h3 className="font-serif text-lg font-bold">New collection</h3></div>
+          <p className="text-sm text-[var(--ink-muted)]">Create a manual collection for your reference catalog. You can customize it later in Collections.</p>
+          <label className="block text-sm">Name<input autoFocus required value={newName} disabled={creatingBusy} onChange={(event) => setNewName(event.target.value)} placeholder="Collection name" className="inkbound-select mt-1 min-h-11 w-full" /></label>
+          <label className="block text-sm">Description (optional)<textarea rows={2} value={newDescription} disabled={creatingBusy} onChange={(event) => setNewDescription(event.target.value)} className="inkbound-select mt-1 w-full" /></label>
+          {createError && <p role="alert" className="text-sm text-rose-300">{createError}</p>}
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <button type="button" disabled={creatingBusy} onClick={() => { setCreating(false); setNewName(''); setNewDescription(''); setCreateError(''); }} className="inline-flex min-h-11 items-center justify-center rounded-xl border border-[var(--ink-border)] px-4 py-2 text-sm font-semibold">Cancel</button>
+            <button type="submit" disabled={creatingBusy || !newName.trim()} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#79566f] px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{creatingBusy ? 'Saving collection…' : 'Create collection'}</button>
+          </div>
+        </form>}
+        {selected && !creating && <>
           {mode === 'import' && selected.available && <div className="space-y-4">
             {/* The native input is only a transport for the selected file. The
                 reviewed preview owns the visible filename and import state. */}

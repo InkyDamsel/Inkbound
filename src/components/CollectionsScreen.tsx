@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, CheckSquare, FolderHeart, Pencil, Plus, Search, Trash2, Undo2, X } from 'lucide-react';
 import type { UserBookRecord } from '../types';
-import type { CollectionDefinition, CollectionKind } from '../features/collections/collectionDefinitions';
+import { createCollectionDefinition, type CollectionDefinition, type CollectionKind } from '../features/collections/collectionDefinitions';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { tagIdentity } from '../features/library/privateTags';
 import { CUSTOM_READING_STATUSES_KEY, type CustomReadingStatus } from '../features/reading/customReadingStatuses';
@@ -366,13 +366,8 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
       }
     } else {
       const newCollection: CollectionDefinition = {
-        id: draftCollectionId || makeCollectionId(),
-        name: trimmedName,
-        description: description.trim(),
+        ...createCollectionDefinition({ id: draftCollectionId || makeCollectionId(), name: trimmedName, description, now }),
         bannerUrl: bannerUrl || undefined,
-        accent: 'from-[#76586a] to-[#382b40]',
-        createdAt: now,
-        updatedAt: now,
         kind,
         rule: undefined,
         rules: nextRules,
