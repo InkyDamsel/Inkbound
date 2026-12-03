@@ -1,3 +1,4 @@
+import type { DetectiveMembershipClaim } from './seriesDetectiveClaims';
 import type { SeriesDetectiveEdition, SeriesDetectiveWorkGroup } from './seriesDetectiveCatalogTypes';
 import {
   compactDetectiveIsbn,
@@ -14,6 +15,8 @@ export interface DetectiveMergeCandidate {
   provider: 'google-books' | 'open-library' | 'hardcover' | 'penguin-random-house';
   seriesProvider?: 'google-books' | 'open-library' | 'hardcover' | 'penguin-random-house';
   seriesStructured?: boolean;
+  membershipClaims?: DetectiveMembershipClaim[];
+  evidenceDisputed?: boolean;
   providerSources?: Array<'google-books' | 'open-library' | 'hardcover' | 'penguin-random-house'>;
 }
 
@@ -226,6 +229,7 @@ export const mergeDetectiveCandidates = (
     if (workIndex < 0) {
       merged.push({
         ...incoming,
+        membershipClaims: [...(incoming.membershipClaims ?? [])],
         providerSources: [...new Set([...(incoming.providerSources ?? []), incoming.provider])],
         work: { ...incoming.work, editions: [...incoming.work.editions] },
         edition: { ...incoming.edition },
@@ -243,6 +247,7 @@ export const mergeDetectiveCandidates = (
       // flattened into one truth. Preserve both for downstream verification.
       merged.push({
         ...incoming,
+        membershipClaims: [...(incoming.membershipClaims ?? [])],
         providerSources: [...new Set([...(incoming.providerSources ?? []), incoming.provider])],
         work: { ...incoming.work, editions: [...incoming.work.editions] },
         edition: { ...incoming.edition },
@@ -289,6 +294,9 @@ export const mergeDetectiveCandidates = (
       // but do not promote that disputed identity into automatic bulk-add.
       seriesStructured: comparableWorkTitle(current.work.title) !== comparableWorkTitle(incoming.work.title)
         ? false : series.structured,
+      membershipClaims: [...(current.membershipClaims ?? []), ...(incoming.membershipClaims ?? [])],
+      evidenceDisputed: Boolean(current.evidenceDisputed || incoming.evidenceDisputed
+        || comparableWorkTitle(current.work.title) !== comparableWorkTitle(incoming.work.title)),
       providerSources: [...new Set([
         ...(current.providerSources ?? [current.provider]),
         ...(incoming.providerSources ?? [incoming.provider]),

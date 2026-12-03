@@ -46,6 +46,7 @@ import { readCustomOwnershipCategories } from './features/ownership/customOwners
 import { findReferenceLibraryMatches, findSearchLibraryPresence, indexSearchLibrary } from './features/library/searchLibraryPresence';
 import type { BookSearchEdition, BookSearchWorkGroup } from './features/book-search/model/bookSearch';
 import { createBookFromSearchEdition } from './features/book-search/mapping/bookSearchMapper';
+import { canPersistDetectiveMembership, verifiedDetectiveWritePosition } from './features/series/seriesDetectiveClaims';
 import { findLibraryBookForCandidate, type SeriesDetectiveCandidate } from './features/series/seriesDetective';
 import { ResponsiveShell } from './layout/shell/ResponsiveShell';
 import { ResponsiveContainer } from './layout/responsive/ResponsiveContainer';
@@ -264,6 +265,7 @@ export default function App() {
       const pendingWorks: UserBookRecord[] = [];
       for (const candidate of candidates) {
         if (candidate?.verification !== 'verified'
+          || !canPersistDetectiveMembership(candidate)
           || !candidate.work?.title?.trim()
           || !candidate.work.authors?.[0]?.trim()
           || !candidate.edition
@@ -279,12 +281,13 @@ export default function App() {
       }
       if (!eligible.length) { showToast('No verified new books to add. Candidates may need review or may already be in your library.'); return; }
       const additions = eligible.map((candidate) => {
+        const position = verifiedDetectiveWritePosition(candidate);
         const created = createBookFromSearchEdition({
           work: candidate.work,
           edition: {
             ...candidate.edition,
             seriesName: candidate.seriesName,
-            ...(candidate.position !== null ? { seriesOrder: candidate.position } : {}),
+            seriesOrder: position,
           },
           status: 'tbr',
         });
@@ -295,9 +298,7 @@ export default function App() {
           work: {
             ...created.work,
             ...(candidate.seriesName?.trim() ? { seriesName: candidate.seriesName.trim() } : {}),
-            ...(typeof candidate.position === 'number' && Number.isFinite(candidate.position)
-              ? { seriesOrder: candidate.position }
-              : { seriesOrder: undefined }),
+            seriesOrder: position,
           },
         };
       });

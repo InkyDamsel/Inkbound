@@ -1,5 +1,6 @@
 import type { UserBookRecord } from '../../types';
 import { withReadingStatus } from '../reading/bookReadingState';
+import { canPersistDetectiveMembership, verifiedDetectiveWritePosition } from './seriesDetectiveClaims';
 import type { SeriesDetectiveCandidate } from './seriesDetective';
 
 const uniqueId = (prefix: string): string =>
@@ -22,7 +23,9 @@ const providerLabel = (source: SeriesDetectiveCandidate['edition']['source']): s
 export function createBookFromSeriesDetectiveCandidate(
   candidate: SeriesDetectiveCandidate,
 ): UserBookRecord {
-  const { work, edition, seriesName, position } = candidate;
+  if (!canPersistDetectiveMembership(candidate)) throw new Error('Series membership is not independently corroborated.');
+  const { work, edition, seriesName } = candidate;
+  const position = verifiedDetectiveWritePosition(candidate);
   const bookId = uniqueId('book');
   const workId = uniqueId('work');
   const editionId = uniqueId('edition');

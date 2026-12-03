@@ -38,8 +38,10 @@ import {
 } from './seriesDetectiveOpenLibraryApi';
 import {
   mergeDetectiveCandidates,
+  detectiveCandidatesAreSameWork,
   type DetectiveMergeCandidate,
 } from './seriesDetectiveMerge';
+import { assessDetectiveClaims, membershipClaim, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
 import { mapWithConcurrency, planSeriesDiscoveryQueries } from './seriesDetectiveQueryPlan';
 import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, detectiveCandidatePublishers, isDetectiveRosterNoise, isDetectiveSeriesTitleCandidate } from './seriesDetectiveBranding';
 
@@ -127,6 +129,9 @@ const hardcoverContextCandidates = (
         position: metadata?.position ?? null,
         provider: 'hardcover' as const,
         seriesProvider: metadata ? 'hardcover' as const : undefined,
+        membershipClaims: edition.seriesMemberships?.length
+          ? edition.seriesMemberships.flatMap((claim) => membershipClaim('hardcover', edition.externalEditionId, claim.name, claim.position))
+          : membershipClaim('hardcover', edition.externalEditionId, seriesAware.seriesName, seriesAware.seriesOrder),
         seriesStructured: structuredSeriesMatch || Boolean(!wantedSeriesName && (seriesAware.seriesName || edition.seriesMemberships?.length)),
       }];
     });
@@ -157,6 +162,7 @@ const prhContextCandidates = (
         : null,
       provider: 'penguin-random-house' as const,
       seriesProvider: seriesName ? 'penguin-random-house' as const : undefined,
+      membershipClaims: membershipClaim('penguin-random-house', edition.externalEditionId, seriesName, edition.seriesOrder),
       seriesStructured: Boolean(seriesName),
     }];
   }),
@@ -285,6 +291,8 @@ export interface SeriesDetectiveCandidate {
   seriesName: string;
   position: number | null;
   verification?: 'verified' | 'review';
+  membershipClaims?: DetectiveMembershipClaim[];
+  evidenceDisputed?: boolean;
 }
 
 export interface SeriesDetectiveOwnedEntry {
@@ -687,6 +695,7 @@ export async function detectSeriesForBook(
       position: candidate.position,
       provider: 'open-library',
       seriesProvider: 'open-library',
+      membershipClaims: membershipClaim('open-library', candidate.edition.externalEditionId, candidate.seriesName, candidate.position),
       seriesStructured: candidate.seriesStructured === true,
     });
   });
@@ -699,6 +708,7 @@ export async function detectSeriesForBook(
       position: candidate.position,
       provider: 'open-library',
       seriesProvider: candidate.seriesName ? 'open-library' : undefined,
+      membershipClaims: membershipClaim('open-library', candidate.edition.externalEditionId, candidate.seriesName, candidate.position),
       seriesStructured: openLibrarySeriesHasBibliographicContext(candidate),
     });
   });
@@ -726,7 +736,7 @@ export async function detectSeriesForBook(
       sourceId: `merged-${candidate.seriesProvider ?? candidate.provider}`,
       recordId: `merged:${normalizeDetectiveText(candidate.work.title)}:${canonicalDetectiveAuthor(candidate.work.authors[0])}`,
       providerId: candidate.seriesProvider ?? candidate.provider,
-      providerCount: candidate.providerSources?.length ?? 1,
+      providerCount: new Set((candidate.membershipClaims ?? []).filter((claim) => detectiveSeriesNamesCompatible(claim.seriesName, candidate.seriesName)).map((claim) => claim.provider)).size,
       structured: candidate.seriesStructured === true
         || [candidate.work.title, candidate.edition.title, candidate.work.subtitle, candidate.edition.subtitle]
           .some((value) => {
@@ -748,7 +758,10 @@ export async function detectSeriesForBook(
   if (match) {
     return {
       name: match.seriesName,
-      position: match.position,
+      position: assessDetectiveClaims(match.seriesName, providerCandidates.filter((candidate) =>
+        comparableDetectiveTitle(candidate.work.title) === wantedTitle
+        && candidate.work.authors.some((name) => detectiveAuthorsCompatible(book.work.author, name)))
+        .flatMap((candidate) => candidate.membershipClaims ?? [])).position,
       discoveryAuthor: safeDetectiveTrim(match.authors.find((author) => safeDetectiveTrim(author))) || undefined,
     };
   }
@@ -872,6 +885,11 @@ const mergeCandidateFromGoogleVolume = (
     position: metadata?.position ?? null,
     provider: 'google-books',
     seriesProvider: metadata ? 'google-books' : undefined,
+    membershipClaims: (info?.seriesInfo?.volumeSeries ?? []).flatMap((membership) => {
+      const id = safeDetectiveTrim(membership.seriesId);
+      return membershipClaim('google-books', volume.id, id ? catalog.seriesTitlesById[id] : undefined,
+        membership.orderNumber ?? membership.issue?.find((issue) => typeof issue.issueOrderNumber === 'number')?.issueOrderNumber);
+    }),
     seriesStructured: metadata
       ? Boolean(
           hasStructuredSeries
@@ -1061,6 +1079,7 @@ export async function findMissingSeriesBooks(
         position: candidate.position,
         provider: 'open-library',
         seriesProvider: candidate.seriesName ? 'open-library' : undefined,
+        membershipClaims: membershipClaim('open-library', candidate.edition.externalEditionId, candidate.seriesName, candidate.position),
         // Search hits are not structured series evidence unless the provider
         // supplied actual membership, rather than a query-text association.
         seriesStructured: Boolean(candidate.seriesName),
@@ -1075,6 +1094,7 @@ export async function findMissingSeriesBooks(
         position: candidate.position,
         provider: 'open-library',
         seriesProvider: candidate.seriesName ? 'open-library' : undefined,
+        membershipClaims: membershipClaim('open-library', candidate.edition.externalEditionId, candidate.seriesName, candidate.position),
         seriesStructured: Boolean(candidate.seriesName),
       });
     });
@@ -1144,9 +1164,10 @@ export async function findMissingSeriesBooks(
       }
       // Disagreement about the title of an identical ISBN must never be
       // silently promoted to verified bulk-add eligibility.
-      if (conflictingTitles) {
+      if (conflictingTitles || current?.evidenceDisputed || candidate.evidenceDisputed
+        || (current && current.position !== null && candidate.position !== null && current.position !== candidate.position)) {
         const selected = seen.get(targetKey);
-        if (selected) seen.set(targetKey, { ...selected, verification: 'review' });
+        if (selected) seen.set(targetKey, { ...selected, verification: 'review', position: null, evidenceDisputed: true });
       }
     };
 
@@ -1234,7 +1255,15 @@ export async function findMissingSeriesBooks(
         diagnostics.rejectedSeries += 1;
         return;
       }
-      const independentlyCorroborated = new Set(candidate.providerSources ?? [candidate.provider]).size >= 2;
+      // Collect contradictory claims even if the merge intentionally kept
+      // incompatible series records apart. A work-only hit contributes no claim.
+      const related = mergedProviderCandidates.filter((other) =>
+        other === candidate || detectiveCandidatesAreSameWork(candidate, other));
+      const membershipClaims = related.flatMap((other) => other.membershipClaims ?? []);
+      const evidenceDisputed = related.some((other) => other.evidenceDisputed
+        || Boolean(other.seriesName && !detectiveSeriesNamesCompatible(other.seriesName, resolvedSeriesName)));
+      const confidence = assessDetectiveClaims(resolvedSeriesName, membershipClaims, evidenceDisputed);
+      const independentlyCorroborated = confidence.membershipVerified;
       const matchingPublisher = detectiveCandidatePublishers(candidate).some((publisher) => anchoredPublishers.has(publisher));
       // Cross-author anthologies are legitimate, but a shared title phrase
       // is not enough to admit a different author's unrelated work.
@@ -1264,7 +1293,9 @@ export async function findMissingSeriesBooks(
       // providers may repeat the same title/description branding. Require
       // explicit structured series evidence as well as corroboration before
       // offering bulk addition. Brand-only discoveries remain reviewable.
-      const verification = exactSeriesTitle && !candidate.seriesStructured ? 'review' : admission;
+      const verification = admission === 'verified' && confidence.membershipVerified && !confidence.positionConflict
+        ? 'verified' : 'review';
+      const position = verification === 'verified' && !anchoredAlias ? confidence.position : null;
 
       addCandidate({
         work: candidate.work,
@@ -1272,8 +1303,10 @@ export async function findMissingSeriesBooks(
         // Present results under the reader's collection without modifying
         // the original catalog evidence or saved reading order.
         seriesName: anchoredAlias ? seriesName : resolvedSeriesName,
-        position: candidate.position,
+        position,
         verification,
+        membershipClaims,
+        evidenceDisputed,
       });
     });
 
@@ -1300,8 +1333,10 @@ export async function findMissingSeriesBooks(
         `${comparableDetectiveTitle(candidate.work.title, candidate.seriesName)}::${canonicalDetectiveAuthor(candidate.work.authors[0])}`)).size > 1)
       .map(([position]) => position));
     return [...seen.values()].map((candidate) =>
-      candidate.position !== null && conflictedPositions.has(candidate.position)
-        ? { ...candidate, verification: 'review' as const }
+      candidate.position !== null && (conflictedPositions.has(candidate.position)
+        || seriesBooks.some((book) => resolveEffectiveSeriesMetadata(book, overrides)?.position === candidate.position
+          && !findLibraryBookForCandidate(candidate, [book])))
+        ? { ...candidate, verification: 'review' as const, position: null, evidenceDisputed: true }
         : candidate).sort((a, b) => {
       if (a.position !== null && b.position !== null) return a.position - b.position;
       if (a.position !== null) return -1;
