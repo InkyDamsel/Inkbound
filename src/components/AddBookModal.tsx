@@ -1992,7 +1992,8 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({ books, accountUid, o
 
   const quickAddSearchEdition = (work: BookSearchWorkGroup, edition: BookSearchEdition) => {
     const key = searchEditionKey(work, edition);
-    if (addedSearchBooks.has(key)) return;
+    const recent = addedSearchBooks.get(key);
+    if (recent && books.some((book) => book.id === recent.id)) return;
     const book = createBookFromSearchEdition({ work, edition, status: 'tbr' });
     if (onAddSearchBook(work, edition, book)) storeAddedSearchBook(work, edition, book);
   };
@@ -2013,7 +2014,8 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({ books, accountUid, o
     if (!pendingSearchEdition) return;
     const { work, edition } = pendingSearchEdition;
     const key = searchEditionKey(work, edition);
-    if (!addedSearchBooks.has(key)) {
+    const recent = addedSearchBooks.get(key);
+    if (!recent || !books.some((book) => book.id === recent.id)) {
       const baseBook = createBookFromSearchEdition({ work, edition, status: 'tbr' });
       const book = applyReadingStatusSelection(baseBook, selectedStatus);
       if (!onAddSearchBook(work, edition, book)) { setPendingSearchEdition(null); return; }
@@ -2175,10 +2177,11 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({ books, accountUid, o
                   const presence = findSearchLibraryPresence(libraryIndex, work, edition);
                   const justAdded = addedSearchBooks.get(key);
                   const addedBook = justAdded && books.some((book) => book.id === justAdded.id) ? justAdded : undefined;
-                  const existingBooks = presence.exact.length ? presence.exact : presence.matches;
+                  const existingBooks = presence.matches;
                   const added = existingBooks.length > 0 || Boolean(addedBook);
                   const referenceNames = [...new Set(findSearchReferencePresence(referenceIndex, work).map((entry) => collectionNames.get(entry.collectionId) ?? entry.collectionName))];
                   const savedFormats = [...new Set(presence.matches.flatMap((book) => book.editions.map((saved) => FORMAT_OPTIONS.find((option) => option.value === saved.format)?.label ?? saved.format)))];
+                  const referenceFormats = [...new Set(findSearchReferencePresence(referenceIndex, work).flatMap((entry) => entry.format ? [FORMAT_OPTIONS.find((option) => option.value === entry.format)?.label ?? entry.format] : []))];
                   return (
                     <article key={work.key} className="flex min-w-0 flex-col rounded-2xl border border-[#c5a059]/18 bg-[#1d1422] p-4">
                       <h3 className="line-clamp-2 font-serif text-xl leading-tight text-[#f4efe6]">{work.title}</h3>
@@ -2203,7 +2206,7 @@ export const AddBookModal: React.FC<AddBookModalProps> = ({ books, accountUid, o
                           {work.editions.map((candidate) => <option key={searchEditionKey(work, candidate)} value={searchEditionKey(work, candidate)}>{[FORMAT_OPTIONS.find((option) => option.value === candidate.format)?.label ?? candidate.format, candidate.isbn13 ?? candidate.isbn10, candidate.editionName].filter(Boolean).join(' · ')}</option>)}
                         </select>
                       </label>}
-                      {referenceNames.length > 0 && <p className="mt-3 break-words rounded-lg border border-[#c5a059]/20 bg-[#c5a059]/5 px-3 py-2 text-xs text-[#d8c28b]">In reference catalog: {referenceNames.join(', ')}</p>}
+                      {referenceNames.length > 0 && <p className="mt-3 break-words rounded-lg border border-[#c5a059]/20 bg-[#c5a059]/5 px-3 py-2 text-xs text-[#d8c28b]">In reference catalog: {referenceNames.join(', ')}{referenceFormats.length ? ' · Saved formats: ' + referenceFormats.join(', ') : ''}</p>}
                       <div className={`mt-4 flex min-h-36 gap-3 rounded-xl border p-3 ${added ? 'border-[#c5a059]/35 bg-[#17131b]' : 'border-white/7 bg-[#120c15]'}`}>
                         {edition.coverUrl ? <img src={edition.coverUrl} alt="" className="h-28 w-20 shrink-0 rounded object-cover" /> : <span className="grid h-28 w-20 shrink-0 place-items-center rounded bg-gradient-to-br from-[#5c3d62] to-[#171117]"><BookOpen /></span>}
                         <div className="flex min-w-0 flex-1 flex-col text-xs text-[#ad9fac]">

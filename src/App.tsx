@@ -486,7 +486,7 @@ export default function App() {
     const book = presence.editionTarget;
     const mapped = createBookFromSearchEdition({ work, edition });
     const nextBook = appendSearchEdition(book, work, edition, mapped.editions[0]);
-    if (nextBook === book) return false;
+    if (nextBook === book) { showToast('Edition identity could not be confirmed. Review Book Details before adding it.'); return false; }
     const next = current.map((item) => item.id === bookId ? nextBook : item);
     if (commitCanonicalBooks(next) !== next) return false;
     showToast(`Added an edition of “${book.work.title}”. Reading progress is unchanged.`);

@@ -39,6 +39,9 @@ type EditionRelation = 'exact' | 'different' | 'unknown';
 export function searchEditionRelation(saved: Edition, candidate: BookSearchEdition): EditionRelation {
   const left = isbnFamily([saved.isbn, saved.isbn10, saved.isbn13]);
   const right = isbnFamily([candidate.isbn10, candidate.isbn13]);
+  // A valid ISBN-10/13 family has at most one ISBN-13. Multiple families
+  // in a single edition are conflicting evidence, not a confirmed match.
+  if ([left, right].some((family) => [...family].filter((isbn) => isbn.length === 13).length > 1)) return 'unknown';
   const shared = [...left].some((isbn) => right.has(isbn));
   const provider = Boolean(saved.externalSource === candidate.source && saved.externalEditionId && saved.externalEditionId === candidate.externalEditionId);
   const differentIsbn = left.size > 0 && right.size > 0 && !shared;
@@ -53,8 +56,9 @@ export function searchEditionRelation(saved: Edition, candidate: BookSearchEditi
 export function findSearchLibraryPresence(index: ReturnType<typeof indexSearchLibrary>, work: BookSearchWorkGroup, edition: BookSearchEdition) {
   const key = workKey(work.title, work.authors.join(', '));
   const matches = key ? index.get(key) ?? [] : [];
-  const exact = matches.filter((book) => book.editions.some((saved) => searchEditionRelation(saved, edition) === 'exact'));
-  const editionTarget = matches.length === 1 && matches[0].editions.length > 0
+  const editionAgreesWithWork = Boolean(key && key === workKey(edition.title, edition.authors.join(', ')));
+  const exact = editionAgreesWithWork ? matches.filter((book) => book.editions.some((saved) => searchEditionRelation(saved, edition) === 'exact')) : [];
+  const editionTarget = editionAgreesWithWork && matches.length === 1 && matches[0].editions.length > 0
     && matches[0].editions.every((saved) => searchEditionRelation(saved, edition) === 'different') ? matches[0] : undefined;
   return { matches, exact, editionTarget };
 }
@@ -68,7 +72,18 @@ export function findSearchReferencePresence(index: ReturnType<typeof indexSearch
  * active edition, history and prior edition tombstone. */
 export function appendSearchEdition(book: UserBookRecord, work: BookSearchWorkGroup, candidate: BookSearchEdition, newEdition: Edition): UserBookRecord {
   const presence = findSearchLibraryPresence(indexSearchLibrary([book]), work, candidate);
-  if (presence.editionTarget?.id !== book.id || newEdition.format !== candidate.format
+  // The mapper can fill missing provider metadata. Recheck the exact
+  // mapped edition so enrichment cannot introduce a duplicate on save.
+  const mappedCandidate: BookSearchEdition = {
+    ...candidate,
+    isbn10: newEdition.isbn10 ?? (newEdition.isbn?.length === 10 ? newEdition.isbn : undefined),
+    isbn13: newEdition.isbn13 ?? (newEdition.isbn?.length === 13 ? newEdition.isbn : undefined),
+    externalEditionId: newEdition.externalEditionId ?? '',
+    format: newEdition.format,
+  };
+  if (presence.editionTarget?.id !== book.id || newEdition.externalSource !== candidate.source
+      || searchEditionRelation(newEdition, candidate) !== 'exact'
+      || !book.editions.every((saved) => searchEditionRelation(saved, mappedCandidate) === 'different')
       || book.editions.some((edition) => edition.id === newEdition.id)
       || book.removedEditionIds?.includes(newEdition.id)) return book;
   return { ...book, editions: [...book.editions, newEdition] };

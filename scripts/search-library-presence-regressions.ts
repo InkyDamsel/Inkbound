@@ -13,6 +13,8 @@ assert.equal(searchEditionRelation({...saved, externalEditionId: 'other'}, editi
 assert.equal(findSearchLibraryPresence(index, {...work, authors: ['Different author']}, edition).matches.length, 0);
 assert.equal(findSearchLibraryPresence(index, {...work, title: 'Example 2'}, edition).matches.length, 0);
 assert.equal(searchEditionRelation(saved, {...edition, format: 'paperback'}), 'unknown');
+assert.equal(searchEditionRelation({...saved, isbn13: '9781526605399'}, edition), 'unknown');
+assert.equal(findSearchLibraryPresence(index, work, {...edition, title: 'Different story'}).exact.length, 0);
 const paperback: BookSearchEdition = {...edition, externalEditionId: 'OL2M', format: 'paperback', isbn13: undefined};
 assert.equal(findSearchLibraryPresence(index, work, paperback).editionTarget?.id, book.id);
 assert.equal(findSearchLibraryPresence(indexSearchLibrary([book, {...book, id: 'b2'}]), work, paperback).editionTarget, undefined);
@@ -23,6 +25,8 @@ assert.deepEqual(updated, {...book, editions: [saved, newEdition]});
 assert.deepEqual(book.editions, [saved]);
 assert.equal(appendSearchEdition(updated, work, paperback, {...newEdition, id: 'e3'}), updated);
 assert.equal(appendSearchEdition(book, work, paperback, {...newEdition, id: 'removed'}), book);
+assert.equal(appendSearchEdition(book, work, paperback, {...newEdition, isbn13: edition.isbn13}), book, 'Mapper must not add an ISBN already present under conflicting format evidence');
+assert.equal(appendSearchEdition(book, work, paperback, {...newEdition, externalEditionId: 'other'}), book);
 const references = indexSearchReferences({ a: {collectionId:'r1',collectionName:'Reference',title:'Example',author:'Author A',isbn:edition.isbn13}, b: {collectionId:'r1',collectionName:'Reference',title:'Different story',author:'Author B',isbn:edition.isbn13} });
 assert.equal(findSearchReferencePresence(references, work).length, 1);
 assert.equal(findSearchReferencePresence(references, {...work, title:'Different story', authors:['Author B']}).length, 1);
