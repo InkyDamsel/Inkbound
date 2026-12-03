@@ -76,6 +76,7 @@ export const planSeriesDiscoveryQueries = (input: SeriesQueryPlanInput): SeriesQ
 
   const baseQueries = [
     `"${seriesName}"`,
+    author ? `intitle:"${seriesName.replace(/"/g, '')}" inauthor:"${author.replace(/"/g, '')}"` : '',
     author ? `"${seriesName}" ${author}` : '',
     author ? `${seriesName} ${author}` : '',
     seriesName,

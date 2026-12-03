@@ -41,7 +41,7 @@ import {
   type DetectiveMergeCandidate,
 } from './seriesDetectiveMerge';
 import { mapWithConcurrency, planSeriesDiscoveryQueries } from './seriesDetectiveQueryPlan';
-import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission } from './seriesDetectiveBranding';
+import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, detectiveCandidatePublishers, isDetectiveRosterNoise, isDetectiveSeriesTitleCandidate } from './seriesDetectiveBranding';
 
 type DetectiveSeriesAwareEdition = SeriesDetectiveEdition & {
   seriesName?: string;
@@ -1101,8 +1101,12 @@ export async function findMissingSeriesBooks(
     // Position is ordering metadata, never work identity. Providers frequently
     // omit or misreport it, so pruning to one candidate per position can delete
     // legitimate sibling works. Merge/dedupe by work identity and ISBN only.
-    const mergedProviderCandidates = mergeDetectiveCandidates(providerCandidates)
-      .filter((candidate) => !isDerivativeSeriesProduct(candidate));
+    // Filter obvious products before merging so an adaptation cannot lend its
+    // series number or publisher to a different novel.
+    const eligibleProviderCandidates = providerCandidates.filter((candidate) =>
+      !isDerivativeSeriesProduct(candidate) && !isDetectiveRosterNoise(candidate, seriesName));
+    const mergedProviderCandidates = mergeDetectiveCandidates(eligibleProviderCandidates)
+      .filter((candidate) => !isDerivativeSeriesProduct(candidate) && !isDetectiveRosterNoise(candidate, seriesName));
 
     const addCandidate = (candidate: SeriesDetectiveCandidate) => {
       const titleKey = comparableDetectiveTitle(candidate.work.title, candidate.seriesName);
@@ -1186,6 +1190,27 @@ export async function findMissingSeriesBooks(
       if (anchored) anchoredSeriesAliases.add(canonicalDetectiveSeries(candidate.seriesName));
     }
 
+    // Learn publisher identities from catalog evidence for the reader's
+    // actual series/author, not from arbitrary cross-author search results.
+    // Exact normalized publisher identity is intentionally conservative.
+    const anchoredPublishers = new Set<string>();
+    const ownedAuthors = seriesBooks.map((book) => book.work.author).filter(Boolean);
+    const matchesOwnedAuthor = (candidate: DetectiveMergeCandidate) =>
+      candidate.work.authors.some((name) =>
+        (Boolean(canonicalDetectiveAuthor(author)) && detectiveAuthorsCompatible(author, name))
+        || ownedAuthors.some((ownedAuthor) => detectiveAuthorsCompatible(ownedAuthor, name)));
+    for (const candidate of mergedProviderCandidates) {
+      if (!matchesOwnedAuthor(candidate)) continue;
+      const ownedWork = seriesBooks.some((book) =>
+        comparableDetectiveTitle(book.work.title, seriesName) === comparableDetectiveTitle(candidate.work.title, seriesName)
+        && candidate.work.authors.some((name) => detectiveAuthorsCompatible(book.work.author, name)));
+      const confirmedSeries = Boolean(candidate.seriesStructured && candidate.seriesName
+        && detectiveSeriesNamesCompatible(candidate.seriesName, seriesName));
+      if (ownedWork || confirmedSeries) {
+        detectiveCandidatePublishers(candidate).forEach((publisher) => anchoredPublishers.add(publisher));
+      }
+    }
+
     mergedProviderCandidates.forEach((candidate) => {
       if (isSeriesMetadataRecord(candidate, seriesName)) {
         diagnostics.rejectedEvidence += 1;
@@ -1196,9 +1221,11 @@ export async function findMissingSeriesBooks(
       // The catalog must supply structured membership or independent provider
       // corroboration. This applies equally to single- and multi-author series.
       const explicitBrand = hasExplicitDetectiveSeriesBrand(candidate, seriesName);
+      const matchingAuthor = matchesOwnedAuthor(candidate);
+      const exactSeriesTitle = isDetectiveSeriesTitleCandidate(candidate, seriesName, matchingAuthor);
       const contextual = !candidate.seriesName
         && (hasMergedKnownSeriesContext(candidate, seriesName)
-          || explicitBrand);
+          || explicitBrand || exactSeriesTitle);
       const resolvedSeriesName = candidate.seriesName ?? (contextual ? seriesName : undefined);
       const anchoredMembership = Boolean(candidate.seriesStructured && resolvedSeriesName
         && anchoredSeriesAliases.has(canonicalDetectiveSeries(resolvedSeriesName)));
@@ -1208,14 +1235,12 @@ export async function findMissingSeriesBooks(
         return;
       }
       const independentlyCorroborated = new Set(candidate.providerSources ?? [candidate.provider]).size >= 2;
-      const ownedAuthors = seriesBooks.map((book) => book.work.author).filter(Boolean);
-      const matchingAuthor = candidate.work.authors.some((name) =>
-        (Boolean(canonicalDetectiveAuthor(author)) && detectiveAuthorsCompatible(author, name))
-        || ownedAuthors.some((ownedAuthor) => detectiveAuthorsCompatible(ownedAuthor, name)));
+      const matchingPublisher = detectiveCandidatePublishers(candidate).some((publisher) => anchoredPublishers.has(publisher));
       // Cross-author anthologies are legitimate, but a shared title phrase
       // is not enough to admit a different author's unrelated work.
       const admission = classifyDetectiveSeriesAdmission({
         matchingAuthor,
+        matchingPublisher,
         anchoredMembership,
         anchoredAlias,
         structured: Boolean(candidate.seriesStructured),
@@ -1230,7 +1255,7 @@ export async function findMissingSeriesBooks(
         diagnostics.rejectedAuthor += 1;
         return;
       }
-      if (!candidate.seriesStructured && !independentlyCorroborated && !explicitBrand) {
+      if (!candidate.seriesStructured && !independentlyCorroborated && !explicitBrand && !exactSeriesTitle) {
         diagnostics.rejectedEvidence += 1;
         return;
       }
@@ -1239,7 +1264,7 @@ export async function findMissingSeriesBooks(
       // providers may repeat the same title/description branding. Require
       // explicit structured series evidence as well as corroboration before
       // offering bulk addition. Brand-only discoveries remain reviewable.
-      const verification = admission;
+      const verification = exactSeriesTitle && !candidate.seriesStructured ? 'review' : admission;
 
       addCandidate({
         work: candidate.work,

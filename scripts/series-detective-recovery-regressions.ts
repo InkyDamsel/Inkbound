@@ -23,7 +23,7 @@ assert.equal(distantPlan.targetPositions.length, MAX_GAP_QUERY_TARGETS + FORWARD
 assert.ok(!distantPlan.targetPositions.includes(1000000000));
 
 import { planSeriesDiscoveryQueries, MAX_GAP_QUERY_TARGETS, FORWARD_QUERY_TARGETS } from '../src/features/series/seriesDetectiveQueryPlan';
-import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission } from '../src/features/series/seriesDetectiveBranding';
+import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, detectiveCandidatePublishers, isDetectiveRosterNoise, isDetectiveSeriesTitleCandidate } from '../src/features/series/seriesDetectiveBranding';
 import { parseDetectiveOpenLibrarySeries } from '../src/features/series/seriesDetectiveOpenLibraryApi';
 import { mergeDetectiveCandidates } from '../src/features/series/seriesDetectiveMerge';
 import {
@@ -1120,7 +1120,7 @@ console.log('Inkbound Series Detective recovery regressions passed.');
 // An exact anchored series is not a custom alias. Keep true aliases and
 // cross-author discoveries review-only; do not promote title branding alone.
 const admissionFixture = {
-  matchingAuthor: true, anchoredMembership: true, anchoredAlias: false,
+  matchingAuthor: true, matchingPublisher: true, anchoredMembership: true, anchoredAlias: false,
   structured: true, independentlyCorroborated: true, explicitBrand: true,
   multiAuthorBrand: false, hasSeriesAnchor: true,
 };
@@ -1135,3 +1135,27 @@ assert.equal(classifyDetectiveSeriesAdmission(multiAuthorFixture), 'review');
 assert.equal(classifyDetectiveSeriesAdmission({ ...multiAuthorFixture, hasSeriesAnchor: false }), null);
 assert.equal(classifyDetectiveSeriesAdmission({ ...multiAuthorFixture, explicitBrand: false }), null);
 assert.equal(classifyDetectiveSeriesAdmission({ ...multiAuthorFixture, multiAuthorBrand: false }), null);
+
+
+assert.equal(classifyDetectiveSeriesAdmission({ ...multiAuthorFixture, matchingPublisher: false }), null);
+assert.equal(classifyDetectiveSeriesAdmission({ ...admissionFixture, matchingAuthor: false, matchingPublisher: false }), null);
+const rosterFixture = (title: string, author: string, publisher = 'Example Publishing', subtitle = '') => {
+  const edition = { title, subtitle, publisher, authors: [author] };
+  return { work: { title, subtitle, authors: [author], editions: [edition] }, edition } as unknown as Parameters<typeof isDetectiveRosterNoise>[0];
+};
+assert.equal(isDetectiveRosterNoise(rosterFixture('Art of Coloring: A Twisted Tale', 'Disney Books'), 'A Twisted Tale'), true);
+assert.equal(isDetectiveRosterNoise(rosterFixture('As Old As Time (The Manga), Vol. 1', 'Unknown author'), 'A Twisted Tale'), true);
+assert.equal(isDetectiveRosterNoise(rosterFixture('A Grant County Collection', 'Karin Slaughter'), 'Grant County'), true);
+assert.equal(isDetectiveRosterNoise(rosterFixture('Stephen King Classic Collection', 'Stephen King'), 'The Shining'), true);
+assert.equal(isDetectiveRosterNoise(rosterFixture('Karin Slaughter Book 19 (Will Trent)', 'Karin Slaughter'), 'Will Trent'), true);
+assert.equal(isDetectiveRosterNoise(rosterFixture('KARIN SLAUGHTER BOOK 21 (WILL TRENT).', 'Karin Slaughter'), 'Will Trent'), true);
+assert.equal(isDetectiveRosterNoise(rosterFixture('A Whole New World', 'Liz Braswell'), 'A Twisted Tale'), false);
+assert.equal(isDetectiveRosterNoise(rosterFixture('The Collection', 'Example Author'), 'Different Series'), false);
+assert.equal(isDetectiveRosterNoise(rosterFixture('The Gingerbread Bakery (B&n Exclusive)', 'Laurie Gilmore'), 'Dream Harbor'), false);
+assert.deepEqual(detectiveCandidatePublishers(rosterFixture('Sour', 'Ab Cynthe', 'Independently Published')), []);
+assert.deepEqual(detectiveCandidatePublishers(rosterFixture('Example', 'J. R. Runnels', 'J. R. Runnels')), []);
+assert.deepEqual(detectiveCandidatePublishers(rosterFixture('Example', 'Example Author', 'Random House')), ['random house']);
+assert.equal(isDetectiveSeriesTitleCandidate(rosterFixture('The Shining', 'Stephen King'), 'The Shining', true), true);
+assert.equal(isDetectiveSeriesTitleCandidate(rosterFixture('The Shining', 'Someone Else'), 'The Shining', false), false);
+assert.equal(isDetectiveSeriesTitleCandidate({ ...rosterFixture('The Shining', 'Stephen King'), seriesName: 'Other Series' }, 'The Shining', true), false);
+assert.ok(planSeriesDiscoveryQueries({ seriesName: 'The Shining', author: 'Stephen King', knownPositions: [2] }).queries.includes('intitle:"The Shining" inauthor:"Stephen King"'));
