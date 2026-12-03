@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { referenceCatalogStorageKey } from '../src/features/sync/storageKeys';
 import { assertReferenceCatalogFits, mergeReferenceCatalogs, planReferenceCsv, referenceMatches, validateReferenceCatalog } from '../src/features/collections/referenceCatalog';
 
 async function run() {
@@ -33,13 +34,18 @@ async function run() {
   assert.equal(Object.values(plan.catalog).find((entry) => entry.title === 'Story Two')?.format, undefined);
   const repeat = await planReferenceCsv(csv, { ...collection, name: 'Renamed' });
   assert.deepEqual(Object.keys(repeat.catalog), Object.keys(plan.catalog));
-  assert.deepEqual(mergeReferenceCatalogs(plan.catalog, repeat.catalog), plan.catalog);
+  assert.deepEqual(mergeReferenceCatalogs(plan.catalog, repeat.catalog), mergeReferenceCatalogs(repeat.catalog, plan.catalog));
+  assert.deepEqual(Object.keys(mergeReferenceCatalogs(plan.catalog, repeat.catalog)), Object.keys(plan.catalog));
+  assert.notEqual(referenceCatalogStorageKey('reader-A'), referenceCatalogStorageKey('reader-B'));
+  const shuffled = Object.fromEntries(Object.entries(plan.catalog).reverse().map(([id, entry]) => [id, Object.fromEntries(Object.entries(entry).reverse())]));
+  assert.deepEqual(mergeReferenceCatalogs(shuffled), plan.catalog);
   assert.deepEqual(mergeReferenceCatalogs(plan.catalog, undefined, {}), plan.catalog);
   const other = await planReferenceCsv('title,author\nAnother,Author Z', collection);
   assert.equal(Object.keys(mergeReferenceCatalogs(plan.catalog, other.catalog)).length, 9);
   assert.equal(Object.keys(mergeReferenceCatalogs(other.catalog, plan.catalog)).length, 9);
   const first = Object.keys(plan.catalog)[0];
   assert.throws(() => validateReferenceCatalog({ [first]: { ...plan.catalog[first], rating: 5 } }));
+  assert.throws(() => mergeReferenceCatalogs(plan.catalog, { [first]: { ...plan.catalog[first], title: 'Conflicting identity' } }));
   assert.throws(() => mergeReferenceCatalogs(plan.catalog, null));
   await assert.rejects(planReferenceCsv('title,author\n"Broken,Author', collection));
   const large = await planReferenceCsv(['title,author,isbn,tags', ...Array.from({ length: 731 }, (_, i) => 'Catalog ' + i + ',Author ' + i + ',,test')].join('\n'), collection);

@@ -1,5 +1,5 @@
 import { notifyCloudDataUpdated } from '../features/sync/cloudSyncEvents';
-import { CANONICAL_SYNC_COLLECTION_KEYS, SYNC_STORAGE_KEYS } from '../features/sync/storageKeys';
+import { CANONICAL_SYNC_COLLECTION_KEYS, REFERENCE_CATALOG_STORAGE_PREFIX, SYNC_STORAGE_KEYS } from '../features/sync/storageKeys';
 
 const DB_NAME = 'inkbound-large-storage';
 const STORE_NAME = 'entries';
@@ -21,6 +21,7 @@ const exactManagedKeys = new Set([
 ]);
 
 const managedPrefixes = [
+  REFERENCE_CATALOG_STORAGE_PREFIX,
   'inkbound_backup_restore_safety_',
   'inkbound_auxiliary_pending_',
   'inkbound_auxiliary_baseline_',
@@ -35,6 +36,7 @@ const STARTUP_EXACT_KEYS = new Set<string>([
   'inkbound_backup_restore_journal_v1',
 ]);
 const STARTUP_PREFIXES = [
+  REFERENCE_CATALOG_STORAGE_PREFIX,
   'inkbound_auxiliary_pending_',
   'inkbound_auxiliary_baseline_',
   'inkbound_pending_sync_',

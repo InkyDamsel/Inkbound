@@ -6,7 +6,7 @@ import type { CustomReadingStatus } from '../reading/customReadingStatuses';
 import { validateReferenceCatalog, type ReferenceCatalog } from '../collections/referenceCatalog';
 import type { CollectionDefinition } from '../collections/collectionDefinitions';
 import type { CustomLibraryOrders } from '../library/customLibraryOrder';
-import { ACCOUNT_DATA_STORAGE_KEYS } from '../sync/storageKeys';
+import { ACCOUNT_DATA_STORAGE_KEYS, SYNC_STORAGE_KEYS, referenceCatalogStorageKey } from '../sync/storageKeys';
 import { getRuntimeStorage } from '../../platform/runtimeStorage';
 import type { ReadingSession, UserBookRecord } from '../../types';
 
@@ -35,7 +35,8 @@ export function buildInkboundBackup(
   preferences: InkboundExportPreferences,
 ) {
   const customOwnershipCategories = readBackupValue<CustomOwnershipCategory[]>(ACCOUNT_DATA_STORAGE_KEYS.customOwnershipCategories, []);
-  const referenceCatalog = readBackupValue<ReferenceCatalog>(ACCOUNT_DATA_STORAGE_KEYS.referenceCatalog, {});
+  const ownerUid = getRuntimeStorage().getItem(SYNC_STORAGE_KEYS.localOwnerUid);
+  const referenceCatalog = ownerUid ? readBackupValue<ReferenceCatalog>(referenceCatalogStorageKey(ownerUid), {}) : {};
   validateReferenceCatalog(referenceCatalog);
   return {
     schemaVersion: 3 as const,

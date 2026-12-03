@@ -13,7 +13,7 @@ import { parseInkboundBackup, planBackupRestore, type BackupRestoreMode, type Va
 import { AUXILIARY_ACCOUNT_KEYS, getAuxiliaryPendingKey, type AuxiliaryAccountKeyName } from '../sync/auxiliaryAccountSyncConfig';
 import { backupRestoreThemePendingKey, beginBackupRestore } from '../sync/backupRestoreSync';
 import { notifyCloudDataUpdated, type CloudSyncedStorageKey } from '../sync/cloudSyncEvents';
-import { ACCOUNT_DATA_STORAGE_KEYS, LEGACY_SYNC_STORAGE_KEYS, SYNC_STORAGE_KEYS, syncPendingStateKey } from '../sync/storageKeys';
+import { ACCOUNT_DATA_STORAGE_KEYS, LEGACY_SYNC_STORAGE_KEYS, SYNC_STORAGE_KEYS, referenceCatalogStorageKey, syncPendingStateKey } from '../sync/storageKeys';
 import type { SeriesOverrides } from '../series/seriesOverrides';
 import { assertReferenceCatalogFits, mergeReferenceCatalogs, type ReferenceCatalog } from '../collections/referenceCatalog';
 import type { CollectionDefinition } from '../collections/collectionDefinitions';
@@ -95,6 +95,9 @@ export async function restoreInkboundBackup(request: BackupRestoreRequest): Prom
   // Revalidate at the mutation boundary, independently of the file-picker UI.
   const backup = parseInkboundBackup(JSON.stringify(request.backup));
   const plan = planBackupRestore(backup, request.currentBooks, request.currentSessions, request.mode);
+  if (backup.referenceCatalog && Object.keys(backup.referenceCatalog).length && !request.ownerUid) {
+    throw new Error('Sign in before restoring a backup containing reference collections. No data was changed.');
+  }
   request.assertCurrent();
   const storage = getRuntimeStorage();
   const storedOwner = storage.getItem(SYNC_STORAGE_KEYS.localOwnerUid);
@@ -124,6 +127,7 @@ export async function restoreInkboundBackup(request: BackupRestoreRequest): Prom
       SYNC_STORAGE_KEYS.importEnrichmentQueue, SYNC_STORAGE_KEYS.importEnrichmentRetryProgress,
       LEGACY_SYNC_STORAGE_KEYS.books, LEGACY_SYNC_STORAGE_KEYS.sessions,
       ...Object.values(ACCOUNT_DATA_STORAGE_KEYS),
+      ...(request.ownerUid ? [referenceCatalogStorageKey(request.ownerUid)] : []),
       ...(request.ownerUid ? [syncPendingStateKey(request.ownerUid), getAuxiliaryPendingKey(request.ownerUid), backupRestoreThemePendingKey(request.ownerUid)] : []),
     ];
     const before = new Map(readKeys.map((key) => [key, storage.getItem(key)]));
@@ -172,8 +176,8 @@ export async function restoreInkboundBackup(request: BackupRestoreRequest): Prom
     }
     // Reference imports are additive even during personal-library Replace. No
     // reference removal is authorized by the personal backup preview.
-    if (backup.referenceCatalog !== undefined) {
-      const references = mergeReferenceCatalogs(readJson<ReferenceCatalog>(ACCOUNT_DATA_STORAGE_KEYS.referenceCatalog, {}), backup.referenceCatalog);
+    if (backup.referenceCatalog !== undefined && request.ownerUid) {
+      const references = mergeReferenceCatalogs(readJson<ReferenceCatalog>(referenceCatalogStorageKey(request.ownerUid), {}), backup.referenceCatalog);
       assertReferenceCatalogFits(references);
       auxiliaryValues.referenceCatalog = references;
     }
@@ -194,7 +198,8 @@ export async function restoreInkboundBackup(request: BackupRestoreRequest): Prom
       if (request.mode === 'replace' || storage.getItem(AUXILIARY_ACCOUNT_KEYS[name]) === null) auxiliaryValues[name] = value;
     }
     for (const [name, value] of Object.entries(auxiliaryValues)) {
-      entries.push({ key: AUXILIARY_ACCOUNT_KEYS[name as AuxiliaryAccountKeyName], value: JSON.stringify(value) });
+      const key = name === 'referenceCatalog' && request.ownerUid ? referenceCatalogStorageKey(request.ownerUid) : AUXILIARY_ACCOUNT_KEYS[name as AuxiliaryAccountKeyName];
+      entries.push({ key, value: JSON.stringify(value) });
     }
     const theme = request.mode === 'replace' || storage.getItem(SYNC_STORAGE_KEYS.theme) === null
       ? backup.preferences.theme : currentPreferences.theme;

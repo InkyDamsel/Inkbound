@@ -35,7 +35,7 @@ import {
   type LocalDataChangedDetail,
 } from './cloudSyncEvents';
 import { shouldRemoteChangeReplacePending } from './syncConflictPolicy';
-import { SYNC_STORAGE_KEYS } from './storageKeys';
+import { SYNC_STORAGE_KEYS, referenceCatalogStorageKey } from './storageKeys';
 import { assertReferenceCatalogFits, mergeReferenceCatalogs } from '../collections/referenceCatalog';
 
 interface CloudAuxiliaryRecord {
@@ -83,6 +83,11 @@ function readLocalValue(key: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+function readScopedReferenceValue(key: string): unknown {
+  const raw = storage().getItem(key);
+  return raw === null ? undefined : mergeReferenceCatalogs(JSON.parse(raw));
 }
 
 function writeLocalValue(key: string, value: unknown, notify = false) {
@@ -155,6 +160,8 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
 
     if (!sync.user || !db) return undefined;
     const uid = sync.user.uid;
+    const referenceKey = referenceCatalogStorageKey(uid);
+    const runtimeKey = (name: AuxiliaryAccountKeyName, key: string) => name === 'referenceCatalog' ? referenceKey : key;
     let disposed = false;
     const restoreRevision = getBackupRestoreRevision();
     const isCurrent = () => !disposed && isCurrentBackupRestoreRevision(restoreRevision);
@@ -169,8 +176,11 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
       const pending = readPending(uid);
       const now = new Date().toISOString();
 
-      (Object.entries(AUXILIARY_ACCOUNT_KEYS) as Array<[AuxiliaryAccountKeyName, string]>).forEach(([name, key]) => {
-        const value = readLocalValue(key);
+      (Object.entries(AUXILIARY_ACCOUNT_KEYS) as Array<[AuxiliaryAccountKeyName, string]>).forEach(([name, logicalKey]) => {
+        const key = runtimeKey(name, logicalKey);
+        let value: unknown;
+        try { value = name === 'referenceCatalog' ? readScopedReferenceValue(key) : readLocalValue(key); }
+        catch (error) { console.warn('Unreadable reference catalog was preserved.', error); return; }
         if (value === undefined) return;
         const fingerprint = stable(value);
         if (fingerprints.current[name] === fingerprint) return;
@@ -278,6 +288,7 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
       cloudDocs?.docs.forEach((item) => {
         if (!(item.id in AUXILIARY_ACCOUNT_KEYS)) return;
         const name = item.id as AuxiliaryAccountKeyName;
+        if (name === 'referenceCatalog' && item.metadata.hasPendingWrites) return;
         canonicalCloudNames.add(name);
         cloudByName.set(name, item.data() as CloudAuxiliaryRecord);
       });
@@ -314,7 +325,8 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
       }
 
       const nextBaseline: BaselineState = { ...baseline };
-      (Object.entries(AUXILIARY_ACCOUNT_KEYS) as Array<[AuxiliaryAccountKeyName, string]>).forEach(([name, key]) => {
+      (Object.entries(AUXILIARY_ACCOUNT_KEYS) as Array<[AuxiliaryAccountKeyName, string]>).forEach(([name, logicalKey]) => {
+        const key = runtimeKey(name, logicalKey);
         const cloudRecord = cloudByName.get(name);
         const localValue = sameAccountLocalData ? readLocalValue(key) : undefined;
         const localFingerprint = localValue === undefined ? undefined : stable(localValue);
@@ -325,16 +337,17 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
           // This domain is an append-only content map, not a last-write-wins
           // preference. Local, pending and remote evidence all survive.
           try {
-          const remote = mergeReferenceCatalogs(cloudRecord?.data);
-          const merged = mergeReferenceCatalogs(localValue, localPending?.data, remote);
-          const remoteFingerprint = stable(remote);
-          const fingerprint = stable(merged);
-          if (cloudRecord) nextBaseline[name] = remoteFingerprint;
-          else delete nextBaseline[name];
-          if (localFingerprint !== fingerprint && (Object.keys(merged).length || localValue !== undefined)) writeLocalValue(key, merged, true);
-          fingerprints.current[name] = fingerprint;
-          if (fingerprint !== remoteFingerprint) pending[name] = { data: merged, clientUpdatedAt: now };
-          else if (cloudRecord) delete pending[name];
+            const scopedLocal = readScopedReferenceValue(key);
+            const remote = mergeReferenceCatalogs(cloudRecord?.data);
+            const merged = mergeReferenceCatalogs(scopedLocal, localPending?.data, remote);
+            const remoteFingerprint = stable(remote);
+            const fingerprint = stable(merged);
+            if (stable(scopedLocal) !== fingerprint && (Object.keys(merged).length || scopedLocal !== undefined)) writeLocalValue(key, merged, true);
+            if (cloudRecord) nextBaseline[name] = remoteFingerprint;
+            else delete nextBaseline[name];
+            fingerprints.current[name] = fingerprint;
+            if (fingerprint !== remoteFingerprint) pending[name] = { data: merged, clientUpdatedAt: now };
+            else if (cloudRecord) delete pending[name];
           } catch (error) { console.warn('Reference catalog hydration preserved existing data.', error); }
           return;
         }
@@ -403,9 +416,12 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
     void initialize().catch(() => {
       if (!isCurrent()) return;
       hydrated.current = true;
-      (Object.entries(AUXILIARY_ACCOUNT_KEYS) as Array<[AuxiliaryAccountKeyName, string]>).forEach(([name, key]) => {
-        const value = readLocalValue(key);
-        fingerprints.current[name] = value === undefined ? undefined : stable(value);
+      (Object.entries(AUXILIARY_ACCOUNT_KEYS) as Array<[AuxiliaryAccountKeyName, string]>).forEach(([name, logicalKey]) => {
+        const key = runtimeKey(name, logicalKey);
+        try {
+          const value = name === 'referenceCatalog' ? readScopedReferenceValue(key) : readLocalValue(key);
+          fingerprints.current[name] = value === undefined ? undefined : stable(value);
+        } catch (error) { console.warn('Unreadable reference catalog was preserved.', error); }
       });
     });
 
@@ -430,7 +446,7 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
           if (isCanonicalDoc && change.type !== 'removed') canonicalCloudNames.add(name);
           if (isCanonicalDoc && change.type === 'removed') canonicalCloudNames.delete(name);
 
-          const key = AUXILIARY_ACCOUNT_KEYS[name];
+          const key = runtimeKey(name, AUXILIARY_ACCOUNT_KEYS[name]);
           const localPending = pending[name];
 
           if (name === 'referenceCatalog') {
@@ -438,22 +454,22 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
             // durable server save. Missing documents never authorize removal.
             if (change.doc.metadata.hasPendingWrites) return;
             try {
-            const remote = mergeReferenceCatalogs(change.type === 'removed' ? undefined : (change.doc.data() as CloudAuxiliaryRecord).data);
-            const local = readLocalValue(key);
-            const merged = mergeReferenceCatalogs(local, localPending?.data, remote);
-            const fingerprint = stable(merged);
-            const remoteFingerprint = stable(remote);
-            baseline[name] = remoteFingerprint;
-            baselineChanged = true;
-            if (stable(local) !== fingerprint && (Object.keys(merged).length || local !== undefined)) writeLocalValue(key, merged, true);
-            fingerprints.current[name] = fingerprint;
-            if (fingerprint !== remoteFingerprint) {
-              pending[name] = { data: merged, clientUpdatedAt: new Date().toISOString() };
-              pendingChanged = true;
-            } else if (localPending) {
-              delete pending[name];
-              pendingChanged = true;
-            }
+              const remote = mergeReferenceCatalogs(change.type === 'removed' ? undefined : (change.doc.data() as CloudAuxiliaryRecord).data);
+              const local = readScopedReferenceValue(key);
+              const merged = mergeReferenceCatalogs(local, localPending?.data, remote);
+              const fingerprint = stable(merged);
+              const remoteFingerprint = stable(remote);
+              if (stable(local) !== fingerprint && (Object.keys(merged).length || local !== undefined)) writeLocalValue(key, merged, true);
+              baseline[name] = remoteFingerprint;
+              baselineChanged = true;
+              fingerprints.current[name] = fingerprint;
+              if (fingerprint !== remoteFingerprint) {
+                pending[name] = { data: merged, clientUpdatedAt: new Date().toISOString() };
+                pendingChanged = true;
+              } else if (localPending) {
+                delete pending[name];
+                pendingChanged = true;
+              }
             } catch (error) { console.warn('Reference catalog reconciliation preserved existing data.', error); }
             return;
           }
@@ -495,7 +511,7 @@ export const AuxiliaryAccountSyncBridge: React.FC = () => {
 
     const handleLocalDataChanged = (event: Event) => {
       const detail = (event as CustomEvent<LocalDataChangedDetail>).detail;
-      if (!detail?.keys?.some((key) => auxiliaryRuntimeKeys.has(key))) return;
+      if (!detail?.keys?.some((key) => key === referenceKey || auxiliaryRuntimeKeys.has(key))) return;
       captureAndFlush();
     };
 

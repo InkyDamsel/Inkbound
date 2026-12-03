@@ -20,6 +20,7 @@ export const DEVICE_STORAGE_KEYS = {
 
 export const ACCOUNT_DATA_STORAGE_KEYS = {
   collectionDefinitions: 'inkbound_collection_definitions',
+  // Logical sync domain. The actual runtime value is scoped to the authenticated UID.
   referenceCatalog: 'inkbound_reference_catalog_v1',
   customLibraryOrders: 'inkbound_custom_library_orders_v1',
   seriesOverrides: 'inkbound_series_overrides_v1',
@@ -48,6 +49,9 @@ export const LEGACY_SYNC_STORAGE_KEYS = {
   libraryCustomLists: 'inkbound_library_custom_lists',
   libraryCustomListMembers: 'inkbound_library_custom_list_members',
 } as const;
+
+export const REFERENCE_CATALOG_STORAGE_PREFIX = `${ACCOUNT_DATA_STORAGE_KEYS.referenceCatalog}_`;
+export const referenceCatalogStorageKey = (uid: string) => `${REFERENCE_CATALOG_STORAGE_PREFIX}${encodeURIComponent(uid)}`;
 
 export const syncPendingStateKey = (uid: string) => `inkbound_pending_sync_${uid}_v1`;
 // v3 intentionally invalidates only the cached comparison baseline. Pending

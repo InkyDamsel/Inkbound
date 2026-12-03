@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAccountSync } from '../context/AccountSyncContext';
 import { usePersistentState } from '../hooks/usePersistentState';
-import { ACCOUNT_DATA_STORAGE_KEYS } from '../features/sync/storageKeys';
+import { referenceCatalogStorageKey } from '../features/sync/storageKeys';
 import { mergeReferenceCatalogs, planReferenceCsv, referenceMatches, type ReferenceCatalog } from '../features/collections/referenceCatalog';
 import { readReferenceCatalog, referenceAccountReady, saveReferenceImport } from '../features/collections/referenceCatalogStorage';
 import type { CollectionDefinition } from '../features/collections/collectionDefinitions';
@@ -10,16 +10,27 @@ import { PaginationControls } from './PaginationControls';
 const PAGE_SIZE = 24;
 type Preview = Awaited<ReturnType<typeof planReferenceCsv>> & { uid: string; collectionId: string; fileName: string };
 
-export function ReferenceCatalogPanel({ collections, selectedCollectionId }: { collections: CollectionDefinition[]; selectedCollectionId: string | null }) {
+type Props = { collections: CollectionDefinition[]; selectedCollectionId: string | null };
+
+export function ReferenceCatalogPanel(props: Props) {
   const { user, isAuthReady } = useAccountSync();
-  const [stored] = usePersistentState<ReferenceCatalog>(ACCOUNT_DATA_STORAGE_KEYS.referenceCatalog, {});
+  if (!isAuthReady || !user || !referenceAccountReady(user.uid)) {
+    return <section className="inkbound-panel rounded-3xl p-5"><h2 className="font-serif text-xl font-bold">Reference Collections</h2><p className="mt-2 text-sm text-[var(--ink-muted)]">Sign in and let your account finish opening to access reference catalogs.</p></section>;
+  }
+  // A change of account remounts the catalog rather than retaining another
+  // account's hook state while storage hydration catches up.
+  return <ReferenceCatalogPanelContent key={user.uid} {...props} uid={user.uid} />;
+}
+
+function ReferenceCatalogPanelContent({ collections, selectedCollectionId, uid }: Props & { uid: string }) {
+  const [stored] = usePersistentState<ReferenceCatalog>(referenceCatalogStorageKey(uid), {});
   const [destination, setDestination] = useState(selectedCollectionId ?? '');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const ready = isAuthReady && referenceAccountReady(user?.uid);
+  const ready = referenceAccountReady(uid);
   const catalog = useMemo(() => {
     try { return mergeReferenceCatalogs(stored); } catch { return null; }
   }, [stored]);
@@ -37,28 +48,27 @@ export function ReferenceCatalogPanel({ collections, selectedCollectionId }: { c
   useEffect(() => {
     setDestination(selectedCollectionId ?? '');
     setQuery(''); setPage(1); setPreview(null); setMessage('');
-  }, [selectedCollectionId, user?.uid]);
+  }, [selectedCollectionId, uid]);
   const selected = choices.get(destination);
   const selectedEntries = useMemo(() => entries.filter(([, entry]) => entry.collectionId === destination), [entries, destination]);
   const filtered = useMemo(() => selectedEntries.filter(([, entry]) => referenceMatches(entry, query))
     .sort(([, a], [, b]) => a.title.localeCompare(b.title) || a.author.localeCompare(b.author)), [selectedEntries, query]);
   const safePage = Math.min(page, Math.max(1, Math.ceil(filtered.length / PAGE_SIZE)));
   const load = async (file: File) => {
-    if (!ready || !user || !selected?.available) return;
+    if (!ready || !selected?.available) return;
     const collectionId = destination;
-    const uid = user.uid;
     setBusy(true); setMessage(''); setPreview(null);
     try {
       const plan = await planReferenceCsv(await file.text(), { id: collectionId, name: selected.name });
       if (!referenceAccountReady(uid)) throw new Error('Account changed. Choose the file again.');
       // Read the current durable catalog; do not silently replace an unreadable value.
-      readReferenceCatalog();
+      readReferenceCatalog(uid);
       setPreview({ ...plan, collectionId, uid, fileName: file.name });
     } catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(false); }
   };
   const save = async () => {
-    if (!preview || preview.collectionId !== destination || preview.uid !== user?.uid) return;
+    if (!preview || preview.collectionId !== destination || preview.uid !== uid) return;
     setBusy(true); setMessage('');
     try {
       const added = await saveReferenceImport(preview.uid, preview.collectionId, preview.catalog);
@@ -88,7 +98,7 @@ export function ReferenceCatalogPanel({ collections, selectedCollectionId }: { c
               const file = event.target.files?.[0]; event.target.value = ''; if (file) void load(file);
             }} />
           </label>}
-          {preview && preview.collectionId === destination && preview.uid === user?.uid && <div className="space-y-2 rounded-xl border border-[var(--ink-border)] p-3">
+          {preview && preview.collectionId === destination && preview.uid === uid && <div className="space-y-2 rounded-xl border border-[var(--ink-border)] p-3">
             <p className="font-bold">{preview.fileName}</p>
             <p className="text-sm">{preview.rows} rows · {newCount} new references · {preview.repeated + Object.keys(preview.catalog).length - newCount} repeats · {preview.missingTitle} missing title</p>
             <p className="text-sm">Only catalog fields will be saved. No personal books, ratings, progress, or reading dates will be changed. Different works with a shared ISBN remain searchable.</p>

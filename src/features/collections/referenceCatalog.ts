@@ -47,11 +47,22 @@ export function mergeReferenceCatalogs(...sources: unknown[]): ReferenceCatalog 
     if (source === undefined) continue;
     validateReferenceCatalog(source);
     for (const [id, entry] of Object.entries(source)) {
-      // The first copy wins. Identical IDs are the same immutable catalog evidence.
-      if (!entries.has(id)) entries.set(id, entry);
+      const canonical = Object.fromEntries(Object.keys(entry).sort().map((key) => [key, entry[key as keyof ReferenceEntry]])) as unknown as ReferenceEntry;
+      const previous = entries.get(id);
+      if (previous) {
+        // An ID is derived from the immutable catalog facts, not the editable
+        // collection label. Conflicting facts are corruption, not a match.
+        const { collectionName: previousName, ...previousFacts } = previous;
+        const { collectionName: incomingName, ...incomingFacts } = canonical;
+        if (JSON.stringify(previousFacts) !== JSON.stringify(incomingFacts)) throw new Error('Conflicting reference identity. Existing data was preserved.');
+        // Collection definitions supply the live name. This deterministic
+        // fallback only matters when a definition is absent.
+        if (previousName <= incomingName) continue;
+      }
+      entries.set(id, canonical);
     }
   }
-  return Object.fromEntries([...entries].sort(([a], [b]) => a.localeCompare(b)));
+  return Object.fromEntries([...entries].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
 }
 
 /** Conservative budget for the existing auxiliary Firestore document (1 MiB hard limit).
@@ -75,7 +86,7 @@ async function referenceId(entry: ReferenceEntry): Promise<string> {
   // an omnibus may have multiple works with one physical ISBN. Different
   // formats, ISBNs, or other supplied catalog evidence remain separate.
   const { collectionName: _name, ...identity } = entry;
-  const canonical = Object.fromEntries(Object.entries(identity).sort(([a], [b]) => a.localeCompare(b)));
+  const canonical = Object.fromEntries(Object.keys(identity).sort().map((key) => [key, identity[key as keyof typeof identity]]));
   if (!globalThis.crypto?.subtle) throw new Error('Secure catalog identity is unavailable on this device.');
   const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(canonical)));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
