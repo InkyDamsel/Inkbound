@@ -1201,9 +1201,9 @@ assert.equal(canPersistDetectiveMembership({ ...verifiedWrite, verification: 're
 assert.equal(canPersistDetectiveMembership({ ...verifiedWrite, evidenceDisputed: true }), false);
 assert.equal(canPersistDetectiveMembership({ ...verifiedWrite, membershipClaims: undefined }), false);
 assert.equal(assessDetectiveClaims('Wellard Asylum', [...(membershipOnly.membershipClaims ?? []), ...(membershipOnly.membershipClaims ?? [])]).membershipVerified, false);
-const conflictingOrder = mergeDetectiveCandidates([membershipOnly, claimFixture('hardcover', 'Wellard Asylum', 2)])[0];
-assert.equal(assessDetectiveClaims('Wellard Asylum', conflictingOrder.membershipClaims).positionConflict, true);
-assert.equal(canPersistDetectiveMembership({ ...verifiedWrite, membershipClaims: conflictingOrder.membershipClaims }), false);
+const conflictingClaimOrder = mergeDetectiveCandidates([membershipOnly, claimFixture('hardcover', 'Wellard Asylum', 2)])[0];
+assert.equal(assessDetectiveClaims('Wellard Asylum', conflictingClaimOrder.membershipClaims).positionConflict, true);
+assert.equal(canPersistDetectiveMembership({ ...verifiedWrite, membershipClaims: conflictingClaimOrder.membershipClaims }), false);
 const conflictingSeries = mergeDetectiveCandidates([membershipOnly, claimFixture('hardcover', 'Different Series', 1)]);
 assert.equal(conflictingSeries.length, 2);
 assert.equal(assessDetectiveClaims('Wellard Asylum', conflictingSeries.flatMap((candidate) => candidate.membershipClaims ?? [])).membershipVerified, false);
