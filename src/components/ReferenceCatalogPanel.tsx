@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, FileSpreadsheet, FolderHeart, Loader2, Plus, ShieldCheck, Upload } from 'lucide-react';
+import { CheckCircle2, FileSpreadsheet, FolderHeart, Loader2, Pencil, Plus, ShieldCheck, Upload } from 'lucide-react';
 import { useAccountSync } from '../context/AccountSyncContext';
 import { usePersistentState } from '../hooks/usePersistentState';
 import { ACCOUNT_DATA_STORAGE_KEYS, referenceCatalogStorageKey } from '../features/sync/storageKeys';
-import { mergeReferenceCatalogs, planReferenceCsv, referenceCollectionChoices, referenceCoverUrl, referenceMatches, type ReferenceCatalog, type ReferenceCatalogView } from '../features/collections/referenceCatalog';
+import { mergeReferenceCatalogs, planReferenceCsv, referenceCollectionChoices, referenceCollectionSummaries, referenceCoverUrl, referenceMatches, type ReferenceCatalog, type ReferenceCatalogView } from '../features/collections/referenceCatalog';
 import { createReferenceDestination, readReferenceCatalog, referenceAccountReady, saveReferenceImport } from '../features/collections/referenceCatalogStorage';
 import type { CollectionDefinition } from '../features/collections/collectionDefinitions';
 import { PaginationControls } from './PaginationControls';
 import { BookCover } from './BookCover';
+import { ResponsiveGrid } from '../layout/responsive';
 import { ReferenceLibraryAction } from './ReferenceLibraryAction';
 import type { AddReferenceToLibrary } from '../features/collections/referenceToLibrary';
 import { findReferenceLibraryMatches, indexSearchLibrary } from '../features/library/searchLibraryPresence';
@@ -16,7 +17,7 @@ import type { UserBookRecord } from '../types';
 const PAGE_SIZE = 24;
 type Preview = Awaited<ReturnType<typeof planReferenceCsv>> & { uid: string; collectionId: string; fileName: string };
 
-type Props = { collections: CollectionDefinition[]; selectedCollectionId: string | null; mode: ReferenceCatalogView; books?: UserBookRecord[]; onViewBook?: (book: UserBookRecord) => void; onAddReferenceToLibrary?: AddReferenceToLibrary };
+type Props = { collections: CollectionDefinition[]; selectedCollectionId: string | null; mode: ReferenceCatalogView; books?: UserBookRecord[]; onViewBook?: (book: UserBookRecord) => void; onAddReferenceToLibrary?: AddReferenceToLibrary; onSelectReferenceCollection?: (id: string | null) => void; onEditCollection?: (collection: CollectionDefinition) => void };
 
 /** The import center reads the same saved definitions as Collections. Never
  * promote a presentation-only starter shelf into a persisted destination. */
@@ -35,7 +36,7 @@ export function ReferenceCatalogPanel(props: Props) {
   return <ReferenceCatalogPanelContent key={user.uid} {...props} uid={user.uid} />;
 }
 
-function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode, uid, books, onViewBook, onAddReferenceToLibrary }: Props & { uid: string }) {
+function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode, uid, books, onViewBook, onAddReferenceToLibrary, onSelectReferenceCollection, onEditCollection }: Props & { uid: string }) {
   const libraryIndex = useMemo(() => indexSearchLibrary(books ?? []), [books]);
   const [stored] = usePersistentState<ReferenceCatalog>(referenceCatalogStorageKey(uid), {});
   const [destination, setDestination] = useState(selectedCollectionId ?? '');
@@ -60,8 +61,9 @@ function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode,
     setDestination(selectedCollectionId ?? '');
     setQuery(''); setPage(1); setPreview(null); setMessage('');
   }, [selectedCollectionId, uid]);
-  const activeDestination = choices.has(destination) ? destination
-    : mode === 'browse' && choices.size === 1 ? [...choices.keys()][0] : '';
+  const requestedDestination = mode === 'browse' ? selectedCollectionId ?? '' : destination;
+  const activeDestination = choices.has(requestedDestination) ? requestedDestination : '';
+  const summaries = useMemo(() => mode === 'browse' && ready && catalog ? referenceCollectionSummaries(collections, catalog) : [], [collections, catalog, mode, ready]);
   const selected = choices.get(activeDestination);
   const selectedEntries = useMemo(() => entries.filter(([, entry]) => entry.collectionId === activeDestination), [entries, activeDestination]);
   const filtered = useMemo(() => selectedEntries.filter(([, entry]) => referenceMatches(entry, query))
@@ -107,12 +109,78 @@ function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode,
   const activePreview = preview?.collectionId === destination && preview.uid === uid ? preview : null;
   const newCount = activePreview ? Object.keys(activePreview.catalog).filter((id) => !catalog?.[id]).length : 0;
   const repeatCount = activePreview ? activePreview.repeated + Object.keys(activePreview.catalog).length - newCount : 0;
+  if (mode === 'browse') {
+    return (
+      <section className="space-y-4" aria-label="Reference Collections">
+        <header>
+          <p className="inkbound-kicker">Catalog only</p>
+          <h2 className="font-serif text-2xl font-bold text-[var(--ink-ivory)]">Reference Collections</h2>
+          <p className="mt-1 text-sm text-[var(--ink-muted)]">Browse other bookshelves without mixing them into your personal library.</p>
+        </header>
+        {!ready ? <p className="text-sm text-[var(--ink-muted)]">Sign in and let your account finish opening to access reference catalogs.</p>
+          : catalog === null ? <p role="alert" className="text-sm text-[var(--ink-muted)]">Saved reference catalog could not be read. Existing references are preserved.</p>
+          : summaries.length === 0 ? <p className="text-sm text-[var(--ink-muted)]">No reference catalogs yet. Open Import Center → Reference Catalog to import a CSV.</p>
+          : <>
+            <ResponsiveGrid minItemWidth={240} maxColumns={3} gap={16}>
+              {summaries.map((summary) => {
+                const definition = collections.find((collection) => collection.id === summary.id);
+                const isOpen = activeDestination === summary.id;
+                const banner = definition?.bannerUrl;
+                const image = banner || summary.coverUrl;
+                const accent = definition?.accent || 'from-[#76586a] to-[#382b40]';
+                return (
+                  <article key={summary.id} className={`inkbound-panel min-w-0 overflow-hidden rounded-3xl ${isOpen ? 'ring-1 ring-[#c5a059]/60' : ''}`}>
+                    <button type="button" aria-expanded={isOpen} aria-label={`Open reference collection ${summary.name}`} onClick={() => onSelectReferenceCollection?.(isOpen ? null : summary.id)} className={`relative block h-32 w-full overflow-hidden bg-gradient-to-br ${accent} text-left`}>
+                      {image ? <img src={image} alt="" loading="lazy" className={`absolute inset-0 h-full w-full object-cover ${banner ? '' : 'opacity-35'}`} /> : <FolderHeart className="absolute left-5 top-5 h-9 w-9 text-white/60" aria-hidden="true" />}
+                      <span className="absolute bottom-3 right-3 rounded-full bg-black/55 px-2 py-1 text-[10px] font-bold uppercase text-white">Catalog only</span>
+                    </button>
+                    <div className="p-5">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <h3 className="break-words font-serif text-xl font-bold text-[var(--ink-ivory)]">{summary.name}</h3>
+                          <p className="mt-1 text-xs text-[var(--ink-muted)]">{summary.count.toLocaleString()} {summary.count === 1 ? 'reference entry' : 'reference entries'}</p>
+                        </div>
+                        {definition && onEditCollection && <button type="button" onClick={() => onEditCollection(definition)} className="quiet-shelf-icon-button shrink-0" aria-label={`Edit collection ${summary.name}`}><Pencil className="h-4 w-4" /></button>}
+                      </div>
+                      <p className="mt-3 line-clamp-2 text-sm text-[var(--ink-muted)]">{definition?.description || 'A catalog of books kept separate from your personal library.'}</p>
+                      <button type="button" aria-expanded={isOpen} onClick={() => onSelectReferenceCollection?.(isOpen ? null : summary.id)} className="mt-4 inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-[var(--ink-border)] px-3 text-sm font-semibold text-[var(--ink-ivory)]">{isOpen ? 'Close Collection' : 'Open Collection'}</button>
+                    </div>
+                  </article>
+                );
+              })}
+            </ResponsiveGrid>
+            {selected && <section className="inkbound-panel space-y-4 rounded-3xl p-5 sm:p-7" aria-label={`Reference collection ${selected.name}`}>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0"><p className="inkbound-kicker">Open Reference Collection</p><h3 className="break-words font-serif text-2xl font-bold text-[var(--ink-ivory)]">{selected.name}</h3></div>
+                <button type="button" onClick={() => onSelectReferenceCollection?.(null)} className="quiet-shelf-secondary-action justify-center">Close</button>
+              </div>
+          <p className="text-sm font-semibold">{selectedEntries.length.toLocaleString()} catalog entries (not physical-copy counts)</p>
+          <input type="search" aria-label="Search reference catalog" placeholder="Search title, author or ISBN" className="inkbound-select min-h-11 w-full" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} />
+          {!filtered.length && <p className="text-sm text-[var(--ink-muted)]">No matching reference entries.</p>}
+          <div className="grid gap-2 sm:grid-cols-2">
+            {filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE).map(([id, entry]) => <article key={id} className="flex min-w-0 items-start gap-3 rounded-xl border border-[var(--ink-border)] p-3">
+              <BookCover work={entry} edition={{ format: entry.format, coverUrl: referenceCoverUrl(entry), coverGradient: 'from-[#5c3d62] via-[#35243f] to-[#171117]' }} size="sm" showFormatBadge={false} />
+              <div className="min-w-0 flex-1 break-words">
+                <h3 className="font-semibold">{entry.title}</h3><p className="text-sm text-[var(--ink-muted)]">{entry.author || 'Author not supplied'}</p>
+                <p className="mt-1 text-xs text-[var(--ink-muted)]">{entry.format ?? 'Format not supplied'}{entry.isbn ? ' · ISBN ' + entry.isbn : ''}</p>
+                {entry.series && <p className="text-xs">{entry.series}</p>}
+                <p className="mt-1 text-xs font-medium text-[#c5a059]">In reference catalog: {selected.name}</p>
+                {onAddReferenceToLibrary && onViewBook && <ReferenceLibraryAction uid={uid} entryId={id} entry={entry} matches={findReferenceLibraryMatches(libraryIndex, entry)} onAdd={onAddReferenceToLibrary} onView={onViewBook} />}
+              </div>
+            </article>)}
+          </div>
+          <PaginationControls page={safePage} totalItems={filtered.length} pageSize={PAGE_SIZE} onPageChange={setPage} itemLabel="references" />
+            </section>}
+          </>}
+      </section>
+    );
+  }
   return (
     <section className="inkbound-panel space-y-4 rounded-3xl p-5 sm:p-7">
-      <header><p className="inkbound-kicker">Catalog only</p><h2 className="font-serif text-2xl font-bold text-[var(--ink-ivory)]">{mode === 'import' ? 'Import Reference Catalog' : 'Reference Collections'}</h2>
-        <p className="mt-1 text-sm text-[var(--ink-muted)]">{mode === 'import' ? 'Choose any saved collection and import its catalog-only CSV. Personal books, smart rules, ownership, TBR and reading history stay unchanged.' : "Browse someone else's collection without adding to your personal library, TBR, ownership or reading history."}</p></header>
+      <header><p className="inkbound-kicker">Catalog only</p><h2 className="font-serif text-2xl font-bold text-[var(--ink-ivory)]">Import Reference Catalog</h2>
+        <p className="mt-1 text-sm text-[var(--ink-muted)]">Choose any saved collection and import its catalog-only CSV. Personal books, smart rules, ownership, TBR and reading history stay unchanged.</p></header>
       {!ready ? <p className="text-sm text-[var(--ink-muted)]">Sign in and let your account finish opening to access reference catalogs.</p> : catalog === null ? <p role="alert">Saved reference catalog could not be read. Import is blocked to preserve it.</p> : <>
-        {mode === 'browse' && choices.size === 0 ? <p className="text-sm text-[var(--ink-muted)]">No reference catalogs yet. Open Import Center → Reference Catalog to import a CSV.</p> : <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
           <label className="block min-w-0 flex-1 text-sm">Collection
             <select aria-label="Reference collection" className="inkbound-select mt-1 min-h-11 w-full" value={activeDestination} disabled={busy || creating}
               onChange={(event) => { setDestination(event.target.value); setPreview(null); setQuery(''); setPage(1); setMessage(''); }}>
@@ -121,7 +189,7 @@ function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode,
             </select>
           </label>
           {mode === 'import' && <button type="button" disabled={busy || creating} onClick={() => { setCreating(true); setCreateError(''); }} className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl border border-[var(--ink-border)] px-4 py-2 text-sm font-semibold text-[var(--ink-ivory)] disabled:opacity-50"><Plus className="h-4 w-4" aria-hidden="true" /> New Collection</button>}
-        </div>}
+        </div>
         {mode === 'import' && creating && <form className="space-y-4 rounded-2xl border border-[var(--ink-border)] bg-[var(--ink-surface-soft)] p-4 sm:p-6" onSubmit={(event) => { event.preventDefault(); void createDestination(); }}>
           <div className="flex items-center gap-2"><FolderHeart className="h-5 w-5 text-[#c5a059]" aria-hidden="true" /><h3 className="font-serif text-lg font-bold">New collection</h3></div>
           <p className="text-sm text-[var(--ink-muted)]">Create a manual collection for your reference catalog. You can customize it later in Collections.</p>
@@ -199,24 +267,7 @@ function ReferenceCatalogPanelContent({ collections, selectedCollectionId, mode,
             </div>}
           </div>}
           {message && <p role="status" className="rounded-xl border border-[var(--ink-border)] p-3 text-sm">{message}</p>}
-          {mode === 'browse' && <>
-          <p className="text-sm font-semibold">{selectedEntries.length.toLocaleString()} catalog entries (not physical-copy counts)</p>
-          <input type="search" aria-label="Search reference catalog" placeholder="Search title, author or ISBN" className="inkbound-select min-h-11 w-full" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} />
-          {!filtered.length && <p className="text-sm text-[var(--ink-muted)]">No matching reference entries.</p>}
-          <div className="grid gap-2 sm:grid-cols-2">
-            {filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE).map(([id, entry]) => <article key={id} className="flex min-w-0 items-start gap-3 rounded-xl border border-[var(--ink-border)] p-3">
-              <BookCover work={entry} edition={{ format: entry.format, coverUrl: referenceCoverUrl(entry), coverGradient: 'from-[#5c3d62] via-[#35243f] to-[#171117]' }} size="sm" showFormatBadge={false} />
-              <div className="min-w-0 flex-1 break-words">
-                <h3 className="font-semibold">{entry.title}</h3><p className="text-sm text-[var(--ink-muted)]">{entry.author || 'Author not supplied'}</p>
-                <p className="mt-1 text-xs text-[var(--ink-muted)]">{entry.format ?? 'Format not supplied'}{entry.isbn ? ' · ISBN ' + entry.isbn : ''}</p>
-                {entry.series && <p className="text-xs">{entry.series}</p>}
-                <p className="mt-1 text-xs font-medium text-[#c5a059]">In reference catalog: {selected.name}</p>
-                {onAddReferenceToLibrary && onViewBook && <ReferenceLibraryAction uid={uid} entryId={id} entry={entry} matches={findReferenceLibraryMatches(libraryIndex, entry)} onAdd={onAddReferenceToLibrary} onView={onViewBook} />}
-              </div>
-            </article>)}
-          </div>
-          <PaginationControls page={safePage} totalItems={filtered.length} pageSize={PAGE_SIZE} onPageChange={setPage} itemLabel="references" />
-          </>}
+
         </>}
       </>}
     </section>

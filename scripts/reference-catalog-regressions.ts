@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { appendNewCollection, createCollectionDefinition } from '../src/features/collections/collectionDefinitions';
 import { readFileSync } from 'node:fs';
 import { referenceCatalogStorageKey } from '../src/features/sync/storageKeys';
-import { assertReferenceCatalogFits, mergeReferenceCatalogs, planReferenceCsv, referenceCollectionChoices, referenceCoverUrl, referenceMatches, validateReferenceCatalog } from '../src/features/collections/referenceCatalog';
+import { assertReferenceCatalogFits, mergeReferenceCatalogs, planReferenceCsv, referenceCollectionChoices, referenceCollectionSummaries, referenceCoverUrl, referenceMatches, validateReferenceCatalog } from '../src/features/collections/referenceCatalog';
 
 async function run() {
   const original = createCollectionDefinition({ id: 'old', name: 'Existing', now: '2026-12-02T00:00:00Z' });
@@ -59,6 +59,15 @@ async function run() {
   assert.equal(referenceCollectionChoices(definitions, plan.catalog, 'browse').size, 1, 'Browse shows only populated reference catalogs');
   assert.equal(referenceCollectionChoices([], plan.catalog, 'browse').get(collection.id)?.available, false, 'Orphaned reference catalogs remain browseable');
   assert.equal(referenceCollectionChoices([], plan.catalog, 'import').size, 0, 'Missing definitions cannot authorize import');
+  const summaries = referenceCollectionSummaries(definitions, plan.catalog);
+  assert.equal(summaries.length, 1, 'Only populated reference cards are visible');
+  assert.equal(summaries[0].id, collection.id);
+  assert.equal(summaries[0].count, Object.keys(plan.catalog).length, 'Counts reflect references, not personal membership');
+  const orphan = referenceCollectionSummaries([], plan.catalog)[0];
+  assert.equal(orphan.available, false);
+  assert.equal(orphan.count, summaries[0].count);
+  assert.equal(referenceCollectionSummaries([{id:collection.id,name:'Renamed shelf'}], plan.catalog)[0].name, 'Renamed shelf');
+  assert.deepEqual(referenceCollectionSummaries(definitions, {}), []);
   assert.equal(JSON.stringify(definitions), definitionsBefore, 'Reference destinations do not mutate smart rules');
   const importCenter = readFileSync('src/components/ImportCenterScreen.tsx', 'utf8');
   const collectionsScreen = readFileSync('src/components/CollectionsScreen.tsx', 'utf8');
@@ -66,6 +75,15 @@ async function run() {
   assert.match(importCenter, /centerView === 'reference' \? <ReferenceCatalogImport \/>/);
   assert.match(collectionsScreen, /<ReferenceCatalogPanel[^>]*mode="browse"/);
   assert.match(referencePanel, /mode === 'import' && selected\.available/);
+  assert.ok(referencePanel.includes('referenceCollectionSummaries(collections, catalog)'));
+  assert.ok(referencePanel.includes('Open Collection'));
+  assert.ok(referencePanel.includes('Catalog only'));
+  assert.ok(referencePanel.includes('{selected && <section'));
+  assert.ok(!referencePanel.includes("choices.size === 1"));
+  assert.ok(referencePanel.includes('ReferenceLibraryAction'));
+  assert.ok(collectionsScreen.includes('selectedCollectionId={selectedReferenceCollectionId}'));
+  assert.ok(collectionsScreen.indexOf('</ResponsiveGrid>') < collectionsScreen.indexOf('<ReferenceCatalogPanel'));
+
   // The browser input must not show an empty native filename after parsing.
   assert.match(referencePanel, /type="file" accept="\.csv,text\/csv" className="hidden"/);
   assert.match(referencePanel, /!activePreview \? <div/);

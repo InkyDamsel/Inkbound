@@ -45,6 +45,27 @@ export function referenceCollectionChoices(
   }
   return new Map([...result].sort(([, a], [, b]) => a.name.localeCompare(b.name)));
 }
+/** Read-only tile summaries. Counts come from the catalog, never from personal
+ * membership or smart rules. Orphaned reference entries remain visible. */
+export function referenceCollectionSummaries(
+  definitions: readonly { id: string; name: string }[],
+  catalog: ReferenceCatalog,
+) {
+  const choices = referenceCollectionChoices(definitions, catalog, 'browse');
+  const counts = new Map<string, number>();
+  const covers = new Map<string, string>();
+  for (const entry of Object.values(catalog)) {
+    counts.set(entry.collectionId, (counts.get(entry.collectionId) ?? 0) + 1);
+    if (!covers.has(entry.collectionId)) {
+      const cover = referenceCoverUrl(entry);
+      if (cover) covers.set(entry.collectionId, cover);
+    }
+  }
+  return [...choices].map(([id, choice]) => ({
+    id, ...choice, count: counts.get(id) ?? 0, coverUrl: covers.get(id),
+  }));
+}
+
 const optionalText = ['isbn', 'series', 'publisher', 'publishedDate', 'tags'] as const;
 const allowedFields = new Set<string>(['collectionId', 'collectionName', 'title', 'author', 'format', 'pages', ...optionalText]);
 const formats = ['hardcover', 'paperback', 'ebook', 'audiobook'] as const;

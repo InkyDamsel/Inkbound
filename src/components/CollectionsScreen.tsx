@@ -113,6 +113,8 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
     COLLECTION_VIEW_STORAGE_KEY,
     null,
   );
+  // Reference browsing is ephemeral UI state, not personal shelf membership.
+  const [selectedReferenceCollectionId, setSelectedReferenceCollectionId] = useState<string | null>(null);
   const [collectionSortMode, setCollectionSortMode] = usePersistentState<CollectionSortMode>(
     COLLECTION_SORT_STORAGE_KEY,
     'az',
@@ -533,8 +535,6 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
         </div>
       </header>
 
-      <ReferenceCatalogPanel collections={visibleCollections} selectedCollectionId={selectedCollectionId} mode="browse" books={books} onViewBook={onSelectBook} onAddReferenceToLibrary={onAddReferenceToLibrary} />
-
       <ResponsiveGrid minItemWidth={240} maxColumns={3} gap={16}>
         {visibleCollections.map((collection) => {
           const collectionBooks = booksForCollection(collection, books);
@@ -547,6 +547,7 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
               <button
                 type="button"
                 onClick={() => {
+                  setSelectedReferenceCollectionId(null);
                   setSelectedCollectionId(collection.id);
                   setSelectedBookIds([]);
                   setSearchQuery('');
@@ -587,6 +588,10 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ books, onS
           );
         })}
       </ResponsiveGrid>
+
+      <ReferenceCatalogPanel collections={visibleCollections} selectedCollectionId={selectedReferenceCollectionId} mode="browse" books={books} onViewBook={onSelectBook} onAddReferenceToLibrary={onAddReferenceToLibrary}
+        onSelectReferenceCollection={(id) => { setSelectedReferenceCollectionId(id); if (id) setSelectedCollectionId(null); }}
+        onEditCollection={openEditCollection} />
 
       {selectedCollection && (
         <section className="inkbound-panel rounded-3xl p-5 sm:p-7">
