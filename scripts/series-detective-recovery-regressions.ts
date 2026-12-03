@@ -25,6 +25,8 @@ assert.ok(!distantPlan.targetPositions.includes(1000000000));
 import { planSeriesDiscoveryQueries, MAX_GAP_QUERY_TARGETS, FORWARD_QUERY_TARGETS } from '../src/features/series/seriesDetectiveQueryPlan';
 import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, detectiveCandidatePublishers, isDetectiveRosterNoise, isDetectiveSeriesTitleCandidate } from '../src/features/series/seriesDetectiveBranding';
 import { parseDetectiveOpenLibrarySeries } from '../src/features/series/seriesDetectiveOpenLibraryApi';
+import { assessDetectiveClaims, membershipClaim, canPersistDetectiveMembership, verifiedDetectiveWritePosition } from '../src/features/series/seriesDetectiveClaims';
+import type { DetectiveMergeCandidate } from '../src/features/series/seriesDetectiveMerge';
 import { mergeDetectiveCandidates } from '../src/features/series/seriesDetectiveMerge';
 import {
   buildSeriesDetectionQueries,
@@ -1114,7 +1116,7 @@ assert.deepEqual(parseDetectiveOpenLibrarySeries(['Will Trent, Book Three']), {
 assert.equal(comparableDetectiveTitle('Tending to the Rot (High Crest Chronicles 1)', 'High Crest Chronicles'), comparableDetectiveTitle('Tending to the Rot'));
 assert.notEqual(comparableDetectiveTitle('Tending to the Rot (High Crest Chronicles 1)', 'Grant County'), comparableDetectiveTitle('Tending to the Rot'));
 
-console.log('Inkbound Series Detective recovery regressions passed.');
+
 
 
 // An exact anchored series is not a custom alias. Keep true aliases and
@@ -1159,3 +1161,54 @@ assert.equal(isDetectiveSeriesTitleCandidate(rosterFixture('The Shining', 'Steph
 assert.equal(isDetectiveSeriesTitleCandidate(rosterFixture('The Shining', 'Someone Else'), 'The Shining', false), false);
 assert.equal(isDetectiveSeriesTitleCandidate({ ...rosterFixture('The Shining', 'Stephen King'), seriesName: 'Other Series' }, 'The Shining', true), false);
 assert.ok(planSeriesDiscoveryQueries({ seriesName: 'The Shining', author: 'Stephen King', knownPositions: [2] }).queries.includes('intitle:"The Shining" inauthor:"Stephen King"'));
+
+
+// Exercise the actual merge -> claim verification -> write eligibility chain.
+const claimFixture = (provider: DetectiveMergeCandidate['provider'], series?: string, order: number | null = null): DetectiveMergeCandidate => {
+  const edition: DetectiveMergeCandidate['edition'] = {
+    source: provider, externalEditionId: provider + ':sour', title: 'Sour',
+    authors: ['Ab Cynthe'], genres: [], publicationYear: 2025, format: 'hardcover',
+    specialFeatures: [],
+  };
+  return {
+    work: { key: provider + ':sour', title: 'Sour', authors: ['Ab Cynthe'], genres: [], editions: [edition] },
+    edition, provider, seriesName: series, seriesStructured: Boolean(series), position: order,
+    membershipClaims: membershipClaim(provider, edition.externalEditionId, series, order),
+  };
+};
+const membershipOnly = claimFixture('google-books', 'Wellard Asylum', 1);
+const existenceOnly = claimFixture('open-library');
+const existenceMerge = mergeDetectiveCandidates([membershipOnly, existenceOnly])[0];
+assert.equal(existenceMerge.providerSources?.length, 2);
+assert.equal(existenceMerge.membershipClaims?.length, 1);
+assert.equal(assessDetectiveClaims('Wellard Asylum', existenceMerge.membershipClaims).membershipVerified, false);
+assert.equal(canPersistDetectiveMembership({ seriesName: 'Wellard Asylum', position: 1, verification: 'verified', membershipClaims: existenceMerge.membershipClaims }), false);
+
+const matchingMembership = claimFixture('hardcover', 'Wellard Asylum');
+const membershipMerge = mergeDetectiveCandidates([membershipOnly, matchingMembership])[0];
+const membershipConfidence = assessDetectiveClaims('Wellard Asylum', membershipMerge.membershipClaims);
+assert.equal(membershipConfidence.membershipVerified, true);
+assert.equal(membershipConfidence.position, null);
+const unnumberedWrite = { seriesName: 'Wellard Asylum', position: 1, verification: 'verified' as const, membershipClaims: membershipMerge.membershipClaims };
+assert.equal(canPersistDetectiveMembership(unnumberedWrite), true);
+assert.equal(verifiedDetectiveWritePosition(unnumberedWrite), undefined);
+
+const agreeing = mergeDetectiveCandidates([membershipOnly, claimFixture('hardcover', 'Wellard Asylum', 1)])[0];
+const verifiedWrite = { ...unnumberedWrite, membershipClaims: agreeing.membershipClaims };
+assert.equal(verifiedDetectiveWritePosition(verifiedWrite), 1);
+assert.equal(verifiedDetectiveWritePosition({ ...verifiedWrite, position: 2 }), undefined);
+assert.equal(canPersistDetectiveMembership({ ...verifiedWrite, verification: 'review' }), false);
+assert.equal(canPersistDetectiveMembership({ ...verifiedWrite, evidenceDisputed: true }), false);
+assert.equal(canPersistDetectiveMembership({ ...verifiedWrite, membershipClaims: undefined }), false);
+assert.equal(assessDetectiveClaims('Wellard Asylum', [...(membershipOnly.membershipClaims ?? []), ...(membershipOnly.membershipClaims ?? [])]).membershipVerified, false);
+const conflictingOrder = mergeDetectiveCandidates([membershipOnly, claimFixture('hardcover', 'Wellard Asylum', 2)])[0];
+assert.equal(assessDetectiveClaims('Wellard Asylum', conflictingOrder.membershipClaims).positionConflict, true);
+assert.equal(canPersistDetectiveMembership({ ...verifiedWrite, membershipClaims: conflictingOrder.membershipClaims }), false);
+const conflictingSeries = mergeDetectiveCandidates([membershipOnly, claimFixture('hardcover', 'Different Series', 1)]);
+assert.equal(conflictingSeries.length, 2);
+assert.equal(assessDetectiveClaims('Wellard Asylum', conflictingSeries.flatMap((candidate) => candidate.membershipClaims ?? [])).membershipVerified, false);
+// Scraped or title-inferred hints do not create raw API membership assertions.
+const scrapedHint = { ...membershipOnly, membershipClaims: [] };
+assert.equal(assessDetectiveClaims('Wellard Asylum', mergeDetectiveCandidates([scrapedHint, matchingMembership])[0].membershipClaims).membershipVerified, false);
+
+console.log('Inkbound Series Detective recovery regressions passed.');

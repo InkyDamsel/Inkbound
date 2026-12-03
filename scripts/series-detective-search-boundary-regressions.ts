@@ -136,3 +136,6 @@ assert.match(
   /weakBibliographicSeriesMatch && !exactAuthor/,
   'Weak bibliographic series evidence must never override an author mismatch.',
 );
+
+assert.match(appSource, /!canPersistDetectiveMembership\(candidate\)/, 'Detective save must recheck membership-specific corroboration.');
+assert.match(appSource, /verifiedDetectiveWritePosition\(candidate\)/, 'Detective save must not persist single-source numbers.');

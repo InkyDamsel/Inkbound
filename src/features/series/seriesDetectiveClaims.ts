@@ -15,11 +15,15 @@ export const membershipClaim = (provider: SeriesDetectiveSource, recordId: strin
     : [];
 
 export const assessDetectiveClaims = (seriesName: string, claims: readonly DetectiveMembershipClaim[] = [], disputed = false) => {
-  const matching = claims.filter((claim) => detectiveSeriesNamesCompatible(claim.seriesName, seriesName));
-  const conflicting = disputed || claims.some((claim) => !detectiveSeriesNamesCompatible(claim.seriesName, seriesName));
+  const valid = Array.isArray(claims) ? claims.filter((claim) => claim &&
+    ['google-books', 'open-library', 'hardcover', 'penguin-random-house'].includes(claim.provider)
+    && typeof claim.recordId === 'string' && claim.recordId.trim()
+    && typeof claim.seriesName === 'string' && claim.seriesName.trim()) : [];
+  const matching = valid.filter((claim) => detectiveSeriesNamesCompatible(claim.seriesName, seriesName));
+  const conflicting = disputed || !Array.isArray(claims) || valid.length !== claims.length || valid.some((claim) => !detectiveSeriesNamesCompatible(claim.seriesName, seriesName));
   const membershipProviders = new Set(matching.map((claim) => claim.provider));
   const membershipVerified = !conflicting && membershipProviders.size >= 2;
-  const numbers = matching.filter((claim) => claim.position !== null && Number.isFinite(claim.position) && claim.position >= 0);
+  const numbers = matching.filter((claim) => typeof claim.position === 'number' && Number.isFinite(claim.position) && claim.position >= 0);
   const positions = new Set(numbers.map((claim) => claim.position));
   const positionVerified = membershipVerified && positions.size === 1 && new Set(numbers.map((claim) => claim.provider)).size >= 2;
   return { membershipVerified, position: positionVerified ? numbers[0].position : null, conflicting, positionConflict: positions.size > 1 };
@@ -33,9 +37,11 @@ export interface DetectiveWriteEvidence {
   evidenceDisputed?: boolean;
 }
 
-export const canPersistDetectiveMembership = (candidate: DetectiveWriteEvidence): boolean =>
-  candidate.verification === 'verified'
-  && assessDetectiveClaims(candidate.seriesName, candidate.membershipClaims, candidate.evidenceDisputed).membershipVerified;
+export const canPersistDetectiveMembership = (candidate: DetectiveWriteEvidence): boolean => {
+  if (candidate?.verification !== 'verified' || typeof candidate.seriesName !== 'string' || !candidate.seriesName.trim()) return false;
+  const evidence = assessDetectiveClaims(candidate.seriesName, candidate.membershipClaims, candidate.evidenceDisputed);
+  return evidence.membershipVerified && !evidence.positionConflict;
+};
 
 export const verifiedDetectiveWritePosition = (candidate: DetectiveWriteEvidence): number | undefined => {
   if (!canPersistDetectiveMembership(candidate)) return undefined;
