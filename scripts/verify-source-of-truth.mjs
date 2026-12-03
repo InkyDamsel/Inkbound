@@ -347,8 +347,14 @@ const addBookModalSource = read('src/components/AddBookModal.tsx');
 if (!/import\s*\{[\s\S]*?\bsearchGoogleBooks\b[\s\S]*?\}\s*from\s*['"]\.\.\/features\/book-search\/data\/googleBooksApi['"]/.test(addBookModalSource)) {
   violations.push('AddBookModal.tsx: clean Build 28 must keep the proven Build 27 general Search boundary');
 }
-if (!addBookModalSource.includes('const response = await searchGoogleBooks(trimmedQuery);')) {
-  violations.push('AddBookModal.tsx: normal Search must keep the proven Build 27 search call');
+// Discovery explicitly opts into cross-provider ranking, while scanner callers
+// keep the existing canonical catalog lookup behavior.
+if (!addBookModalSource.includes('const response = await searchGoogleBooks(trimmedQuery, undefined, { discovery: true });')) {
+  violations.push('AddBookModal.tsx: normal Search must use the canonical catalog search in discovery mode');
+}
+const discoveryCatalogSource = read('src/features/book-search/data/googleBooksApi.ts');
+if (!discoveryCatalogSource.includes('if (options.discovery)') || !discoveryCatalogSource.includes('rankDiscoveryGroups(trimmed, [google.groups, openLibrary.groups, hardcover.groups, prh.groups, trusted.groups])')) {
+  violations.push('googleBooksApi.ts: discovery must rank all canonical provider results through the shared search pipeline');
 }
 if (!addBookModalSource.includes("type AddBookTab = 'search' | 'scan' | 'manual';")) {
   violations.push('AddBookModal.tsx: Build 28 scanner must remain additive to the proven Search UI');
