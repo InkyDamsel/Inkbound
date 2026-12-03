@@ -86,7 +86,11 @@ async function run() {
   const collectionsScreen = readFileSync('src/components/CollectionsScreen.tsx', 'utf8');
   const referencePanel = readFileSync('src/components/ReferenceCatalogPanel.tsx', 'utf8');
   assert.match(importCenter, /centerView === 'reference' \? <ReferenceCatalogImport \/>/);
-  assert.match(collectionsScreen, /<ReferenceCatalogPanel[^>]*mode="browse"/);
+  // JSX prop expressions can contain =>. Match through the self-closing tag,
+  // not the first > character inside an expression.
+  const browsePanel = collectionsScreen.match(/<ReferenceCatalogPanel\b[\s\S]*?\/>/)?.[0];
+  assert.ok(browsePanel, 'Collections must render the reference catalog panel');
+  assert.match(browsePanel, /\bmode="browse"/, 'Collections must use browse mode');
   assert.match(referencePanel, /mode === 'import' && selected\.available/);
   assert.ok(referencePanel.includes('referenceCollectionSummaries(collections, catalog)'));
   assert.ok(referencePanel.includes('Open Collection'));
