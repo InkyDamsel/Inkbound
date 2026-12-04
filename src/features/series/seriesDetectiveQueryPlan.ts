@@ -118,3 +118,19 @@ export const mapWithConcurrency = async <T, R>(
   await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, lane));
   return results;
 };
+
+/** First-pass search: series, author and at most one owned anchor. Position
+ * probes are intentionally omitted from the latency-sensitive default path. */
+export const MAX_QUICK_GOOGLE_QUERIES = 4;
+export const planQuickDetectiveQueries = (input: SeriesQueryPlanInput): string[] => {
+  const series = input.seriesName.replace(/"/g, '').trim();
+  const author = input.author.replace(/"/g, '').trim();
+  const anchor = input.anchorTitles?.find((title) => title.trim())?.replace(/"/g, '').trim();
+  if (!series) return [];
+  return [...new Set([
+    author ? `"${series}" ${author}` : '',
+    `"${series}"`,
+    anchor ? `intitle:"${anchor}"${author ? ` inauthor:"${author}"` : ''}` : '',
+    author ? `intitle:"${series}" inauthor:"${author}"` : '',
+  ].filter(Boolean))].slice(0, MAX_QUICK_GOOGLE_QUERIES);
+};

@@ -62,11 +62,12 @@ export async function searchSeriesDetectivePenguinRandomHouse(
 
 /** Reuse the existing server author endpoint; a successful empty bibliography
  * is not proof of absence. Fall back to the existing work search. */
-export async function searchDetectivePrhAuthor(author: string): Promise<SeriesDetectiveCatalogResponse> {
+export async function searchDetectivePrhAuthor(author: string, signal?: AbortSignal): Promise<SeriesDetectiveCatalogResponse> {
   const trimmed = author.trim();
   if (!trimmed) return { groups: [], totalItems: 0, providerStatus: 'ok' };
   const bibliography = await searchSeriesDetectivePenguinRandomHouse(trimmed, false, { authorBibliography: true });
   if (bibliography.groups.length && bibliography.providerStatus === 'ok') return bibliography;
+  if (signal?.aborted) return bibliography;
   const fallback = await searchSeriesDetectivePenguinRandomHouse(trimmed);
   const groups = [...bibliography.groups, ...fallback.groups];
   return {

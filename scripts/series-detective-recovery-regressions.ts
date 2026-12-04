@@ -22,7 +22,7 @@ assert.deepEqual(distantPlan.targetPositions.slice(0, MAX_GAP_QUERY_TARGETS), [1
 assert.equal(distantPlan.targetPositions.length, MAX_GAP_QUERY_TARGETS + FORWARD_QUERY_TARGETS);
 assert.ok(!distantPlan.targetPositions.includes(1000000000));
 
-import { planSeriesDiscoveryQueries, MAX_GAP_QUERY_TARGETS, FORWARD_QUERY_TARGETS } from '../src/features/series/seriesDetectiveQueryPlan';
+import { planQuickDetectiveQueries, MAX_QUICK_GOOGLE_QUERIES, planSeriesDiscoveryQueries, MAX_GAP_QUERY_TARGETS, FORWARD_QUERY_TARGETS } from '../src/features/series/seriesDetectiveQueryPlan';
 import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, detectiveCandidatePublishers, isDetectiveRosterNoise, isDetectiveSeriesTitleCandidate } from '../src/features/series/seriesDetectiveBranding';
 import { mapDetectiveOpenLibraryCandidate, parseDetectiveOpenLibrarySeries } from '../src/features/series/seriesDetectiveOpenLibraryApi';
 import { detectiveIsbnIdentity, detectiveEditionIsbns, detectiveKnownAuthorsCompatible, selectDetectiveExplicitSeries, detectiveTitleSeriesHints } from '../src/features/series/seriesDetectiveEvidence';
@@ -1432,4 +1432,32 @@ const directAnchorWins = assembleDetectiveCandidates('Fixture Saga', 'A. Reader'
 ], [pipelineOwned]).candidates;
 assert.equal(directAnchorWins.some((candidate) => candidate.work.title === 'Sibling Novel'), false);
 
-console.log('Inkbound Series Detective recovery regressions passed.');
+// The default request plan is bounded independently of the length of a series.
+const quickPlan = planQuickDetectiveQueries({ seriesName: 'Fixture Saga', author: 'A. Reader', knownPositions: [1000000000], anchorTitles: ['Anchor Novel', 'Other Novel'] });
+assert.equal(quickPlan.length, MAX_QUICK_GOOGLE_QUERIES);
+assert.ok(quickPlan.includes('intitle:"Anchor Novel" inauthor:"A. Reader"'));
+assert.equal(quickPlan.some((query) => /book 1000000000|Other Novel/.test(query)), false);
+assert.deepEqual(planQuickDetectiveQueries({ seriesName: '', author: '', knownPositions: [] }), []);
+import { createDetectiveRequestScope } from '../src/features/series/seriesDetectiveRequestScope';
+async function verifyDetectiveRequestBudget() {
+  const scope = createDetectiveRequestScope(undefined, 10);
+  try {
+    const completed = scope.run(async () => ['usable record'], () => ['fallback']);
+    const stalled = scope.run<string[]>(() => new Promise(() => {}), (reason) => [reason]);
+    const [good, bad] = await Promise.all([completed, stalled]);
+    assert.deepEqual(good, ['usable record']);
+    assert.deepEqual(bad, ['timed-out']);
+    let started = false;
+    assert.equal(await scope.run(async () => { started = true; return 'unexpected'; }, (reason) => reason), 'timed-out');
+    assert.equal(started, false);
+  } finally { scope.dispose(); }
+  const parent = new AbortController();
+  const cancelled = createDetectiveRequestScope(parent.signal);
+  try {
+    const pending = cancelled.run<string>(() => new Promise(() => {}), (reason) => reason);
+    parent.abort();
+    assert.equal(await pending, 'cancelled');
+    assert.equal(cancelled.signal.aborted, true);
+  } finally { cancelled.dispose(); }
+}
+void verifyDetectiveRequestBudget().then(() => console.log('Inkbound Series Detective recovery regressions passed.')).catch((error) => { console.error(error); process.exitCode = 1; });

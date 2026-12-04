@@ -361,10 +361,12 @@ export async function searchDetectiveOpenLibraryContext(
   signal?: AbortSignal,
   allowOtherAuthors = false,
   onFailure?: (error: unknown) => void,
+  quick = false,
 ): Promise<DetectiveOpenLibraryContextCandidate[]> {
   const params = new URLSearchParams({ q: allowOtherAuthors ? seriesName : `${seriesName} ${author}`.trim() });
   try {
-    const works = await hydrateWorksFromEditionDetails(await fetchOpenLibrary(params, signal), 12, signal);
+    const raw = await fetchOpenLibrary(params, signal);
+    const works = quick ? raw : await hydrateWorksFromEditionDetails(raw, 12, signal);
     const wantedAuthor = canonicalDetectiveAuthor(author);
 
     return works.flatMap((work) => {
@@ -434,6 +436,7 @@ export async function searchDetectiveOpenLibrarySeries(
   author?: string,
   signal?: AbortSignal,
   onFailure?: (error: unknown) => void,
+  quick = false,
 ): Promise<DetectiveOpenLibraryCandidate[]> {
   const escapedSeries = seriesName.replace(/"/g, '').trim();
   const queries = [
@@ -441,10 +444,10 @@ export async function searchDetectiveOpenLibrarySeries(
     new URLSearchParams({ q: `${escapedSeries} ${author ?? ''}`.trim() }),
   ];
 
-  const results = await Promise.all(queries.map(async (params) => {
+  const results = await Promise.all((quick ? queries.slice(0, 1) : queries).map(async (params) => {
     try {
       const works = await fetchOpenLibrary(params, signal);
-      return hydrateWorksFromEditionDetails(works, 12, signal);
+      return quick ? works : hydrateWorksFromEditionDetails(works, 12, signal);
     } catch (error) {
       if (signal?.aborted) throw error;
       console.warn('Series Detective Open Library query failed.', error);
@@ -467,6 +470,7 @@ export async function searchDetectiveOpenLibraryAuthor(
   author: string,
   signal?: AbortSignal,
   onFailure?: (error: unknown) => void,
+  quick = false,
 ): Promise<DetectiveOpenLibraryCandidate[]> {
   const trimmed = author.trim();
   if (!trimmed) return [];
@@ -474,12 +478,12 @@ export async function searchDetectiveOpenLibraryAuthor(
   const params = new URLSearchParams({ author: trimmed });
   try {
     const works: OpenLibraryWork[] = [];
-    for (let page = 1; page <= 4; page += 1) {
+    for (let page = 1; page <= (quick ? 1 : 4); page += 1) {
       const pageWorks = await fetchOpenLibrary(new URLSearchParams(params), signal, page);
       works.push(...pageWorks);
       if (pageWorks.length < 100) break;
     }
-    const hydrated = await hydrateWorksFromEditionDetails(works, 20, signal);
+    const hydrated = quick ? works : await hydrateWorksFromEditionDetails(works, 20, signal);
     return flattenCandidates(hydrated, undefined, author);
   } catch (error) {
     if (signal?.aborted) throw error;

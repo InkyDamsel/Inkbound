@@ -13,6 +13,7 @@ const detectiveFiles = [
   'src/features/series/seriesDetectivePenguinRandomHouseApi.ts',
   'src/features/series/seriesDetectiveMerge.ts',
   'src/features/series/seriesDetectiveDiscovery.ts',
+  'src/features/series/seriesDetectiveRequestScope.ts',
   'src/features/series/seriesDetectiveClaims.ts',
   'src/features/series/seriesDetectiveToLibrary.ts',
 ];

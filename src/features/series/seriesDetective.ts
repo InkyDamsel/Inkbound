@@ -1,5 +1,5 @@
 import type { Format, UserBookRecord } from '../../types';
-import type { SeriesDetectiveEdition, SeriesDetectiveWorkGroup } from './seriesDetectiveCatalogTypes';
+import type { SeriesDetectiveEdition, SeriesDetectiveWorkGroup, SeriesDetectiveCatalogResponse } from './seriesDetectiveCatalogTypes';
 import { searchSeriesDetectiveHardcover } from './seriesDetectiveHardcoverApi';
 import { searchSeriesDetectivePenguinRandomHouse, searchDetectivePrhAuthor } from './seriesDetectivePenguinRandomHouseApi';
 import { resolveEffectiveSeriesMetadata } from './seriesLibrary';
@@ -42,7 +42,8 @@ import {
   type DetectiveMergeCandidate,
 } from './seriesDetectiveMerge';
 import { assessDetectiveClaims, membershipClaim, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
-import { mapWithConcurrency, planSeriesDiscoveryQueries } from './seriesDetectiveQueryPlan';
+import { mapWithConcurrency, planQuickDetectiveQueries } from './seriesDetectiveQueryPlan';
+import { createDetectiveRequestScope, type DetectiveRequestFailure } from './seriesDetectiveRequestScope';
 import { hasExplicitDetectiveSeriesBrand } from './seriesDetectiveBranding';
 import { assembleDetectiveCandidates, classifySeriesCandidates } from './seriesDetectiveDiscovery';
 export { classifySeriesCandidates, findLibraryBookForCandidate } from './seriesDetectiveDiscovery';
@@ -780,14 +781,10 @@ export async function findMissingSeriesBooks(
     return scopedSeriesBookIds.has(book.id)
       || Boolean(resolved && detectiveSeriesNamesCompatible(resolved.name, seriesName));
   });
-  const knownPositions = seriesBooks.flatMap((book) => {
-    const resolved = resolveEffectiveSeriesMetadata(book, overrides);
-    return typeof resolved?.position === 'number' && Number.isFinite(resolved.position)
-      ? [resolved.position]
-      : [];
+  const queries = planQuickDetectiveQueries({
+    seriesName, author, knownPositions: [], anchorTitles: seriesBooks.map((book) => book.work.title),
   });
-  const { queries, targetPositions } = planSeriesDiscoveryQueries({ seriesName, author, knownPositions, anchorTitles: seriesBooks.map((book) => book.work.title) });
-
+  const scope = createDetectiveRequestScope(signal);
   // Discovery does not yet carry reliable availability/completeness signals
   // from every provider. Until it does, do not reuse a roster that may have
   // silently omitted Google Books or Open Library results.
@@ -796,52 +793,43 @@ export async function findMissingSeriesBooks(
   const openLibraryFailures: unknown[] = [];
   const recordOpenLibraryFailure = (error: unknown) => { openLibraryFailures.push(error); };
   const discoverCandidates = async (): Promise<SeriesDetectiveCandidate[]> => {
+    const googleFallback = (reason: DetectiveRequestFailure): DetectiveGoogleCatalog => {
+      googleFailures.push(reason);
+      return { items: [], seriesTitlesById: {}, providerStatus: reason === 'timed-out' ? 'timed-out' : 'unavailable', providerErrorCode: reason };
+    };
+    const olFallback = (reason: DetectiveRequestFailure): [] => {
+      openLibraryFailures.push(reason);
+      return [];
+    };
+    const catalogFallback = (reason: DetectiveRequestFailure): SeriesDetectiveCatalogResponse => ({
+      groups: [], totalItems: 0, providerStatus: reason === 'timed-out' ? 'timed-out' : 'unavailable', providerErrorCode: reason,
+    });
     const [
-      queryCatalogs,
-      googleAuthorCatalogs,
-      openLibrarySeriesCandidates,
-      openLibraryAuthorCandidates,
-      openLibraryContextCandidates,
-      openLibraryCrossAuthorContext,
-      hardcoverSeriesAndAuthor,
-      hardcoverSeriesOnly,
-      hardcoverAuthor,
-      prhSeriesAndAuthor,
-      prhSeriesOnly,
-      prhAuthor,
+      queryCatalogs, googleAuthorCatalog,
+      openLibrarySeriesCandidates, openLibraryAuthorCandidates, openLibraryCrossAuthorContext,
+      hardcoverSeriesAndAuthor, hardcoverAuthor,
+      prhSeriesAndAuthor, prhAuthor,
     ] = await Promise.all([
-      // Bounded fan-out: the planner may emit ~25 queries, and firing them all
-      // at once alongside the other providers trips Google Books rate limits.
-      mapWithConcurrency(queries, 4, (query) => safeDetectiveSearch(query, signal, (error) => googleFailures.push(error))),
-      collectGoogleAuthorCatalogs(author, signal, (error) => googleFailures.push(error)),
-      searchDetectiveOpenLibrarySeries(seriesName, author, signal, recordOpenLibraryFailure),
-      searchDetectiveOpenLibraryAuthor(author, signal, recordOpenLibraryFailure),
-      searchDetectiveOpenLibraryContext(seriesName, author, signal, false, recordOpenLibraryFailure),
-      searchDetectiveOpenLibraryContext(seriesName, author, signal, true, recordOpenLibraryFailure),
-      // Only the series + author query may expand Hardcover's structured
-      // series ID. A bare series name can collide across unrelated authors.
-      searchSeriesDetectiveHardcover(
-        `${seriesName} ${author}`,
-        true,
-        {
-          seriesName,
-          anchorTitles: seriesBooks.map((book) => book.work.title),
-          anchorAuthor: author,
-        },
-      ),
-      searchSeriesDetectiveHardcover(seriesName),
-      searchSeriesDetectiveHardcover(author),
-      searchSeriesDetectivePenguinRandomHouse(
-        `${seriesName} ${author}`,
-        true,
-        {
-          seriesName,
-          anchorTitles: seriesBooks.map((book) => book.work.title),
-        },
-      ),
-      searchSeriesDetectivePenguinRandomHouse(seriesName),
-      searchDetectivePrhAuthor(author),
+      mapWithConcurrency(queries, 2, (query) =>
+        scope.run((requestSignal) => safeDetectiveSearch(query, requestSignal, (error) => googleFailures.push(error)), googleFallback)),
+      // A single author page is supplemental, not an unbounded bibliography.
+      author.trim() ? scope.run((requestSignal) => safeDetectiveSearch(
+        `inauthor:"${author.replace(/"/g, '')}"`, requestSignal, (error) => googleFailures.push(error)), googleFallback)
+        : Promise.resolve<DetectiveGoogleCatalog>({ items: [], seriesTitlesById: {} }),
+      scope.run((requestSignal) => searchDetectiveOpenLibrarySeries(seriesName, author, requestSignal, recordOpenLibraryFailure, true), olFallback),
+      scope.run((requestSignal) => searchDetectiveOpenLibraryAuthor(author, requestSignal, recordOpenLibraryFailure, true), olFallback),
+      scope.run((requestSignal) => searchDetectiveOpenLibraryContext(seriesName, author, requestSignal, true, recordOpenLibraryFailure, true), olFallback),
+      scope.run(() => searchSeriesDetectiveHardcover(`${seriesName} ${author}`, true, {
+        seriesName, anchorTitles: seriesBooks.map((book) => book.work.title), anchorAuthor: author,
+      }), catalogFallback),
+      scope.run(() => searchSeriesDetectiveHardcover(author), catalogFallback),
+      scope.run(() => searchSeriesDetectivePenguinRandomHouse(`${seriesName} ${author}`, true, {
+        seriesName, anchorTitles: seriesBooks.map((book) => book.work.title),
+      }), catalogFallback),
+      scope.run((requestSignal) => searchDetectivePrhAuthor(author, requestSignal), catalogFallback),
     ]);
+    if (signal?.aborted) throw new DOMException('Series Detective search aborted.', 'AbortError');
+    const googleAuthorCatalogs = [googleAuthorCatalog];
     const retrievedAt = new Date().toISOString();
     const summarizeProvider = (
       provider: SeriesDetectiveProviderReport['provider'],
@@ -850,23 +838,23 @@ export async function findMissingSeriesBooks(
       const failed = results.filter((result) => result.providerStatus !== 'ok');
       providerReports.push({
         provider,
-        status: failed.length ? (results.every((result) => result.providerStatus === 'unavailable' || result.providerStatus === 'rate-limited' || result.providerStatus === 'timed-out') ? 'unavailable' : 'partial') : 'ok',
+        status: failed.length ? (results.every((result) => result.providerStatus === 'timed-out') ? 'timed-out' : results.every((result) => result.providerStatus === 'unavailable' || result.providerStatus === 'rate-limited' || result.providerStatus === 'timed-out') ? 'unavailable' : 'partial') : 'ok',
         errorCode: failed.map((result) => result.providerErrorCode).find(Boolean),
         retrievedAt,
       });
     };
-    summarizeProvider('hardcover', [hardcoverSeriesAndAuthor, hardcoverSeriesOnly, hardcoverAuthor]);
-    summarizeProvider('penguin-random-house', [prhSeriesAndAuthor, prhSeriesOnly, prhAuthor]);
+    summarizeProvider('hardcover', [hardcoverSeriesAndAuthor, hardcoverAuthor]);
+    summarizeProvider('penguin-random-house', [prhSeriesAndAuthor, prhAuthor]);
     // Google and Open Library currently swallow some individual lookup errors.
     // Never advertise them as healthy until all failure paths are instrumented.
     providerReports.push({
       provider: 'google-books',
       status: googleFailures.length >= queries.length + (author.trim() ? 1 : 0)
         && ![...queryCatalogs, ...googleAuthorCatalogs].some((catalog) => catalog.items.length) ? 'unavailable' : 'partial',
-      errorCode: googleFailures.length ? 'query-failed' : 'pagination-not-verified',
+      errorCode: googleFailures.includes('timed-out') ? 'deadline-reached' : googleFailures.length ? 'query-failed' : 'bounded-first-pass',
       retrievedAt,
     });
-    providerReports.push({ provider: 'open-library', status: 'partial', errorCode: openLibraryFailures.length ? 'query-failed' : 'pagination-not-verified', retrievedAt });
+    providerReports.push({ provider: 'open-library', status: openLibraryFailures.length >= 3 && !openLibrarySeriesCandidates.length && !openLibraryAuthorCandidates.length && !openLibraryCrossAuthorContext.length ? 'unavailable' : 'partial', errorCode: openLibraryFailures.includes('timed-out') ? 'deadline-reached' : openLibraryFailures.length ? 'query-failed' : 'bounded-first-pass', retrievedAt });
     const catalogs = [...queryCatalogs, ...googleAuthorCatalogs];
     const openLibraryCandidates = [...openLibrarySeriesCandidates, ...openLibraryAuthorCandidates];
 
@@ -899,7 +887,7 @@ export async function findMissingSeriesBooks(
       });
     });
 
-    [...openLibraryContextCandidates, ...openLibraryCrossAuthorContext].forEach((candidate) => {
+    openLibraryCrossAuthorContext.forEach((candidate) => {
       providerCandidates.push({
         work: candidate.work,
         edition: candidate.edition,
@@ -915,7 +903,6 @@ export async function findMissingSeriesBooks(
     providerCandidates.push(...hardcoverContextCandidates(
       [
         ...hardcoverSeriesAndAuthor.groups,
-        ...hardcoverSeriesOnly.groups,
         ...hardcoverAuthor.groups,
       ],
       seriesName,
@@ -924,7 +911,6 @@ export async function findMissingSeriesBooks(
     providerCandidates.push(...prhContextCandidates(
       [
         ...prhSeriesAndAuthor.groups,
-        ...prhSeriesOnly.groups,
         ...prhAuthor.groups,
       ],
       seriesName,
@@ -950,10 +936,10 @@ export async function findMissingSeriesBooks(
   // Do not cache discovery until every provider exposes reliable health and
   // pagination/completeness signals. Ownership is classified against the live
   // library for each request.
-  const candidates = await discoverCandidates();
+  const candidates = await discoverCandidates().finally(() => scope.dispose());
   const result = classifySeriesCandidates(seriesName, candidates, libraryBooks);
   result.providerReports = providerReports;
-  result.completeness = providerReports.every((report) => report.status === 'unavailable')
+  result.completeness = providerReports.every((report) => report.status === 'unavailable' || report.status === 'timed-out' || report.status === 'rate-limited')
     ? 'unavailable' : 'partial';
   return result;
 }
