@@ -16,6 +16,7 @@ import {
   detectiveSeriesNamesCompatible,
   inferDetectiveSeriesFromDescription,
   inferDetectiveSeriesFromTitle,
+  inferKnownDetectiveSeriesFromText,
   normalizeDetectiveText,
   plausibleDetectiveSeriesSubtitle,
   scoreDetectiveEvidence,
