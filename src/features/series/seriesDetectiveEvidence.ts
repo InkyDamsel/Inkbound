@@ -26,6 +26,36 @@ export const normalizeDetectiveText = (value?: string): string =>
 export const compactDetectiveIsbn = (value?: string): string =>
   typeof value === 'string' ? value.replace(/[^0-9X]/gi, '').toUpperCase() : '';
 
+/** Keep exact legacy identifiers comparable; only convert checksum-valid
+ * ISBN-10 values to their mathematically equivalent 978 ISBN-13. */
+export const detectiveIsbnIdentity = (value?: string): string => {
+  const isbn = compactDetectiveIsbn(value);
+  if (!/^(?:[0-9]{9}[0-9X]|[0-9]{13})$/.test(isbn)) return '';
+  if (isbn.length === 13) return isbn;
+  const checksum = [...isbn].reduce((sum, digit, index) =>
+    sum + (digit === 'X' ? 10 : Number(digit)) * (10 - index), 0);
+  if (checksum % 11 !== 0) return isbn;
+  const prefix = '978' + isbn.slice(0, 9);
+  const sum = [...prefix].reduce((total, digit, index) => total + Number(digit) * (index % 2 === 0 ? 1 : 3), 0);
+  return prefix + ((10 - sum % 10) % 10);
+};
+
+export const detectiveEditionIsbns = (editions: readonly { isbn?: string; isbn10?: string; isbn13?: string }[]): string[] =>
+  [...new Set(editions.flatMap((edition) =>
+    [edition.isbn13, edition.isbn10, edition.isbn].map(detectiveIsbnIdentity).filter(Boolean)))];
+
+export const detectiveIsbnsOverlap = (left: readonly string[], right: readonly string[]): boolean =>
+  left.some((isbn) => right.includes(isbn));
+
+/** Identity matching must not treat absent/placeholder authors as agreement. */
+export const detectiveKnownAuthorsCompatible = (left?: string, right?: string): boolean => {
+  const usable = (value?: string) => {
+    const name = canonicalDetectiveAuthor(value);
+    return Boolean(name && !['unknown', 'unknown author', 'anonymous', 'not available', 'various', 'various authors'].includes(name));
+  };
+  return usable(left) && usable(right) && detectiveAuthorsCompatible(left, right);
+};
+
 export const comparableDetectiveTitle = (value?: string, seriesName?: string): string => {
   let title = typeof value === 'string' ? value.trim() : '';
   if (!title) return '';

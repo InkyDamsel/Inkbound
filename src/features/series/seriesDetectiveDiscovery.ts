@@ -2,26 +2,12 @@ import type { UserBookRecord } from '../../types';
 import type { SeriesDetectiveCandidate, SeriesDetectiveOwnedEntry, SeriesDetectiveResult } from './seriesDetective';
 import type { SeriesOverrides } from './seriesOverrides';
 import { resolveEffectiveSeriesMetadata } from './seriesLibrary';
-import { canonicalDetectiveAuthor, canonicalDetectiveSeries, compactDetectiveIsbn, comparableDetectiveTitle, detectiveAuthorsCompatible, detectiveSeriesNamesCompatible } from './seriesDetectiveEvidence';
+import { canonicalDetectiveAuthor, canonicalDetectiveSeries, detectiveEditionIsbns, detectiveIsbnsOverlap, comparableDetectiveTitle, detectiveKnownAuthorsCompatible, detectiveSeriesNamesCompatible } from './seriesDetectiveEvidence';
 import { mergeDetectiveCandidates, detectiveCandidatesAreSameWork, type DetectiveMergeCandidate } from './seriesDetectiveMerge';
 import { assessDetectiveClaims, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
 import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, isDetectiveRosterNoise, isDetectiveSeriesTitleCandidate } from './seriesDetectiveBranding';
 
 const safeDetectiveTrim = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
-
-const DERIVATIVE_SERIES_PRODUCT_PATTERN =
-  /\b(?:box(?:ed)?\s+set|collection\s+set|series\s+sampler|sampler|coloring\s+book|colouring\s+book|omnibus|anthology|complete\s+.*\s+set|\d+[- ]book\s+(?:box\s+)?set|\d+[- ]book\s+collection)\b/i;
-
-const isDerivativeSeriesProduct = (candidate: DetectiveMergeCandidate): boolean => {
-  const values = [
-    candidate.work.title,
-    candidate.work.subtitle,
-    candidate.edition.title,
-    candidate.edition.subtitle,
-    candidate.edition.editionName,
-  ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
-  return values.some((value) => DERIVATIVE_SERIES_PRODUCT_PATTERN.test(value));
-};
 
 // A catalog entry naming the series itself is not evidence of a distinct book.
 // Restrict this guard to exact series-name metadata labels; never infer from
@@ -77,9 +63,7 @@ export const findLibraryBookForCandidate = (
   libraryBooks: UserBookRecord[],
 ): UserBookRecord | null => {
   const candidateTitle = comparableDetectiveTitle(candidate.work.title, candidate.seriesName);
-  const candidateIsbns = [candidate.edition.isbn13, candidate.edition.isbn10]
-    .map(compactDetectiveIsbn)
-    .filter(Boolean);
+  const candidateIsbns = detectiveEditionIsbns([candidate.edition, ...candidate.work.editions]);
 
   return libraryBooks.find((book) => {
     // A shared title is not a work identity: different authors can publish
@@ -90,16 +74,12 @@ export const findLibraryBookForCandidate = (
       candidateTitle
       && comparableDetectiveTitle(book.work.title, candidate.seriesName) === candidateTitle
       && candidate.work.authors.some((author) =>
-        Boolean(canonicalDetectiveAuthor(author))
-        && detectiveAuthorsCompatible(author, book.work.author))
+        detectiveKnownAuthorsCompatible(author, book.work.author))
     ) return true;
     if (!candidateIsbns.length) return false;
-    return book.editions.some((edition) =>
-      [edition.isbn13, edition.isbn10, edition.isbn]
-        .map(compactDetectiveIsbn)
-        .filter(Boolean)
-        .some((isbn) => candidateIsbns.includes(isbn)),
-    );
+    // A recycled ISBN must not hide a different author's work.
+    return candidate.work.authors.some((author) => detectiveKnownAuthorsCompatible(author, book.work.author))
+      && detectiveIsbnsOverlap(candidateIsbns, detectiveEditionIsbns(book.editions));
   }) ?? null;
 };
 
@@ -139,23 +119,21 @@ export function assembleDetectiveCandidates(
   // Filter obvious products before merging so an adaptation cannot lend its
   // series number or publisher to a different novel.
   const isNoise = (candidate: DetectiveMergeCandidate) =>
-    isDerivativeSeriesProduct(candidate) || isDetectiveRosterNoise(candidate, seriesName);
+    isDetectiveRosterNoise(candidate, seriesName);
   const isOwnedAnchor = (candidate: DetectiveMergeCandidate) => seriesBooks.some((book) =>
     comparableDetectiveTitle(book.work.title, seriesName) === comparableDetectiveTitle(candidate.work.title, seriesName)
-    && Boolean(canonicalDetectiveAuthor(book.work.author))
-    && candidate.work.authors.some((name) => detectiveAuthorsCompatible(book.work.author, name)));
+    && candidate.work.authors.some((name) => detectiveKnownAuthorsCompatible(book.work.author, name)));
   // Preserve owned catalog evidence independently of the missing-work filter.
   // Do not allow boxed sets or adaptations to strengthen unrelated novels.
   const ownedAnchorRecords = providerCandidates.filter(isOwnedAnchor);
   const eligibleProviderCandidates = providerCandidates.filter((candidate) => !isNoise(candidate));
   const mergedProviderCandidates = mergeDetectiveCandidates(eligibleProviderCandidates)
-    .filter((candidate) => !isDerivativeSeriesProduct(candidate) && !isDetectiveRosterNoise(candidate, seriesName));
+    .filter((candidate) => !isNoise(candidate));
 
   const addCandidate = (candidate: SeriesDetectiveCandidate) => {
     const titleKey = comparableDetectiveTitle(candidate.work.title, candidate.seriesName);
     const authorKey = canonicalDetectiveAuthor(candidate.work.authors[0]);
-    const candidateIsbns = [candidate.edition.isbn13, candidate.edition.isbn10]
-      .map(compactDetectiveIsbn).filter(Boolean);
+    const candidateIsbns = detectiveEditionIsbns([candidate.edition, ...candidate.work.editions]);
     const isbnKey = candidateIsbns[0];
     // Series position is ordering metadata, not work identity. Two catalog
     // records claiming the same slot must not cause one distinct work to be
@@ -170,12 +148,10 @@ export function assembleDetectiveCandidates(
     // provider records refer to the same edition. Do not merge merely on
     // series position, and require compatible authors to guard bad metadata.
     const isbnMatch = candidateIsbns.length ? [...seen.entries()].find(([, existing]) =>
-      [existing.edition.isbn13, existing.edition.isbn10]
-        .map(compactDetectiveIsbn).filter(Boolean)
-        .some((isbn) => candidateIsbns.includes(isbn))
+      detectiveIsbnsOverlap(detectiveEditionIsbns([existing.edition, ...existing.work.editions]), candidateIsbns)
       && existing.work.authors.some((existingAuthor) =>
         candidate.work.authors.some((incomingAuthor) =>
-          detectiveAuthorsCompatible(existingAuthor, incomingAuthor)))) : undefined;
+          detectiveKnownAuthorsCompatible(existingAuthor, incomingAuthor)))) : undefined;
     const targetKey = isbnMatch?.[0] ?? key;
     const current = seen.get(targetKey);
     const conflictingTitles = Boolean(current
@@ -220,8 +196,8 @@ export function assembleDetectiveCandidates(
   const ownedAuthors = seriesBooks.map((book) => book.work.author).filter(Boolean);
   const matchesOwnedAuthor = (candidate: DetectiveMergeCandidate) =>
     candidate.work.authors.some((name) =>
-      (Boolean(canonicalDetectiveAuthor(author)) && detectiveAuthorsCompatible(author, name))
-      || ownedAuthors.some((ownedAuthor) => detectiveAuthorsCompatible(ownedAuthor, name)));
+      detectiveKnownAuthorsCompatible(author, name)
+      || ownedAuthors.some((ownedAuthor) => detectiveKnownAuthorsCompatible(ownedAuthor, name)));
 
   // Collected editions that the reader owns remain visible with their own
   // catalog metadata, but are never offered as missing installments.
@@ -258,10 +234,15 @@ export function assembleDetectiveCandidates(
     }
     // Collect contradictory claims even if the merge intentionally kept
     // incompatible series records apart. A work-only hit contributes no claim.
+    const candidateIdentifiers = detectiveEditionIsbns([candidate.edition, ...candidate.work.editions]);
+    const sharedEdition = (other: DetectiveMergeCandidate) =>
+      candidate.work.authors.some((author) => other.work.authors.some((name) => detectiveKnownAuthorsCompatible(author, name)))
+      && detectiveIsbnsOverlap(candidateIdentifiers, detectiveEditionIsbns([other.edition, ...other.work.editions]));
     const related = mergedProviderCandidates.filter((other) =>
-      other === candidate || detectiveCandidatesAreSameWork(candidate, other));
+      other === candidate || detectiveCandidatesAreSameWork(candidate, other) || sharedEdition(other));
     const membershipClaims = related.flatMap((other) => other.membershipClaims ?? []);
     const evidenceDisputed = related.some((other) => other.evidenceDisputed
+      || (sharedEdition(other) && comparableDetectiveTitle(other.work.title, seriesName) !== comparableDetectiveTitle(candidate.work.title, seriesName))
       || Boolean(other.seriesName && !detectiveSeriesNamesCompatible(other.seriesName, resolvedSeriesName)));
     const confidence = assessDetectiveClaims(resolvedSeriesName, membershipClaims, evidenceDisputed);
     const independentlyCorroborated = confidence.membershipVerified;

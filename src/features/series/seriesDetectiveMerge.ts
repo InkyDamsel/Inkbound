@@ -1,8 +1,9 @@
 import type { DetectiveMembershipClaim } from './seriesDetectiveClaims';
 import type { SeriesDetectiveEdition, SeriesDetectiveWorkGroup } from './seriesDetectiveCatalogTypes';
 import {
-  compactDetectiveIsbn,
-  detectiveAuthorsCompatible,
+  detectiveEditionIsbns,
+  detectiveIsbnsOverlap,
+  detectiveKnownAuthorsCompatible,
   detectiveSeriesNamesCompatible,
   normalizeDetectiveText,
 } from './seriesDetectiveEvidence';
@@ -34,7 +35,7 @@ const comparableWorkTitle = (value?: string): string => {
 
 const sameAuthor = (left: string[], right: string[]): boolean =>
   left.some((leftAuthor) =>
-    right.some((rightAuthor) => detectiveAuthorsCompatible(leftAuthor, rightAuthor)),
+    right.some((rightAuthor) => detectiveKnownAuthorsCompatible(leftAuthor, rightAuthor)),
   );
 
 export const detectiveCandidatesAreSameWork = (
@@ -51,7 +52,7 @@ export const detectiveCandidatesAreSameWork = (
   // A recycled or incorrect ISBN must not merge unrelated works. For
   // different titles, require compatible explicit series membership on both
   // records before accepting shared edition identifiers as work identity.
-  if (exactIsbnMatch(left.edition, right.edition)) {
+  if (detectiveIsbnsOverlap(detectiveEditionIsbns([left.edition, ...left.work.editions]), detectiveEditionIsbns([right.edition, ...right.work.editions]))) {
     const sameTitle = comparableWorkTitle(left.work.title) === comparableWorkTitle(right.work.title);
     if (sameTitle) return true;
     if (left.seriesName && right.seriesName
@@ -79,13 +80,8 @@ export const detectiveCandidatesAreSameWork = (
   return colonVariantMatches(leftRaw, rightRaw) || colonVariantMatches(rightRaw, leftRaw);
 };
 
-const exactIsbnMatch = (left: SeriesDetectiveEdition, right: SeriesDetectiveEdition): boolean => {
-  const leftIds = [left.isbn13, left.isbn10].map(compactDetectiveIsbn).filter(Boolean);
-  const rightIds = [right.isbn13, right.isbn10].map(compactDetectiveIsbn).filter(Boolean);
-  // ISBN-10 and ISBN-13 are different representations; only compare equal
-  // formats here. A shared identifier is edition evidence, never a position.
-  return leftIds.some((isbn) => rightIds.includes(isbn));
-};
+const exactIsbnMatch = (left: SeriesDetectiveEdition, right: SeriesDetectiveEdition): boolean =>
+  detectiveIsbnsOverlap(detectiveEditionIsbns([left]), detectiveEditionIsbns([right]));
 
 const sameProviderEdition = (left: SeriesDetectiveEdition, right: SeriesDetectiveEdition): boolean =>
   left.source === right.source

@@ -57,19 +57,27 @@ export const detectiveCandidatePublishers = (candidate: DetectiveMergeCandidate)
     .filter((publisher) => publisher && !/^(?:unknown|unknown publisher|independently published|self published)$/.test(publisher)
       && !candidate.work.authors.some((author) => canonicalDetectiveAuthor(author) === publisher)))];
 
- // Only explicit product labels and author-number placeholders, not page
- // counts, language, missing covers, publication year, or series positions.
+// Explicit product form, not page count or release date. A novel can be short
+// or forthcoming and still be a legitimate installment.
+const DERIVATIVE_PRODUCT = /\b(?:box(?:ed)?\s+set|books?\s+set|collection\s+set|series\s+sampler|sampler|colo[u]?ring\s+book|art of colo[u]?ring|omnibus|anthology|bind[- ]up|slipcase|complete\s+.*\s+set|\d+[- ]books?\s+(?:box\s+)?set|\d+[- ]books?\s+collection)\b/i;
+const ADAPTATION_PRODUCT = /\b(?:manga|graphic novel)\s+adaptation\b|\(\s*(?:the\s+)?(?:manga|graphic novel)\s*\)|(?:^|:\s*)(?:the\s+)?(?:manga|graphic novel)(?:\s*,?\s*vol(?:ume)?\.?\s*\d+)?\s*$/i;
+
 export const isDetectiveRosterNoise = (candidate: DetectiveMergeCandidate, seriesName: string): boolean => {
   const titles = [candidate.work.title, candidate.edition.title];
-  const subtitles = [candidate.work.subtitle, candidate.edition.subtitle];
-  const values = [...titles, ...subtitles, candidate.edition.editionName].filter((value): value is string => Boolean(value));
-  if (values.some((value) => /\bart of colo[u]?ring\b|\b(?:manga|graphic novel)\s+adaptation\b|\(\s*the manga\s*\)/i.test(value))) return true;
+  const values = [...titles, candidate.work.subtitle, candidate.edition.subtitle, candidate.edition.editionName, candidate.edition.binding]
+    .filter((value): value is string => typeof value === 'string' && Boolean(value.trim()));
+  if (values.some((value) => DERIVATIVE_PRODUCT.test(value) || ADAPTATION_PRODUCT.test(value))) return true;
   if (titles.some((title) => /\bcollection\s*$/i.test(title.trim())
     && (detectiveSeriesNamesCompatible(title, seriesName) || /\b(?:classic|series|complete)\s+collection\s*$/i.test(title)))) return true;
   return titles.some((title) => {
-    const placeholder = title.trim().match(/^(.+?)\s+book\s+#?\d+(?:\s*\([^()]+\))?\s*\.?$/i);
-    return Boolean(placeholder && candidate.work.authors.some((author) =>
-      canonicalDetectiveAuthor(author) === canonicalDetectiveAuthor(placeholder[1])));
+    const bare = title.trim().replace(/\s*\([^()]+\)\s*\.?$/, '').trim();
+    const generated = bare.match(/^(.+?)\s+(?:book\s+#?\d+|untitled(?:\s+book\s+#?\d+)?)\s*\.?$/i);
+    if (generated && (candidate.work.authors.some((author) =>
+      canonicalDetectiveAuthor(author) === canonicalDetectiveAuthor(generated[1]))
+      || detectiveSeriesNamesCompatible(generated[1], seriesName))) return true;
+    // Bare Untitled is only a placeholder when no edition identifier supports it.
+    return /^untitled(?:\s+book\s+#?\d+)?$/i.test(bare)
+      && !candidate.edition.isbn10 && !candidate.edition.isbn13 && !candidate.edition.asin;
   });
 };
 
