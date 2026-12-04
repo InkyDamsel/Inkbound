@@ -241,9 +241,6 @@ assert.deepEqual(
   { name: 'Dream Harbor', position: 3 },
 );
 
-// A single provider's exact-ISBN record is not enough when its series label
-// lacks bibliographic context. This blocks edition/translation labels from
-// becoming canonical series identity merely because the ISBN is exact.
 // Provider metadata is complementary. Google may know the exact edition
 // while Open Library supplies the missing series relationship.
 const mergedProviders = mergeDetectiveCandidates([
@@ -1027,8 +1024,6 @@ assert.equal(collisionDifferentPositions.length, 2);
 // A branded title with no installment number is not proof of membership.
 assert.equal(inferDetectiveSeriesFromTitle('Disney A Twisted Tale'), null);
 
-// Same work with/without a bibliographic suffix must merge; unrelated works
-// sharing an ISBN must remain separate.
 // Beta #001: the two Karin Slaughter series must retain distinct identities.
 assert.equal(detectiveSeriesNamesCompatible('Grant County', 'Will Trent'), false);
 assert.equal(detectiveSeriesNamesCompatible('Grant County', 'Grant County Series'), true);
@@ -1411,5 +1406,20 @@ const mergedConflictGroups = mergeDetectiveCandidates([seedClaimsConflict, seedC
 assert.equal(mergedConflictGroups.length, 2);
 assert.deepEqual(mergedConflictGroups.find((candidate) => candidate.seriesName === 'Fixture Saga')?.providerSources?.sort(), ['hardcover', 'penguin-random-house']);
 assert.equal(assembleDetectiveCandidates('Fixture Saga', 'A. Reader', [seedClaimsConflict, seedClaimsAnchor, seedClaimsOther], [pipelineOwned]).candidates.find((candidate) => candidate.work.title === 'Anchor Novel')?.verification, 'review');
+
+// Non-Latin titles and author identities must distinguish separate works.
+const unicodeOwnedRecord = pipelineRecord('hardcover', '星の物語', '王小明', '星のシリーズ', 1, 'unicode-series');
+const unicodeMissingRecord = pipelineRecord('hardcover', '月の物語', '王小明', '星のシリーズ', 2, 'unicode-series');
+const unicodeOwned: UserBookRecord = {
+  ...pipelineOwned, id: 'unicode-owned',
+  work: { ...pipelineOwned.work, title: '星の物語', author: '王小明', seriesName: '星のシリーズ', seriesOrder: 1, externalWorkId: unicodeOwnedRecord.work.key },
+};
+const unicodeRoster = classifySeriesCandidates('星のシリーズ', assembleDetectiveCandidates('星のシリーズ', '王小明', [
+  unicodeOwnedRecord, unicodeMissingRecord,
+], [unicodeOwned]).candidates, [unicodeOwned]);
+assert.equal(unicodeRoster.owned.length, 1);
+assert.equal(unicodeRoster.missing.length, 1);
+assert.equal(unicodeRoster.missing[0].work.title, '月の物語');
+assert.equal(unicodeRoster.missing[0].verification, 'review');
 
 void verifyDetectiveRequestBudget().then(() => console.log('Inkbound Series Detective recovery regressions passed.')).catch((error) => { console.error(error); process.exitCode = 1; });
