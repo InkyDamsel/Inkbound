@@ -258,7 +258,13 @@ export function assembleDetectiveCandidates(
       diagnostics.rejectedAuthor += 1;
       return;
     }
-    if (!candidate.seriesStructured && !independentlyCorroborated && !explicitBrand && !exactSeriesTitle) {
+    // An identity dispute intentionally clears the merged structured flag.
+    // Preserve the work for review if its own original records explicitly
+    // claimed this series. Do not mistake evidence disagreement for absence,
+    // or borrow a membership claim from a merely related candidate.
+    const hasOwnMembershipClaim = (candidate.membershipClaims ?? []).some((claim) =>
+      detectiveSeriesNamesCompatible(claim.seriesName, resolvedSeriesName));
+    if (!candidate.seriesStructured && !independentlyCorroborated && !explicitBrand && !exactSeriesTitle && !hasOwnMembershipClaim) {
       diagnostics.rejectedEvidence += 1;
       return;
     }

@@ -1343,6 +1343,23 @@ const isbnPipelineRoster = assembleDetectiveCandidates('Fixture Saga', 'A. Reade
 assert.equal(isbnPipelineRoster.length, 1);
 assert.equal(isbnPipelineRoster[0].verification, 'review');
 assert.equal(canPersistDetectiveMembership(isbnPipelineRoster[0]), false);
+assert.equal(isbnPipelineRoster[0].position, null);
+assert.equal(isbnPipelineRoster[0].evidenceDisputed, true);
+const isbnPipelineReverseRoster = assembleDetectiveCandidates('Fixture Saga', 'A. Reader',
+  [isbnPipelineThirteen, isbnPipelineTen], [pipelineOwned]).candidates;
+assert.equal(isbnPipelineReverseRoster.length, 1);
+assert.equal(isbnPipelineReverseRoster[0].verification, 'review');
+assert.equal(isbnPipelineReverseRoster[0].position, null);
+assert.equal(canPersistDetectiveMembership(isbnPipelineReverseRoster[0]), false);
+
+// A disputed merge with no original membership assertion is not entitled
+// to a review row merely because its inferred series label matches.
+const isbnPipelineWeak = assembleDetectiveCandidates('Fixture Saga', 'A. Reader', [
+  { ...isbnPipelineTen, membershipClaims: [], seriesStructured: false },
+  { ...isbnPipelineThirteen, membershipClaims: [], seriesStructured: false },
+], [pipelineOwned]).candidates;
+assert.equal(isbnPipelineWeak.length, 0);
+
 
 const isbnPipelineOtherSeries = isbnPipelineRecord('google-books', 'International Title', 'A. Reader', 'Other Saga', { isbn13: '9780306406157' });
 const isbnPipelineConfirmed = isbnPipelineRecord('open-library', 'Original Novel', 'A. Reader', 'Fixture Saga', { isbn13: '9780306406157' });
