@@ -25,8 +25,9 @@ assert.ok(!distantPlan.targetPositions.includes(1000000000));
 import { planSeriesDiscoveryQueries, MAX_GAP_QUERY_TARGETS, FORWARD_QUERY_TARGETS } from '../src/features/series/seriesDetectiveQueryPlan';
 import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, detectiveCandidatePublishers, isDetectiveRosterNoise, isDetectiveSeriesTitleCandidate } from '../src/features/series/seriesDetectiveBranding';
 import { mapDetectiveOpenLibraryCandidate, parseDetectiveOpenLibrarySeries } from '../src/features/series/seriesDetectiveOpenLibraryApi';
+import { detectiveIsbnIdentity, detectiveEditionIsbns, detectiveKnownAuthorsCompatible } from '../src/features/series/seriesDetectiveEvidence';
 import { assessDetectiveClaims, membershipClaim, canPersistDetectiveMembership, verifiedDetectiveWritePosition } from '../src/features/series/seriesDetectiveClaims';
-import { assembleDetectiveCandidates, classifySeriesCandidates } from '../src/features/series/seriesDetectiveDiscovery';
+import { assembleDetectiveCandidates, classifySeriesCandidates, findLibraryBookForCandidate } from '../src/features/series/seriesDetectiveDiscovery';
 import { createBookFromSeriesDetectiveCandidate } from '../src/features/series/seriesDetectiveToLibrary';
 import type { DetectiveMergeCandidate } from '../src/features/series/seriesDetectiveMerge';
 import { mergeDetectiveCandidates } from '../src/features/series/seriesDetectiveMerge';
@@ -1313,5 +1314,78 @@ assert.equal(mapDetectiveOpenLibraryCandidate(pipelineOlWork, pipelineOlEdition,
 const pipelineOlWithSeries = mapDetectiveOpenLibraryCandidate(pipelineOlWork, { ...pipelineOlEdition, series: ['Fixture Saga (#2)'] }, 0, 'Fixture Saga', 'A. Reader');
 assert.equal(pipelineOlWithSeries?.seriesStructured, true);
 assert.equal(pipelineOlWithSeries?.position, 2);
+
+// ISBN equivalence and duplicate protection use the production ownership and
+// roster paths. Only a valid ISBN-10 can establish a converted ISBN-13.
+assert.equal(detectiveIsbnIdentity('0-306-40615-2'), '9780306406157');
+assert.equal(detectiveIsbnIdentity('978-0-306-40615-7'), '9780306406157');
+assert.equal(detectiveIsbnIdentity('0-8044-2957-X'), '9780804429573');
+assert.equal(detectiveIsbnIdentity('0306406153'), '0306406153');
+assert.equal(detectiveIsbnIdentity('9791234567896'), '9791234567896');
+assert.equal(detectiveIsbnIdentity('123'), '');
+assert.deepEqual(detectiveEditionIsbns([{ isbn10: '0306406152', isbn13: '9780306406157' }]), ['9780306406157']);
+assert.equal(detectiveKnownAuthorsCompatible('Unknown author', 'Unknown author'), false);
+assert.equal(detectiveKnownAuthorsCompatible('A. Reader', ''), false);
+assert.equal(detectiveKnownAuthorsCompatible('Reader, A.', 'A. Reader'), true);
+
+const isbnPipelineRecord = (provider: DetectiveMergeCandidate['provider'], title: string,
+  author: string, series: string, isbn: { isbn10?: string; isbn13?: string }, position = 2): DetectiveMergeCandidate => {
+  const record = pipelineRecord(provider, title, author, series, position);
+  const edition = { ...record.edition, ...isbn };
+  return { ...record, edition, work: { ...record.work, editions: [edition] } };
+};
+const isbnPipelineTen = isbnPipelineRecord('hardcover', 'Original Novel', 'A. Reader', 'Fixture Saga', { isbn10: '0306406152' });
+const isbnPipelineThirteen = isbnPipelineRecord('open-library', 'International Title', 'A. Reader', 'Fixture Saga', { isbn13: '9780306406157' });
+const isbnPipelineMerged = mergeDetectiveCandidates([isbnPipelineTen, isbnPipelineThirteen]);
+assert.equal(isbnPipelineMerged.length, 1);
+assert.equal(isbnPipelineMerged[0].evidenceDisputed, true);
+const isbnPipelineRoster = assembleDetectiveCandidates('Fixture Saga', 'A. Reader', [isbnPipelineTen, isbnPipelineThirteen], [pipelineOwned]).candidates;
+assert.equal(isbnPipelineRoster.length, 1);
+assert.equal(isbnPipelineRoster[0].verification, 'review');
+assert.equal(canPersistDetectiveMembership(isbnPipelineRoster[0]), false);
+
+const isbnPipelineOtherSeries = isbnPipelineRecord('google-books', 'International Title', 'A. Reader', 'Other Saga', { isbn13: '9780306406157' });
+const isbnPipelineConfirmed = isbnPipelineRecord('open-library', 'Original Novel', 'A. Reader', 'Fixture Saga', { isbn13: '9780306406157' });
+const isbnPipelineDisputed = assembleDetectiveCandidates('Fixture Saga', 'A. Reader',
+  [isbnPipelineTen, isbnPipelineConfirmed, isbnPipelineOtherSeries], [pipelineOwned]).candidates;
+assert.equal(isbnPipelineDisputed.length, 1);
+assert.equal(isbnPipelineDisputed[0].verification, 'review');
+
+const isbnPipelineOwned: UserBookRecord = {
+  ...pipelineOwned, id: 'isbn-owned',
+  work: { ...pipelineOwned.work, title: 'International Title', externalWorkId: undefined },
+  editions: [{ ...pipelineOwned.editions[0], isbn: '0306406152', isbn10: '0306406152' }],
+};
+const isbnPipelineCandidate = { ...isbnPipelineRoster[0], edition: { ...isbnPipelineRoster[0].edition, isbn10: undefined, isbn13: undefined } };
+assert.equal(findLibraryBookForCandidate(isbnPipelineCandidate, [isbnPipelineOwned])?.id, 'isbn-owned');
+const isbnPipelineWrongAuthor = { ...isbnPipelineOwned, work: { ...isbnPipelineOwned.work, title: 'Different Novel', author: 'B. Writer' } };
+assert.equal(findLibraryBookForCandidate(isbnPipelineCandidate, [isbnPipelineWrongAuthor]), null);
+
+// A shared number is never a work identifier, even across two providers.
+const isbnPipelineDistinct = isbnPipelineRecord('google-books', 'Distinct Novel', 'A. Reader', 'Fixture Saga', { isbn13: '9780140328721' });
+assert.equal(mergeDetectiveCandidates([isbnPipelineTen, isbnPipelineDistinct]).length, 2);
+
+// Real catalog title patterns identified in the audit. These are fixtures,
+// not series-specific rules in the production engine.
+const noisePipelineCases = [
+  ['Dream Harbor Book Set, Vol. I', 'Dream Harbor'],
+  ['Dream Harbor Vol. 1-3, Collection 3 Books Set, Deluxe', 'Dream Harbor'],
+  ['Dream Harbor Series 5 Book Collection Set- Paperback', 'Dream Harbor'],
+  ['3 Book Dream Harbor Collection: The First Three Novels', 'Dream Harbor'],
+  ['The Shining (Graphic Novel)', 'The Shining'],
+  ['A Twisted Tale: The Manga', 'A Twisted Tale'],
+  ['Will Trent Book 19', 'Will Trent'],
+  ['Karin Slaughter Untitled (Will Trent)', 'Will Trent'],
+] as const;
+for (const [title, series] of noisePipelineCases) {
+  const record = pipelineRecord('hardcover', title, 'Karin Slaughter', series, 2, 'noise-fixture');
+  assert.equal(isDetectiveRosterNoise(record, series), true, title);
+  assert.equal(assembleDetectiveCandidates(series, 'Karin Slaughter', [record], []).candidates.length, 0, title);
+}
+const noisePipelineUpcoming = pipelineRecord('hardcover', 'A Properly Titled Future Novel', 'A. Reader', 'Fixture Saga', 2, 'fixture-series');
+const noisePipelineFuture = { ...noisePipelineUpcoming, edition: { ...noisePipelineUpcoming.edition, publicationDate: '2030-01-01', publicationYear: 2030, pageCount: 48 } };
+assert.equal(isDetectiveRosterNoise(noisePipelineFuture, 'Fixture Saga'), false);
+assert.equal(assembleDetectiveCandidates('Fixture Saga', 'A. Reader', [noisePipelineFuture], [pipelineOwned]).candidates.length, 1);
+assert.equal(isDetectiveRosterNoise(pipelineRecord('hardcover', 'The Collection', 'A. Reader', 'Fixture Saga'), 'Fixture Saga'), false);
 
 console.log('Inkbound Series Detective recovery regressions passed.');
