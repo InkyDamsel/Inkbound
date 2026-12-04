@@ -14,6 +14,7 @@ export async function searchSeriesDetectivePenguinRandomHouse(
   expandSeries = false,
   options: {
     exactTitle?: string;
+    authorBibliography?: boolean;
     seriesName?: string;
     anchorTitles?: string[];
   } = {},
@@ -26,6 +27,7 @@ export async function searchSeriesDetectivePenguinRandomHouse(
     const callable = httpsCallable<{
       query: string;
       expandSeries?: boolean;
+      authorBibliography?: boolean;
       exactTitle?: string;
       seriesName?: string;
       anchorTitles?: string[];
@@ -36,6 +38,7 @@ export async function searchSeriesDetectivePenguinRandomHouse(
     const response = await callable({
       query: trimmed,
       expandSeries,
+      authorBibliography: options.authorBibliography === true,
       exactTitle: options.exactTitle?.trim() || undefined,
       seriesName: options.seriesName?.trim() || undefined,
       anchorTitles: options.anchorTitles?.map((title) => title.trim()).filter(Boolean).slice(0, 12),
@@ -55,4 +58,22 @@ export async function searchSeriesDetectivePenguinRandomHouse(
       ? error.code : 'unknown';
     return { groups: [], totalItems: 0, providerStatus: 'unavailable', providerErrorCode: code };
   }
+}
+
+/** Reuse the existing server author endpoint; a successful empty bibliography
+ * is not proof of absence. Fall back to the existing work search. */
+export async function searchDetectivePrhAuthor(author: string): Promise<SeriesDetectiveCatalogResponse> {
+  const trimmed = author.trim();
+  if (!trimmed) return { groups: [], totalItems: 0, providerStatus: 'ok' };
+  const bibliography = await searchSeriesDetectivePenguinRandomHouse(trimmed, false, { authorBibliography: true });
+  if (bibliography.groups.length && bibliography.providerStatus === 'ok') return bibliography;
+  const fallback = await searchSeriesDetectivePenguinRandomHouse(trimmed);
+  const groups = [...bibliography.groups, ...fallback.groups];
+  return {
+    groups,
+    totalItems: groups.length,
+    providerStatus: bibliography.providerStatus === 'ok' ? fallback.providerStatus
+      : fallback.providerStatus === 'ok' || groups.length ? 'partial' : fallback.providerStatus,
+    providerErrorCode: bibliography.providerErrorCode ?? fallback.providerErrorCode,
+  };
 }

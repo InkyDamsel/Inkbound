@@ -54,6 +54,8 @@ interface GooglePayload {
 export interface DetectiveGoogleCatalog {
   items: DetectiveGoogleVolume[];
   seriesTitlesById: Record<string, string>;
+  providerStatus?: GooglePayload['providerStatus'];
+  providerErrorCode?: string;
 }
 
 const DETAIL_LIMIT = 14;
@@ -75,7 +77,8 @@ const directSearch = async (
   >(functions, 'searchSeriesDetectiveGoogleBooks');
   const response = await callable({ query, startIndex, maxResults });
   if (signal?.aborted) throw new DOMException('Series Detective search aborted.', 'AbortError');
-  if (response.data.providerStatus && response.data.providerStatus !== 'ok') {
+  if (response.data.providerStatus && response.data.providerStatus !== 'ok'
+    && response.data.providerStatus !== 'partial' && !response.data.items?.length) {
     throw new Error(`Series Detective Google Books ${response.data.providerStatus}: ${response.data.providerErrorCode ?? 'unknown'}`);
   }
   return response.data;
@@ -147,6 +150,8 @@ export async function searchDetectiveGoogleBooksPage(
   return {
     items,
     seriesTitlesById: { ...clientSeriesTitles, ...serverSeriesTitles },
+    providerStatus: hydrated.providerStatus ?? 'ok',
+    providerErrorCode: hydrated.providerErrorCode,
     totalItems,
     nextStartIndex,
     hasMore: items.length > 0 && (
@@ -162,5 +167,5 @@ export async function searchDetectiveGoogleBooks(
   signal?: AbortSignal,
 ): Promise<DetectiveGoogleCatalog> {
   const page = await searchDetectiveGoogleBooksPage(query, 0, 40, signal);
-  return { items: page.items, seriesTitlesById: page.seriesTitlesById };
+  return { items: page.items, seriesTitlesById: page.seriesTitlesById, providerStatus: page.providerStatus, providerErrorCode: page.providerErrorCode };
 }

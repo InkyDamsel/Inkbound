@@ -1,7 +1,7 @@
 import type { Format, UserBookRecord } from '../../types';
 import type { SeriesDetectiveEdition, SeriesDetectiveWorkGroup } from './seriesDetectiveCatalogTypes';
 import { searchSeriesDetectiveHardcover } from './seriesDetectiveHardcoverApi';
-import { searchSeriesDetectivePenguinRandomHouse } from './seriesDetectivePenguinRandomHouseApi';
+import { searchSeriesDetectivePenguinRandomHouse, searchDetectivePrhAuthor } from './seriesDetectivePenguinRandomHouseApi';
 import { resolveEffectiveSeriesMetadata } from './seriesLibrary';
 import type { SeriesOverrides } from './seriesOverrides';
 import {
@@ -240,6 +240,9 @@ export interface SeriesDetectiveProviderReport {
   status: 'ok' | 'partial' | 'unavailable' | 'rate-limited' | 'timed-out';
   errorCode?: string;
   retrievedAt: string;
+  /** Distinct work keys and distinct works with an explicit requested-series assertion. */
+  workCount?: number;
+  membershipWorkCount?: number;
 }
 
 export interface SeriesDetectiveResult {
@@ -399,7 +402,9 @@ const safeDetectiveSearch = async (
   onFailure?: (error: unknown) => void,
 ): Promise<DetectiveGoogleCatalog> => {
   try {
-    return await searchDetectiveGoogleBooks(query, signal);
+    const catalog = await searchDetectiveGoogleBooks(query, signal);
+    if (catalog.providerStatus && catalog.providerStatus !== 'ok') onFailure?.(new Error(`Google catalog ${catalog.providerStatus}: ${catalog.providerErrorCode ?? 'unknown'}`));
+    return catalog;
   } catch (error) {
     if (signal?.aborted) throw error;
     console.warn('Series Detective catalog query failed.', error);
@@ -427,7 +432,11 @@ const collectGoogleAuthorCatalogs = async (
         40,
         signal,
       );
-      catalogs.push({ items: result.items, seriesTitlesById: result.seriesTitlesById });
+      catalogs.push({ items: result.items, seriesTitlesById: result.seriesTitlesById, providerStatus: result.providerStatus, providerErrorCode: result.providerErrorCode });
+      if (result.providerStatus && result.providerStatus !== 'ok') {
+        onFailure?.(new Error(`Google catalog ${result.providerStatus}: ${result.providerErrorCode ?? 'unknown'}`));
+        break;
+      }
       if (!result.hasMore || result.nextStartIndex <= startIndex) break;
       startIndex = result.nextStartIndex;
     } catch (error) {
@@ -831,7 +840,7 @@ export async function findMissingSeriesBooks(
         },
       ),
       searchSeriesDetectivePenguinRandomHouse(seriesName),
-      searchSeriesDetectivePenguinRandomHouse(author),
+      searchDetectivePrhAuthor(author),
     ]);
     const retrievedAt = new Date().toISOString();
     const summarizeProvider = (
@@ -852,7 +861,8 @@ export async function findMissingSeriesBooks(
     // Never advertise them as healthy until all failure paths are instrumented.
     providerReports.push({
       provider: 'google-books',
-      status: googleFailures.length >= queries.length + (author.trim() ? 1 : 0) ? 'unavailable' : 'partial',
+      status: googleFailures.length >= queries.length + (author.trim() ? 1 : 0)
+        && ![...queryCatalogs, ...googleAuthorCatalogs].some((catalog) => catalog.items.length) ? 'unavailable' : 'partial',
       errorCode: googleFailures.length ? 'query-failed' : 'pagination-not-verified',
       retrievedAt,
     });
@@ -921,6 +931,15 @@ export async function findMissingSeriesBooks(
       author,
     ));
 
+    // Successful transport is not evidence of successful series retrieval.
+    // Count distinct work keys rather than repeated queries or editions.
+    for (const report of providerReports) {
+      const records = providerCandidates.filter((candidate) => candidate.provider === report.provider);
+      report.workCount = new Set(records.map((candidate) => candidate.work.key)).size;
+      report.membershipWorkCount = new Set(records.filter((candidate) =>
+        candidate.membershipClaims?.some((claim) => detectiveSeriesNamesCompatible(claim.seriesName, seriesName)))
+        .map((candidate) => candidate.work.key)).size;
+    }
     const assembled = assembleDetectiveCandidates(seriesName, author, providerCandidates, seriesBooks, overrides);
     if (import.meta.env.DEV) {
       console.info('[Series Detective] discovery diagnostics', { seriesName, ...assembled.diagnostics });

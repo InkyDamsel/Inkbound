@@ -92,7 +92,7 @@ export const SeriesDetectivePreview: React.FC<Props> = ({ seriesName, author, bo
         <div role="status" className="mt-3 rounded-xl border border-amber-400/30 p-3 text-xs text-amber-100">
           <p className="font-semibold">Catalog coverage is incomplete. Missing entries are not proof that a book does not exist.</p>
           <p className="mt-1">{result.providerReports.map((report) =>
-            `${report.provider}: ${report.status}${report.errorCode ? ` (${report.errorCode})` : ''}`).join(' · ')}</p>
+            `${report.provider}: ${report.status}${report.errorCode ? ` (${report.errorCode})` : ''}${report.workCount !== undefined ? ` — ${report.workCount} work records, ${report.membershipWorkCount ?? 0} with explicit membership` : ''}`).join(' · ')}</p>
         </div>
       )}
       {roster && (
