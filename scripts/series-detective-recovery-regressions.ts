@@ -25,7 +25,7 @@ assert.ok(!distantPlan.targetPositions.includes(1000000000));
 import { planSeriesDiscoveryQueries, MAX_GAP_QUERY_TARGETS, FORWARD_QUERY_TARGETS } from '../src/features/series/seriesDetectiveQueryPlan';
 import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, detectiveCandidatePublishers, isDetectiveRosterNoise, isDetectiveSeriesTitleCandidate } from '../src/features/series/seriesDetectiveBranding';
 import { mapDetectiveOpenLibraryCandidate, parseDetectiveOpenLibrarySeries } from '../src/features/series/seriesDetectiveOpenLibraryApi';
-import { detectiveIsbnIdentity, detectiveEditionIsbns, detectiveKnownAuthorsCompatible } from '../src/features/series/seriesDetectiveEvidence';
+import { detectiveIsbnIdentity, detectiveEditionIsbns, detectiveKnownAuthorsCompatible, selectDetectiveExplicitSeries, detectiveTitleSeriesHints } from '../src/features/series/seriesDetectiveEvidence';
 import { assessDetectiveClaims, membershipClaim, canPersistDetectiveMembership, verifiedDetectiveWritePosition } from '../src/features/series/seriesDetectiveClaims';
 import { assembleDetectiveCandidates, classifySeriesCandidates, findLibraryBookForCandidate } from '../src/features/series/seriesDetectiveDiscovery';
 import { createBookFromSeriesDetectiveCandidate } from '../src/features/series/seriesDetectiveToLibrary';
@@ -1404,5 +1404,32 @@ const noisePipelineFuture = { ...noisePipelineUpcoming, edition: { ...noisePipel
 assert.equal(isDetectiveRosterNoise(noisePipelineFuture, 'Fixture Saga'), false);
 assert.equal(assembleDetectiveCandidates('Fixture Saga', 'A. Reader', [noisePipelineFuture], [pipelineOwned]).candidates.length, 1);
 assert.equal(isDetectiveRosterNoise(pipelineRecord('hardcover', 'The Collection', 'A. Reader', 'Fixture Saga'), 'Fixture Saga'), false);
+
+// A conflicting explicit series label must survive selection, not be
+// rewritten to match search context. Same-author decoys stay out.
+const contaminationLabels = detectiveTitleSeriesHints('Feral Fated Alpha (Maple Hollow, Book 3)');
+assert.equal(selectDetectiveExplicitSeries(contaminationLabels, 'Dream Harbor')?.name, 'Maple Hollow');
+const contaminationDecoy = pipelineRecord('google-books', 'Feral Fated Alpha (Maple Hollow, Book 3)', 'A. Reader', 'Fixture Saga', 3);
+assert.equal(assembleDetectiveCandidates('Fixture Saga', 'A. Reader',
+  [{ ...contaminationDecoy, membershipClaims: [], seriesStructured: true }], [pipelineOwned]).candidates.length, 0);
+assert.equal(isDetectiveRosterNoise(pipelineRecord('google-books', 'Dream Harbor-bundel', 'A. Reader', 'Dream Harbor'), 'Dream Harbor'), true);
+
+// Preserve review-only suggestions for a reader-defined order when a real
+// owned anchor carries an explicit external catalog label. No catalog number
+// is transplanted into the custom reading order.
+const customAnchor = pipelineRecord('google-books', 'Anchor Novel', 'A. Reader', 'External Saga', 1);
+const customSibling = pipelineRecord('google-books', 'Sibling Novel', 'A. Reader', 'External Saga', 2);
+const customReaderBook: UserBookRecord = { ...pipelineOwned, work: { ...pipelineOwned.work, seriesName: 'My Reading Order', seriesOrder: 3 } };
+const customReview = assembleDetectiveCandidates('My Reading Order', 'A. Reader', [
+  { ...customAnchor, membershipClaims: [] }, { ...customSibling, membershipClaims: [] },
+], [customReaderBook]).candidates.find((candidate) => candidate.work.title === 'Sibling Novel');
+assert.equal(customReview?.verification, 'review');
+assert.equal(customReview?.position, null);
+assert.equal(customReaderBook.work.seriesOrder, 3);
+assert.equal(canPersistDetectiveMembership(customReview!), false);
+const directAnchorWins = assembleDetectiveCandidates('Fixture Saga', 'A. Reader', [
+  pipelineAnchor, customAnchor, customSibling,
+], [pipelineOwned]).candidates;
+assert.equal(directAnchorWins.some((candidate) => candidate.work.title === 'Sibling Novel'), false);
 
 console.log('Inkbound Series Detective recovery regressions passed.');

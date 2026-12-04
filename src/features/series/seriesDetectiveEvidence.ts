@@ -310,6 +310,22 @@ export const inferDetectiveSeriesFromTitle = (
   return { name, position: parseDetectivePositionToken(match[2]) };
 };
 
+/** An explicit competing series label is never replaced by a keyword hit.
+ * Prefer the requested label among genuine memberships; otherwise preserve
+ * the actual catalog label so the roster can reject or review it. */
+export const selectDetectiveExplicitSeries = (
+  labels: readonly { name: string; position: number | null }[],
+  wantedSeriesName: string,
+): { name: string; position: number | null } | null =>
+  labels.find((label) => detectiveSeriesNamesCompatible(label.name, wantedSeriesName))
+    ?? labels[0] ?? null;
+
+export const detectiveTitleSeriesHints = (...values: Array<string | undefined>) =>
+  values.flatMap((value) => {
+    const hint = inferDetectiveSeriesFromTitle(value);
+    return hint ? [hint] : [];
+  });
+
 export const buildSeriesDetectionQueries = (book: UserBookRecord): { workQuery: string; identifiers: string[] } => {
   const identifiers = [...new Set(
     book.editions

@@ -2,7 +2,7 @@ import type { UserBookRecord } from '../../types';
 import type { SeriesDetectiveCandidate, SeriesDetectiveOwnedEntry, SeriesDetectiveResult } from './seriesDetective';
 import type { SeriesOverrides } from './seriesOverrides';
 import { resolveEffectiveSeriesMetadata } from './seriesLibrary';
-import { canonicalDetectiveAuthor, canonicalDetectiveSeries, detectiveEditionIsbns, detectiveIsbnsOverlap, comparableDetectiveTitle, detectiveKnownAuthorsCompatible, detectiveSeriesNamesCompatible } from './seriesDetectiveEvidence';
+import { canonicalDetectiveAuthor, canonicalDetectiveSeries, detectiveEditionIsbns, detectiveIsbnsOverlap, comparableDetectiveTitle, detectiveKnownAuthorsCompatible, detectiveSeriesNamesCompatible, detectiveTitleSeriesHints } from './seriesDetectiveEvidence';
 import { mergeDetectiveCandidates, detectiveCandidatesAreSameWork, type DetectiveMergeCandidate } from './seriesDetectiveMerge';
 import { assessDetectiveClaims, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
 import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, isDetectiveRosterNoise, isDetectiveSeriesTitleCandidate } from './seriesDetectiveBranding';
@@ -186,7 +186,17 @@ export function assembleDetectiveCandidates(
   // Only raw membership assertions on an exact owned work can anchor aliases.
   // Provider-scoped IDs are never inferred from a publisher or a series label.
   const anchorClaims = ownedAnchorRecords.flatMap((candidate) => candidate.membershipClaims ?? []);
-  const anchoredSeriesAliases = new Set(anchorClaims.map((claim) => canonicalDetectiveSeries(claim.seriesName)));
+  // An owned work may have a reader-defined label different from its catalog
+  // series. Recover explicit title/scraped labels as review-only aliases, but
+  // never expand unrelated aliases when the requested series is itself anchored.
+  const anchorHints = ownedAnchorRecords.flatMap((candidate) => [
+    ...(candidate.membershipClaims ?? []).map((claim) => claim.seriesName),
+    ...detectiveTitleSeriesHints(candidate.work.title, candidate.edition.title, candidate.work.subtitle, candidate.edition.subtitle).map((hint) => hint.name),
+    ...(candidate.seriesStructured && candidate.seriesName ? [candidate.seriesName] : []),
+  ]);
+  const hasRequestedAnchor = anchorHints.some((name) => detectiveSeriesNamesCompatible(name, seriesName));
+  const anchoredSeriesAliases = new Set(anchorHints.filter((name) =>
+    !hasRequestedAnchor || detectiveSeriesNamesCompatible(name, seriesName)).map(canonicalDetectiveSeries));
   const sharesAnchoredSeriesId = (claims: readonly DetectiveMembershipClaim[], name: string) =>
     claims.some((claim) => Boolean(claim.externalSeriesId)
       && detectiveSeriesNamesCompatible(claim.seriesName, name)
@@ -224,11 +234,20 @@ export function assembleDetectiveCandidates(
       && (hasMergedKnownSeriesContext(candidate, seriesName)
         || explicitBrand || exactSeriesTitle);
     const resolvedSeriesName = candidate.seriesName ?? (contextual ? seriesName : undefined);
+    const titleHints = detectiveTitleSeriesHints(candidate.work.title, candidate.edition.title, candidate.work.subtitle, candidate.edition.subtitle);
     const anchoredMembership = Boolean(resolvedSeriesName
-      && (candidate.membershipClaims ?? []).some((claim) => detectiveSeriesNamesCompatible(claim.seriesName, resolvedSeriesName))
+      && ((candidate.membershipClaims ?? []).some((claim) => detectiveSeriesNamesCompatible(claim.seriesName, resolvedSeriesName))
+        || candidate.seriesStructured || titleHints.some((hint) => detectiveSeriesNamesCompatible(hint.name, resolvedSeriesName)))
       && anchoredSeriesAliases.has(canonicalDetectiveSeries(resolvedSeriesName)));
     const anchoredAlias = anchoredMembership && !detectiveSeriesNamesCompatible(resolvedSeriesName!, seriesName);
     if (!resolvedSeriesName || (!detectiveSeriesNamesCompatible(resolvedSeriesName, seriesName) && !anchoredAlias)) {
+      diagnostics.rejectedSeries += 1;
+      return;
+    }
+    // An explicit competing title label cannot be admitted merely because a
+    // description or other weak hint mentions the requested series.
+    if (titleHints.length && !titleHints.some((hint) => detectiveSeriesNamesCompatible(hint.name, resolvedSeriesName))
+      && !(candidate.membershipClaims ?? []).some((claim) => detectiveSeriesNamesCompatible(claim.seriesName, resolvedSeriesName))) {
       diagnostics.rejectedSeries += 1;
       return;
     }
@@ -264,7 +283,7 @@ export function assembleDetectiveCandidates(
     // or borrow a membership claim from a merely related candidate.
     const hasOwnMembershipClaim = (candidate.membershipClaims ?? []).some((claim) =>
       detectiveSeriesNamesCompatible(claim.seriesName, resolvedSeriesName));
-    if (!candidate.seriesStructured && !independentlyCorroborated && !explicitBrand && !exactSeriesTitle && !hasOwnMembershipClaim) {
+    if (!candidate.seriesStructured && !independentlyCorroborated && !explicitBrand && !exactSeriesTitle && !hasOwnMembershipClaim && !anchoredAlias) {
       diagnostics.rejectedEvidence += 1;
       return;
     }
@@ -274,6 +293,7 @@ export function assembleDetectiveCandidates(
     // explicit structured series evidence as well as corroboration before
     // offering bulk addition. Brand-only discoveries remain reviewable.
     const verification = admission === 'verified' && confidence.membershipVerified && !confidence.positionConflict
+      && (!titleHints.length || titleHints.every((hint) => detectiveSeriesNamesCompatible(hint.name, resolvedSeriesName)))
       ? 'verified' : 'review';
     const position = verification === 'verified' && !anchoredAlias ? confidence.position : null;
 

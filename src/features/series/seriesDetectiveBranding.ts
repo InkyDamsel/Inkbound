@@ -68,6 +68,10 @@ export const isDetectiveRosterNoise = (candidate: DetectiveMergeCandidate, serie
     .filter((value): value is string => typeof value === 'string' && Boolean(value.trim()));
   if (values.some((value) => DERIVATIVE_PRODUCT.test(value) || ADAPTATION_PRODUCT.test(value))) return true;
   if (titles.some((title) => {
+    const bundle = title.match(/^(.*?)\s*[-–—:]?\s*(?:bundle|bundel|coffret|sammelband)\s*$/i);
+    return Boolean(bundle && detectiveSeriesNamesCompatible(bundle[1], seriesName));
+  })) return true;
+  if (titles.some((title) => {
     const collection = title.match(/^\s*\d+[- ]books?\s+(.+?)\s+collection(?:\s*[:;,–—-].*|\s*)$/i);
     return Boolean(collection && detectiveSeriesNamesCompatible(collection[1], seriesName));
   })) return true;

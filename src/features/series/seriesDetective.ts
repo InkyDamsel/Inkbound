@@ -8,14 +8,14 @@ import {
   buildSeriesDetectionQueries,
   canonicalDetectiveAuthor,
   canonicalDetectiveSeries,
+  selectDetectiveExplicitSeries,
+  detectiveTitleSeriesHints,
   detectiveAuthorsCompatible,
   compactDetectiveIsbn,
   comparableDetectiveTitle,
   detectiveSeriesNamesCompatible,
   inferDetectiveSeriesFromDescription,
   inferDetectiveSeriesFromTitle,
-  inferKnownDetectiveSeriesFromDescription,
-  inferKnownDetectiveSeriesFromText,
   normalizeDetectiveText,
   plausibleDetectiveSeriesSubtitle,
   scoreDetectiveEvidence,
@@ -58,37 +58,26 @@ const knownSeriesMetadataFromCatalogWork = (
   wantedSeriesName: string,
 ): SeriesDetectiveMatch | null => {
   const seriesAware = edition as DetectiveSeriesAwareEdition;
-  const explicitMembership = edition.seriesMemberships?.find((membership) =>
-    detectiveSeriesNamesCompatible(membership.name, wantedSeriesName));
-  if (explicitMembership) return { name: explicitMembership.name, position: explicitMembership.position ?? null };
-  if (
-    seriesAware.seriesName
-    && detectiveSeriesNamesCompatible(seriesAware.seriesName, wantedSeriesName)
-  ) {
-    return {
-      name: seriesAware.seriesName,
-      position: typeof seriesAware.seriesOrder === 'number' ? seriesAware.seriesOrder : null,
-    };
-  }
-
-  for (const value of [edition.title, work.title, edition.subtitle, work.subtitle]) {
-    const inferred = inferKnownDetectiveSeriesFromText(value, wantedSeriesName)
-      ?? inferDetectiveSeriesFromTitle(value);
+  const explicit = (edition.seriesMemberships ?? []).flatMap((membership) =>
+    membership.name?.trim() ? [{ name: membership.name, position: membership.position ?? null }] : []);
+  if (seriesAware.seriesName?.trim()) explicit.push({
+    name: seriesAware.seriesName, position: typeof seriesAware.seriesOrder === 'number' ? seriesAware.seriesOrder : null,
+  });
+  const catalogMembership = selectDetectiveExplicitSeries(explicit, wantedSeriesName);
+  if (catalogMembership) return catalogMembership;
+  const titleMembership = selectDetectiveExplicitSeries(
+    detectiveTitleSeriesHints(edition.title, work.title, edition.subtitle, work.subtitle), wantedSeriesName);
+  if (titleMembership) return titleMembership;
+  // Marketing descriptions can mention other works. Only a direct numbered
+  // bibliographic phrase is a useful review hint, not a token co-occurrence.
+  for (const description of [edition.publisherSummary, work.publisherSummary]) {
+    const inferred = inferDetectiveSeriesFromDescription(description);
     if (inferred && detectiveSeriesNamesCompatible(inferred.name, wantedSeriesName)) return inferred;
   }
-
-  for (const description of [edition.publisherSummary, work.publisherSummary]) {
-    const inferred = inferKnownDetectiveSeriesFromDescription(description, wantedSeriesName);
-    if (inferred) return inferred;
-  }
-
   for (const subtitle of [edition.subtitle, work.subtitle]) {
     const candidate = plausibleDetectiveSeriesSubtitle(subtitle);
-    if (candidate && detectiveSeriesNamesCompatible(candidate, wantedSeriesName)) {
-      return { name: candidate, position: null };
-    }
+    if (candidate && detectiveSeriesNamesCompatible(candidate, wantedSeriesName)) return { name: candidate, position: null };
   }
-
   return null;
 };
 
@@ -319,58 +308,37 @@ const seriesMetadata = (
     })();
 };
 
-const structuredSeriesPosition = (
-  volume: DetectiveGoogleVolume,
-  confirmedSeriesIds: Set<string>,
-): number | null => {
-  const info = volume.volumeInfo?.seriesInfo;
-  const membership = (info?.volumeSeries ?? []).find((candidate) => {
-    const id = safeDetectiveTrim(candidate.seriesId);
-    return Boolean(id && confirmedSeriesIds.has(id));
+const googleNamedMemberships = (volume: DetectiveGoogleVolume, catalog: DetectiveGoogleCatalog) =>
+  (volume.volumeInfo?.seriesInfo?.volumeSeries ?? []).flatMap((membership) => {
+    const id = safeDetectiveTrim(membership.seriesId);
+    const name = id ? catalog.seriesTitlesById[id] : undefined;
+    if (!name) return [];
+    const order = membership.orderNumber ?? membership.issue?.find((issue) => typeof issue.issueOrderNumber === 'number')?.issueOrderNumber;
+    return [{ name, position: typeof order === 'number' && Number.isFinite(order) ? order : null, id }];
   });
-  if (!membership) return null;
-
-  const positionCandidate = membership.orderNumber
-    ?? membership.issue?.find((issue) => typeof issue.issueOrderNumber === 'number')?.issueOrderNumber;
-  const displayPosition = Number(info?.bookDisplayNumber?.match(/\d+(?:\.\d+)?/)?.[0]);
-  return typeof positionCandidate === 'number' && Number.isFinite(positionCandidate)
-    ? positionCandidate
-    : Number.isFinite(displayPosition) ? displayPosition : null;
-};
-
-const volumeUsesConfirmedSeriesId = (
-  volume: DetectiveGoogleVolume,
-  confirmedSeriesIds: Set<string>,
-): boolean => (volume.volumeInfo?.seriesInfo?.volumeSeries ?? []).some((membership) => {
-  const id = safeDetectiveTrim(membership.seriesId);
-  return Boolean(id && confirmedSeriesIds.has(id));
-});
 
 const knownSeriesMetadata = (
   volume: DetectiveGoogleVolume,
   catalog: DetectiveGoogleCatalog,
   wantedSeriesName: string,
 ): SeriesDetectiveMatch | null => {
-  const structured = seriesMetadata(volume, catalog);
-  if (structured && detectiveSeriesNamesCompatible(structured.name, wantedSeriesName)) return structured;
-
-  for (const value of [volume.volumeInfo?.title, volume.volumeInfo?.subtitle]) {
-    const inferred = inferKnownDetectiveSeriesFromText(value, wantedSeriesName);
-    if (inferred) return inferred;
+  const named = selectDetectiveExplicitSeries(googleNamedMemberships(volume, catalog), wantedSeriesName);
+  if (named) return named;
+  const titles = selectDetectiveExplicitSeries(
+    detectiveTitleSeriesHints(volume.volumeInfo?.title, volume.volumeInfo?.subtitle), wantedSeriesName);
+  if (titles) return titles;
+  const bibliographic = volume.inkboundBibliographicSeries;
+  if (bibliographic?.explicit && bibliographic.name?.trim()) {
+    return { name: bibliographic.name, position: bibliographic.position ?? null };
   }
-
-  const described = inferKnownDetectiveSeriesFromDescription(
-    volume.volumeInfo?.description,
-    wantedSeriesName,
-  );
-  if (described) return described;
-
+  if (bibliographic?.name && detectiveSeriesNamesCompatible(bibliographic.name, wantedSeriesName)) {
+    return { name: bibliographic.name, position: bibliographic.position ?? null };
+  }
+  const described = inferDetectiveSeriesFromDescription(volume.volumeInfo?.description);
+  if (described && detectiveSeriesNamesCompatible(described.name, wantedSeriesName)) return described;
   const subtitle = plausibleDetectiveSeriesSubtitle(volume.volumeInfo?.subtitle);
-  if (subtitle && detectiveSeriesNamesCompatible(subtitle, wantedSeriesName)) {
-    return { name: subtitle, position: null };
-  }
-
-  return null;
+  return subtitle && detectiveSeriesNamesCompatible(subtitle, wantedSeriesName)
+    ? { name: subtitle, position: null } : null;
 };
 
 const evidenceForVolume = (
@@ -776,9 +744,9 @@ const mergeCandidateFromGoogleVolume = (
     }),
     seriesStructured: metadata
       ? Boolean(
-          hasStructuredSeries
-          || (safeDetectiveTrim(volume.inkboundBibliographicSeries?.name)
-            && volume.inkboundBibliographicSeries.explicit === true)
+          googleNamedMemberships(volume, catalog).some((membership) => detectiveSeriesNamesCompatible(membership.name, metadata.name))
+          || (volume.inkboundBibliographicSeries?.explicit === true
+            && detectiveSeriesNamesCompatible(volume.inkboundBibliographicSeries.name, metadata.name))
         )
       : undefined,
   };
@@ -893,64 +861,15 @@ export async function findMissingSeriesBooks(
 
     const providerCandidates: DetectiveMergeCandidate[] = [];
 
-    // Google sometimes returns structured volumeSeries IDs while its separate
-    // series-title endpoint is incomplete. First establish which IDs belong to
-    // the requested series using candidates that already pass Detective's
-    // existing verification gates. Then reuse that structured identity for
-    // sibling volumes carrying the exact same seriesId.
-    const confirmedGoogleSeriesIds = new Set<string>();
-    // Resolve catalog series identities from an owned work, not just the
-    // reader's potentially custom series label. An exact title+author anchor
-    // must carry an actual Google volumeSeries ID; search text is insufficient.
+    // Resolve named provider IDs across pages only from the provider's own
+    // ID-to-name response. An owned book or a keyword hit cannot relabel an
+    // unrelated (or unresolved) provider series ID as the reader's series.
+    const googleSeriesTitles = Object.assign({}, ...catalogs.map((catalog) => catalog.seriesTitlesById));
     catalogs.forEach((catalog) => {
+      const namedCatalog = { ...catalog, seriesTitlesById: googleSeriesTitles };
       catalog.items.forEach((volume) => {
-        const title = safeDetectiveTrim(volume.volumeInfo?.title);
-        const authors = volume.volumeInfo?.authors ?? [];
-        if (!title || !seriesBooks.some((book) =>
-          comparableDetectiveTitle(book.work.title) === comparableDetectiveTitle(title)
-          && authors.some((name) => detectiveAuthorsCompatible(book.work.author, name)))) return;
-        (volume.volumeInfo?.seriesInfo?.volumeSeries ?? []).forEach((membership) => {
-          const id = safeDetectiveTrim(membership.seriesId);
-          if (id) confirmedGoogleSeriesIds.add(id);
-        });
-      });
-    });
-    catalogs.forEach((catalog) => {
-      catalog.items.forEach((volume) => {
-        const verified = mergeCandidateFromGoogleVolume(volume, catalog, seriesName, author);
-        if (
-          !verified?.seriesName
-          || !detectiveSeriesNamesCompatible(verified.seriesName, seriesName)
-          // A loosely inferred label on an unrelated work must never seed
-          // a provider-wide series ID used to admit additional volumes.
-          || !verified.work.authors.some((name) => detectiveAuthorsCompatible(author, name))
-          || !verified.seriesStructured
-        ) return;
-
-        (volume.volumeInfo?.seriesInfo?.volumeSeries ?? []).forEach((membership) => {
-          const id = safeDetectiveTrim(membership.seriesId);
-          if (id) confirmedGoogleSeriesIds.add(id);
-        });
-      });
-    });
-
-    catalogs.forEach((catalog) => {
-      catalog.items.forEach((volume) => {
-        const candidate = mergeCandidateFromGoogleVolume(volume, catalog, seriesName, author);
-        if (!candidate) return;
-
-        if (
-          !candidate.seriesName
-          && confirmedGoogleSeriesIds.size > 0
-          && volumeUsesConfirmedSeriesId(volume, confirmedGoogleSeriesIds)
-        ) {
-          candidate.seriesName = seriesName;
-          candidate.position = structuredSeriesPosition(volume, confirmedGoogleSeriesIds);
-          candidate.seriesProvider = 'google-books';
-          candidate.seriesStructured = true;
-        }
-
-        providerCandidates.push(candidate);
+        const candidate = mergeCandidateFromGoogleVolume(volume, namedCatalog, seriesName, author);
+        if (candidate) providerCandidates.push(candidate);
       });
     });
 
