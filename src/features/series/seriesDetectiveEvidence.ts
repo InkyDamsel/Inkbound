@@ -1,27 +1,9 @@
 import type { UserBookRecord } from '../../types';
 
-export interface SeriesDetectionEvidence {
-  seriesName: string;
-  position: number | null;
-  title: string;
-  authors: string[];
-  isbn10?: string;
-  isbn13?: string;
-  sourceId: string;
-  recordId: string;
-  providerId: string;
-  providerCount?: number;
-  structured: boolean;
-  exactIdentifier: boolean;
-  exactTitle: boolean;
-  exactAuthor: boolean;
-  score: number;
-}
-
 const GENERIC_SERIES_WORDS = new Set(['book', 'books', 'series', 'volume', 'vol', 'part', 'edition', 'novel']);
 
 export const normalizeDetectiveText = (value?: string): string =>
-  typeof value === 'string' ? value.trim().toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() : '';
+  typeof value === 'string' ? value.normalize('NFKD').toLowerCase().replace(/(\p{Script=Latin})\p{M}+/gu, '$1').replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim() : '';
 
 export const compactDetectiveIsbn = (value?: string): string =>
   typeof value === 'string' ? value.replace(/[^0-9X]/gi, '').toUpperCase() : '';
@@ -128,8 +110,9 @@ export const detectiveAuthorCandidates = (value?: string): string[] => {
 
 export const detectiveAuthorsCompatible = (left?: string, right?: string): boolean => {
   const leftIds = new Set(detectiveAuthorCandidates(left));
-  if (!leftIds.size) return true;
-  return detectiveAuthorCandidates(right).some((candidate) => leftIds.has(candidate));
+  const placeholders = new Set(['unknown', 'unknown author', 'anonymous', 'not available', 'various', 'various authors']);
+  if (!leftIds.size) return false;
+  return detectiveAuthorCandidates(right).some((candidate) => !placeholders.has(candidate) && leftIds.has(candidate));
 };
 
 export const canonicalDetectiveSeries = (value?: string): string => {
@@ -258,36 +241,12 @@ export const inferKnownDetectiveSeriesFromDescription = (
   value: string | undefined,
   wantedSeriesName: string,
 ): { name: string; position: number | null } | null => {
-  const text = normalizeDetectiveText(value);
-  const seriesIdentity = canonicalDetectiveSeries(wantedSeriesName);
-  if (!text || !seriesIdentity) return null;
-
-  const seriesTokens = seriesIdentity.split(' ').filter(Boolean);
-  if (!seriesTokens.every((token) => text.includes(token))) return null;
-
-  const qualifierPattern = /\b(?:series|saga|novels?|books?|collection)\b/i;
-  if (seriesTokens.length === 1 && !qualifierPattern.test(text)) return null;
-
-  const seriesIndex = text.indexOf(seriesTokens[0]);
-  const start = Math.max(0, seriesIndex - 120);
-  const end = Math.min(text.length, seriesIndex + seriesIdentity.length + 120);
-  const context = text.slice(start, end);
-  let position: number | null = null;
-
-  for (const pattern of [
-    new RegExp(`\\b(?:book|volume|vol|part)\\s*#?\\s*(${detectivePositionPattern()})\\b`, 'i'),
-    new RegExp(`\\b(${detectivePositionPattern()})\\s*(?:st|nd|rd|th)?\\s+(?:book|novel|volume|part)\\b`, 'i'),
-    new RegExp(`\\b(${detectivePositionPattern()})\\s+(?:in|of)\\s+(?:the\\s+)?(?:series|saga|collection)\\b`, 'i'),
-  ]) {
-    const match = context.match(pattern);
-    const parsed = match ? parseDetectivePositionToken(match[1]) : null;
-    if (parsed !== null && parsed > 0) {
-      position = parsed;
-      break;
-    }
-  }
-
-  return { name: wantedSeriesName.trim(), position };
+  // Only an explicit numbered phrase naming the requested series can
+  // supply an order hint. A nearby mention of the series is not membership.
+  const inferred = inferDetectiveSeriesFromDescription(value);
+  return inferred && detectiveSeriesNamesCompatible(inferred.name, wantedSeriesName)
+    ? { name: wantedSeriesName.trim(), position: inferred.position }
+    : null;
 };
 
 export const inferDetectiveSeriesFromTitle = (
@@ -337,54 +296,4 @@ export const buildSeriesDetectionQueries = (book: UserBookRecord): { workQuery: 
     workQuery: `${book.work.title} ${book.work.author}`.trim(),
     identifiers,
   };
-};
-
-export const scoreDetectiveEvidence = (
-  input: Omit<SeriesDetectionEvidence, 'score'>,
-): SeriesDetectionEvidence => {
-  let score = 0;
-  if (input.structured) score += 100;
-  else score += 35;
-  if (input.exactIdentifier) score += 120;
-  if (input.exactTitle) score += 35;
-  if (input.exactAuthor) score += 35;
-  if (typeof input.position === 'number') score += 10;
-  return { ...input, score };
-};
-
-export const selectVerifiedDetectiveEvidence = (
-  evidence: SeriesDetectionEvidence[],
-): SeriesDetectionEvidence | null => {
-  const eligible = evidence.filter((item) =>
-    (item.structured && item.exactIdentifier)
-    || (item.structured && item.exactTitle && item.exactAuthor)
-    || (!item.structured && item.exactTitle && item.exactAuthor),
-  );
-  if (!eligible.length) return null;
-
-  const groups = new Map<string, SeriesDetectionEvidence[]>();
-  eligible.forEach((item) => {
-    const key = `${canonicalDetectiveSeries(item.seriesName)}::${item.position ?? 'unknown'}`;
-    const current = groups.get(key) ?? [];
-    current.push(item);
-    groups.set(key, current);
-  });
-
-  return [...groups.values()]
-    .map((group) => ({
-      best: [...group].sort((a, b) => b.score - a.score)[0],
-      distinctProviders: new Set(group.map((item) => item.providerId)).size,
-      corroboratingProviders: Math.max(...group.map((item) => item.providerCount ?? 1)),
-    }))
-    .filter(({ best, distinctProviders, corroboratingProviders }) =>
-      best.structured && best.score >= 170
-      || !best.structured
-        && Math.max(distinctProviders, corroboratingProviders) >= 2
-        && best.score >= 100,
-    )
-    .sort((a, b) =>
-      b.best.score - a.best.score
-      || b.corroboratingProviders - a.corroboratingProviders
-      || b.distinctProviders - a.distinctProviders,
-    )[0]?.best ?? null;
 };

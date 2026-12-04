@@ -1,5 +1,7 @@
+import type { UserBookRecord } from '../../types';
+import type { DetectiveMergeCandidate } from './seriesDetectiveMerge';
 import type { SeriesDetectiveSource } from './seriesDetectiveCatalogTypes';
-import { detectiveSeriesNamesCompatible } from './seriesDetectiveEvidence';
+import { detectiveSeriesNamesCompatible, canonicalDetectiveSeries, comparableDetectiveTitle, detectiveEditionIsbns, detectiveIsbnsOverlap, detectiveKnownAuthorsCompatible } from './seriesDetectiveEvidence';
 
 /** Raw provider assertions. Work-source overlap is deliberately not evidence here. */
 export interface DetectiveMembershipClaim {
@@ -49,3 +51,27 @@ export const verifiedDetectiveWritePosition = (candidate: DetectiveWriteEvidence
   const verified = assessDetectiveClaims(candidate.seriesName, candidate.membershipClaims, candidate.evidenceDisputed).position;
   return verified !== null && candidate.position === verified ? verified : undefined;
 };
+
+/** Canonical read-only seed identification. Neither scraped labels nor
+ * repeated work hits create membership assertions. Positions use exactly
+ * the same independent claim assessment as the missing-book roster. */
+export function selectDetectiveBookMembership(candidates: readonly DetectiveMergeCandidate[], book: UserBookRecord) {
+  const title = comparableDetectiveTitle(book.work.title);
+  const isbns = detectiveEditionIsbns(book.editions);
+  const exact = candidates.filter((candidate) =>
+    candidate.work.authors.some((author) => detectiveKnownAuthorsCompatible(book.work.author, author))
+    && (Boolean(title && (comparableDetectiveTitle(candidate.work.title) === title
+      || comparableDetectiveTitle(candidate.edition.title) === title))
+      || detectiveIsbnsOverlap(isbns, detectiveEditionIsbns([candidate.edition, ...candidate.work.editions]))));
+  const claims = exact.flatMap((candidate) => candidate.membershipClaims ?? []);
+  const names = new Map<string, string>();
+  for (const claim of claims) {
+    const key = canonicalDetectiveSeries(claim.seriesName);
+    if (key && !names.has(key)) names.set(key, claim.seriesName);
+  }
+  if (names.size !== 1) return null;
+  const name = [...names.values()][0];
+  const confidence = assessDetectiveClaims(name, claims, exact.some((candidate) => candidate.evidenceDisputed));
+  if (!confidence.membershipVerified || confidence.positionConflict) return null;
+  return { name, position: confidence.position, discoveryAuthor: book.work.author };
+}

@@ -11,7 +11,6 @@ import {
   selectDetectiveExplicitSeries,
   detectiveTitleSeriesHints,
   detectiveAuthorsCompatible,
-  compactDetectiveIsbn,
   comparableDetectiveTitle,
   detectiveSeriesNamesCompatible,
   inferDetectiveSeriesFromDescription,
@@ -19,13 +18,9 @@ import {
   inferKnownDetectiveSeriesFromText,
   normalizeDetectiveText,
   plausibleDetectiveSeriesSubtitle,
-  scoreDetectiveEvidence,
-  selectVerifiedDetectiveEvidence,
-  type SeriesDetectionEvidence,
 } from './seriesDetectiveEvidence';
 import {
   searchDetectiveGoogleBooks,
-  searchDetectiveGoogleBooksPage,
   type DetectiveGoogleCatalog,
   type DetectiveGoogleVolume,
 } from './seriesDetectiveGoogleApi';
@@ -38,10 +33,9 @@ import {
   type DetectiveOpenLibraryContextCandidate,
 } from './seriesDetectiveOpenLibraryApi';
 import {
-  mergeDetectiveCandidates,
   type DetectiveMergeCandidate,
 } from './seriesDetectiveMerge';
-import { assessDetectiveClaims, membershipClaim, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
+import { selectDetectiveBookMembership, membershipClaim, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
 import { mapWithConcurrency, planQuickDetectiveQueries } from './seriesDetectiveQueryPlan';
 import { createDetectiveRequestScope, type DetectiveRequestFailure } from './seriesDetectiveRequestScope';
 import { hasExplicitDetectiveSeriesBrand } from './seriesDetectiveBranding';
@@ -180,39 +174,6 @@ const openLibrarySeriesHasBibliographicContext = (
     });
 };
 
-const selectCorroboratedSubtitleSeries = (
-  candidates: DetectiveMergeCandidate[],
-  book: UserBookRecord,
-): SeriesDetectiveMatch | null => {
-  const wantedTitle = comparableDetectiveTitle(book.work.title);
-  const wantedAuthor = canonicalDetectiveAuthor(book.work.author);
-  const grouped = new Map<string, { name: string; providers: Set<string> }>();
-
-  for (const candidate of candidates) {
-    const exactTitle = comparableDetectiveTitle(candidate.work.title) === wantedTitle
-      || comparableDetectiveTitle(candidate.edition.title) === wantedTitle;
-    const exactAuthor = !wantedAuthor || candidate.work.authors
-      .some((author) => detectiveAuthorsCompatible(book.work.author, author));
-    if (!exactTitle || !exactAuthor) continue;
-
-    for (const subtitle of [candidate.edition.subtitle, candidate.work.subtitle]) {
-      const name = plausibleDetectiveSeriesSubtitle(subtitle);
-      if (!name) continue;
-      const key = canonicalDetectiveSeries(name);
-      if (!key) continue;
-      const current = grouped.get(key) ?? { name, providers: new Set<string>() };
-      current.providers.add(candidate.provider);
-      grouped.set(key, current);
-    }
-  }
-
-  const verified = [...grouped.values()]
-    .filter((item) => item.providers.size >= 2)
-    .sort((a, b) => b.providers.size - a.providers.size || a.name.localeCompare(b.name))[0];
-
-  return verified ? { name: verified.name, position: null } : null;
-};
-
 export interface SeriesDetectiveMatch {
   name: string;
   position: number | null;
@@ -304,9 +265,8 @@ const seriesMetadata = (
   return inferDetectiveSeriesFromDescription(volume.volumeInfo?.description)
     ?? inferDetectiveSeriesFromTitle(volume.volumeInfo?.title)
     ?? inferDetectiveSeriesFromTitle(volume.volumeInfo?.subtitle)
-    // A plausible bare subtitle is only candidate evidence. evidenceForVolume
-    // deliberately does not classify it as structured, so verification still
-    // requires independent corroboration rather than accepting one guess.
+    // A plausible bare subtitle is only candidate evidence. It
+    // is not a membership assertion and cannot verify a series.
     ?? (() => {
       const subtitle = plausibleDetectiveSeriesSubtitle(volume.volumeInfo?.subtitle);
       return subtitle ? { name: subtitle, position: null } : null;
@@ -346,57 +306,6 @@ const knownSeriesMetadata = (
     ? { name: subtitle, position: null } : null;
 };
 
-const evidenceForVolume = (
-  volume: DetectiveGoogleVolume,
-  catalog: DetectiveGoogleCatalog,
-  book: UserBookRecord,
-  sourceId: string,
-): SeriesDetectionEvidence | null => {
-  const metadata = seriesMetadata(volume, catalog);
-  if (!metadata) return null;
-
-  const isbn10 = identifier(volume, 'ISBN_10');
-  const isbn13 = identifier(volume, 'ISBN_13');
-  const libraryIdentifiers = new Set(book.editions.flatMap((edition) =>
-    [edition.isbn13, edition.isbn10, edition.isbn].map(compactDetectiveIsbn).filter(Boolean),
-  ));
-  const exactIdentifier = [isbn13, isbn10]
-    .map(compactDetectiveIsbn)
-    .filter(Boolean)
-    .some((value) => libraryIdentifiers.has(value));
-  const exactTitle = comparableDetectiveTitle(volume.volumeInfo?.title) === comparableDetectiveTitle(book.work.title);
-  const wantedAuthor = canonicalDetectiveAuthor(book.work.author);
-  const exactAuthor = !wantedAuthor || (volume.volumeInfo?.authors ?? [])
-    .some((author) => detectiveAuthorsCompatible(book.work.author, author));
-  const structured = Boolean(
-    (volume.volumeInfo?.seriesInfo?.volumeSeries ?? []).some((membership) => {
-      const id = safeDetectiveTrim(membership.seriesId);
-      return Boolean(id && catalog.seriesTitlesById[id]);
-    })
-    || safeDetectiveTrim(volume.inkboundBibliographicSeries?.name)
-    // Description and title branding are hints, not structured membership.
-    // They must never promote a work to verified series evidence.
-    || (volume.inkboundBibliographicSeries?.explicit === true
-      && Boolean(safeDetectiveTrim(volume.inkboundBibliographicSeries?.name))),
-  );
-
-  return scoreDetectiveEvidence({
-    seriesName: metadata.name,
-    position: metadata.position,
-    title: volume.volumeInfo?.title ?? book.work.title,
-    authors: volume.volumeInfo?.authors ?? [],
-    isbn10,
-    isbn13,
-    sourceId,
-    recordId: volume.id,
-    providerId: 'google-books',
-    structured,
-    exactIdentifier,
-    exactTitle,
-    exactAuthor,
-  });
-};
-
 const safeDetectiveSearch = async (
   query: string,
   signal?: AbortSignal,
@@ -414,139 +323,41 @@ const safeDetectiveSearch = async (
   }
 };
 
-const SERIES_DISCOVERY_MAX_PAGES = 4;
-
-const collectGoogleAuthorCatalogs = async (
-  author: string,
-  signal?: AbortSignal,
-  onFailure?: (error: unknown) => void,
-): Promise<DetectiveGoogleCatalog[]> => {
-  const catalogs: DetectiveGoogleCatalog[] = [];
-  if (!author.trim()) return catalogs;
-  let startIndex = 0;
-
-  for (let page = 0; page < SERIES_DISCOVERY_MAX_PAGES; page += 1) {
-    try {
-      const result = await searchDetectiveGoogleBooksPage(
-        `inauthor:"${author}"`,
-        startIndex,
-        40,
-        signal,
-      );
-      catalogs.push({ items: result.items, seriesTitlesById: result.seriesTitlesById, providerStatus: result.providerStatus, providerErrorCode: result.providerErrorCode });
-      if (result.providerStatus && result.providerStatus !== 'ok') {
-        onFailure?.(new Error(`Google catalog ${result.providerStatus}: ${result.providerErrorCode ?? 'unknown'}`));
-        break;
-      }
-      if (!result.hasMore || result.nextStartIndex <= startIndex) break;
-      startIndex = result.nextStartIndex;
-    } catch (error) {
-      if (signal?.aborted) throw error;
-      console.warn('Series Detective paged author discovery failed.', error);
-      onFailure?.(error);
-      break;
-    }
-  }
-
-  return catalogs;
-};
-
 export async function detectSeriesForBook(
   book: UserBookRecord,
   signal?: AbortSignal,
 ): Promise<SeriesDetectiveMatch | null> {
   const { workQuery, identifiers } = buildSeriesDetectionQueries(book);
+  const scope = createDetectiveRequestScope(signal);
+  const emptyGoogle = (): DetectiveGoogleCatalog => ({ items: [], seriesTitlesById: {} });
+  const emptyCatalog = (): SeriesDetectiveCatalogResponse => ({ groups: [], totalItems: 0, providerStatus: 'unavailable' });
+  const emptyOpenLibrary = (): [] => [];
   const [
-    workAndIdentifierCatalogs,
-    authorCatalogs,
-    openLibraryExact,
-    openLibraryAuthor,
-    openLibraryContext,
-    hardcoverExact,
-    hardcoverAuthor,
-    prhExact,
-    prhAuthor,
+    catalogs, openLibraryExact, openLibraryAuthor, openLibraryContext,
+    hardcoverExact, hardcoverAuthor, prhExact, prhAuthor,
   ] = await Promise.all([
-    Promise.all([workQuery, ...identifiers].map(async (query, index) => ({
-      sourceId: `google-query-${index}`,
-      catalog: await safeDetectiveSearch(query, signal),
-    }))),
-    collectGoogleAuthorCatalogs(book.work.author, signal),
-    searchDetectiveOpenLibraryBook(book.work.title, book.work.author, signal),
-    searchDetectiveOpenLibraryAuthor(book.work.author, signal),
-    searchDetectiveOpenLibraryContext(book.work.title, book.work.author, signal),
-    // Seed reconciliation should ask Hardcover for the exact work first.
-    // Author-wide search remains a fallback for metadata-thin records.
-    searchSeriesDetectiveHardcover(
-      `${book.work.title} ${book.work.author}`,
-      false,
-      { exactTitle: book.work.title },
-    ),
-    searchSeriesDetectiveHardcover(book.work.author),
-    searchSeriesDetectivePenguinRandomHouse(
-      `${book.work.title} ${book.work.author}`,
-      false,
-      { exactTitle: book.work.title },
-    ),
-    searchSeriesDetectivePenguinRandomHouse(book.work.author),
-  ]);
-
-  const catalogs = [
-    ...workAndIdentifierCatalogs,
-    ...authorCatalogs.map((catalog, index) => ({
-      sourceId: `google-author-page-${index}`,
-      catalog,
-    })),
-  ];
-
-  const libraryIdentifiers = new Set(book.editions.flatMap((edition) =>
-    [edition.isbn13, edition.isbn10, edition.isbn].map(compactDetectiveIsbn).filter(Boolean),
-  ));
-  const wantedTitle = comparableDetectiveTitle(book.work.title);
-  const wantedAuthor = canonicalDetectiveAuthor(book.work.author);
-
-  const googleEvidence = catalogs.flatMap(({ sourceId, catalog }) =>
-    catalog.items
-      .map((volume) => evidenceForVolume(volume, catalog, book, sourceId))
-      .filter((item): item is SeriesDetectionEvidence => Boolean(item)),
-  );
+    Promise.all([workQuery, ...identifiers.slice(0, 2)].filter(Boolean).map((query) =>
+      scope.run((requestSignal) => safeDetectiveSearch(query, requestSignal), emptyGoogle))),
+    scope.run((requestSignal) => searchDetectiveOpenLibraryBook(book.work.title, book.work.author, requestSignal), emptyOpenLibrary),
+    scope.run((requestSignal) => searchDetectiveOpenLibraryAuthor(book.work.author, requestSignal, undefined, true), emptyOpenLibrary),
+    scope.run((requestSignal) => searchDetectiveOpenLibraryContext(book.work.title, book.work.author, requestSignal, false, undefined, true), emptyOpenLibrary),
+    scope.run(() => searchSeriesDetectiveHardcover(workQuery, false, { exactTitle: book.work.title }), emptyCatalog),
+    scope.run(() => searchSeriesDetectiveHardcover(book.work.author), emptyCatalog),
+    scope.run(() => searchSeriesDetectivePenguinRandomHouse(workQuery, false, { exactTitle: book.work.title }), emptyCatalog),
+    scope.run(() => searchSeriesDetectivePenguinRandomHouse(book.work.author), emptyCatalog),
+  ]).finally(() => scope.dispose());
+  if (signal?.aborted) throw new DOMException('Series Detective search aborted.', 'AbortError');
 
   const openLibraryCandidates = [...openLibraryExact, ...openLibraryAuthor];
-  const openLibraryEvidence = openLibraryCandidates.filter((candidate): candidate is DetectiveOpenLibraryCandidate & { seriesName: string } => Boolean(candidate.seriesName)).map((candidate) => scoreDetectiveEvidence({
-    seriesName: candidate.seriesName,
-    position: candidate.position,
-    title: candidate.work.title,
-    authors: candidate.work.authors,
-    isbn10: candidate.edition.isbn10,
-    isbn13: candidate.edition.isbn13,
-    sourceId: 'open-library',
-    recordId: `open-library:${candidate.recordId}`,
-    providerId: 'open-library',
-    structured: candidate.seriesStructured === true,
-    exactIdentifier: [candidate.edition.isbn13, candidate.edition.isbn10]
-      .map(compactDetectiveIsbn)
-      .filter(Boolean)
-      .some((isbn) => libraryIdentifiers.has(isbn)),
-    exactTitle: comparableDetectiveTitle(candidate.work.title) === wantedTitle
-      || comparableDetectiveTitle(candidate.edition.title) === wantedTitle,
-    exactAuthor: !wantedAuthor || candidate.work.authors
-      .some((author) => detectiveAuthorsCompatible(book.work.author, author)),
-  }));
 
   const providerCandidates: DetectiveMergeCandidate[] = [];
 
-  catalogs.forEach(({ catalog }) => {
+  catalogs.forEach((catalog) => {
     catalog.items.forEach((volume) => {
       const candidate = mergeCandidateFromGoogleVolume(volume, catalog, undefined, book.work.author);
       if (!candidate) return;
 
-      const sameTitle = comparableDetectiveTitle(candidate.work.title) === wantedTitle
-        || comparableDetectiveTitle(candidate.edition.title) === wantedTitle;
-      const exactIsbn = [candidate.edition.isbn13, candidate.edition.isbn10]
-        .map(compactDetectiveIsbn)
-        .filter(Boolean)
-        .some((isbn) => libraryIdentifiers.has(isbn));
-      if (sameTitle || exactIsbn) providerCandidates.push(candidate);
+      providerCandidates.push(candidate);
     });
   });
 
@@ -587,49 +398,7 @@ export async function detectSeriesForBook(
     book.work.author,
   ));
 
-  const mergedEvidence = mergeDetectiveCandidates(providerCandidates)
-    .filter((candidate): candidate is DetectiveMergeCandidate & { seriesName: string } => Boolean(candidate.seriesName))
-    .map((candidate) => scoreDetectiveEvidence({
-      seriesName: candidate.seriesName,
-      position: candidate.position,
-      title: candidate.work.title,
-      authors: candidate.work.authors,
-      isbn10: candidate.edition.isbn10,
-      isbn13: candidate.edition.isbn13,
-      sourceId: `merged-${candidate.seriesProvider ?? candidate.provider}`,
-      recordId: `merged:${normalizeDetectiveText(candidate.work.title)}:${canonicalDetectiveAuthor(candidate.work.authors[0])}`,
-      providerId: candidate.seriesProvider ?? candidate.provider,
-      providerCount: new Set((candidate.membershipClaims ?? []).filter((claim) => detectiveSeriesNamesCompatible(claim.seriesName, candidate.seriesName)).map((claim) => claim.provider)).size,
-      structured: candidate.seriesStructured === true
-        || [candidate.work.title, candidate.edition.title, candidate.work.subtitle, candidate.edition.subtitle]
-          .some((value) => {
-            const explicit = inferDetectiveSeriesFromTitle(value);
-            return Boolean(explicit && detectiveSeriesNamesCompatible(explicit.name, candidate.seriesName));
-          }),
-      exactIdentifier: [candidate.edition.isbn13, candidate.edition.isbn10]
-        .map(compactDetectiveIsbn)
-        .filter(Boolean)
-        .some((isbn) => libraryIdentifiers.has(isbn)),
-      exactTitle: comparableDetectiveTitle(candidate.work.title) === wantedTitle
-        || comparableDetectiveTitle(candidate.edition.title) === wantedTitle,
-      exactAuthor: !wantedAuthor || candidate.work.authors
-        .some((author) => detectiveAuthorsCompatible(book.work.author, author)),
-    }));
-
-  const evidence = [...googleEvidence, ...openLibraryEvidence, ...mergedEvidence];
-  const match = selectVerifiedDetectiveEvidence(evidence);
-  if (match) {
-    return {
-      name: match.seriesName,
-      position: assessDetectiveClaims(match.seriesName, providerCandidates.filter((candidate) =>
-        comparableDetectiveTitle(candidate.work.title) === wantedTitle
-        && candidate.work.authors.some((name) => detectiveAuthorsCompatible(book.work.author, name)))
-        .flatMap((candidate) => candidate.membershipClaims ?? [])).position,
-      discoveryAuthor: safeDetectiveTrim(match.authors.find((author) => safeDetectiveTrim(author))) || undefined,
-    };
-  }
-
-  return selectCorroboratedSubtitleSeries(providerCandidates, book);
+  return selectDetectiveBookMembership(providerCandidates, book);
 }
 
 const detectiveCoverUrl = (volume: DetectiveGoogleVolume): string | undefined => {

@@ -221,7 +221,13 @@ export const mergeDetectiveCandidates = (
   const merged: DetectiveMergeCandidate[] = [];
 
   for (const incoming of candidates) {
-    const workIndex = merged.findIndex((current) => detectiveCandidatesAreSameWork(current, incoming));
+    // Find a matching work *and* compatible membership group. A prior
+    // conflicting label must not prevent later B/B corroboration.
+    const sameWork = (current: DetectiveMergeCandidate) => detectiveCandidatesAreSameWork(current, incoming);
+    const exactGroup = incoming.seriesName ? merged.findIndex((current) => sameWork(current)
+      && Boolean(current.seriesName && detectiveSeriesNamesCompatible(current.seriesName, incoming.seriesName))) : -1;
+    const workIndex = exactGroup >= 0 ? exactGroup : merged.findIndex((current) => sameWork(current)
+      && (!current.seriesName || !incoming.seriesName));
     if (workIndex < 0) {
       merged.push({
         ...incoming,

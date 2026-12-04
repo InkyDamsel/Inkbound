@@ -26,7 +26,7 @@ import { planQuickDetectiveQueries, MAX_QUICK_GOOGLE_QUERIES, planSeriesDiscover
 import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, detectiveCandidatePublishers, isDetectiveRosterNoise, isDetectiveSeriesTitleCandidate } from '../src/features/series/seriesDetectiveBranding';
 import { mapDetectiveOpenLibraryCandidate, parseDetectiveOpenLibrarySeries } from '../src/features/series/seriesDetectiveOpenLibraryApi';
 import { detectiveIsbnIdentity, detectiveEditionIsbns, detectiveKnownAuthorsCompatible, selectDetectiveExplicitSeries, detectiveTitleSeriesHints } from '../src/features/series/seriesDetectiveEvidence';
-import { assessDetectiveClaims, membershipClaim, canPersistDetectiveMembership, verifiedDetectiveWritePosition } from '../src/features/series/seriesDetectiveClaims';
+import { selectDetectiveBookMembership, assessDetectiveClaims, membershipClaim, canPersistDetectiveMembership, verifiedDetectiveWritePosition } from '../src/features/series/seriesDetectiveClaims';
 import { assembleDetectiveCandidates, classifySeriesCandidates, findLibraryBookForCandidate } from '../src/features/series/seriesDetectiveDiscovery';
 import { createBookFromSeriesDetectiveCandidate } from '../src/features/series/seriesDetectiveToLibrary';
 import type { DetectiveMergeCandidate } from '../src/features/series/seriesDetectiveMerge';
@@ -42,8 +42,6 @@ import {
   inferKnownDetectiveSeriesFromDescription,
   inferKnownDetectiveSeriesFromText,
   plausibleDetectiveSeriesSubtitle,
-  scoreDetectiveEvidence,
-  selectVerifiedDetectiveEvidence,
 } from '../src/features/series/seriesDetectiveEvidence';
 
 const divergent = {
@@ -246,23 +244,6 @@ assert.deepEqual(
 // A single provider's exact-ISBN record is not enough when its series label
 // lacks bibliographic context. This blocks edition/translation labels from
 // becoming canonical series identity merely because the ISBN is exact.
-const weakEditionScopedSeries = scoreDetectiveEvidence({
-  seriesName: 'Translated Collection -- tome 2',
-  position: 2,
-  title: 'Example Punishment',
-  authors: ['Example Author'],
-  isbn13: '9780000000002',
-  sourceId: 'open-library',
-  recordId: 'open-library:translated',
-  providerId: 'open-library',
-  providerCount: 1,
-  structured: false,
-  exactIdentifier: true,
-  exactTitle: true,
-  exactAuthor: true,
-});
-assert.equal(selectVerifiedDetectiveEvidence([weakEditionScopedSeries]), null);
-
 // Provider metadata is complementary. Google may know the exact edition
 // while Open Library supplies the missing series relationship.
 const mergedProviders = mergeDetectiveCandidates([
@@ -1048,64 +1029,6 @@ assert.equal(inferDetectiveSeriesFromTitle('Disney A Twisted Tale'), null);
 
 // Same work with/without a bibliographic suffix must merge; unrelated works
 // sharing an ISBN must remain separate.
-// Strong structured exact-work evidence can verify one book.
-const strong = scoreDetectiveEvidence({
-  seriesName: 'Dream Harbor',
-  position: 2,
-  title: 'The Cinnamon Bun Book Store',
-  authors: ['Laurie Gilmore'],
-  sourceId: 'isbn-query',
-  recordId: 'google-volume-1',
-  providerId: 'google-books',
-  structured: true,
-  exactIdentifier: true,
-  exactTitle: true,
-  exactAuthor: true,
-});
-assert.equal(selectVerifiedDetectiveEvidence([strong])?.seriesName, 'Dream Harbor');
-
-// A single title-inferred record is never enough.
-const weak = scoreDetectiveEvidence({
-  seriesName: 'Dream Harbor',
-  position: 2,
-  title: 'The Cinnamon Bun Book Store',
-  authors: ['Laurie Gilmore'],
-  sourceId: 'title-query',
-  recordId: 'google-volume-2',
-  providerId: 'google-books',
-  structured: false,
-  exactIdentifier: false,
-  exactTitle: true,
-  exactAuthor: true,
-});
-assert.equal(selectVerifiedDetectiveEvidence([weak]), null);
-
-// Repeating the SAME provider record through another query must not fake corroboration.
-const duplicateQueryHit = { ...weak, sourceId: 'second-query' };
-assert.equal(selectVerifiedDetectiveEvidence([weak, duplicateQueryHit]), null);
-
-// Two genuinely distinct exact-work records can corroborate title-inferred metadata.
-const distinctEdition = { ...weak, sourceId: 'isbn-query', recordId: 'google-volume-3' };
-assert.equal(selectVerifiedDetectiveEvidence([weak, distinctEdition]), null);
-
-const secondProvider = {
-  ...weak,
-  sourceId: 'open-library',
-  recordId: 'open-library-volume-1',
-  providerId: 'open-library',
-};
-assert.equal(selectVerifiedDetectiveEvidence([weak, secondProvider])?.seriesName, 'Dream Harbor');
-
-// Wrong-author metadata must not verify an inferred relationship.
-const wrongAuthor = scoreDetectiveEvidence({
-  ...weak,
-  recordId: 'google-volume-4',
-  providerId: 'google-books',
-  authors: ['Someone Else'],
-  exactAuthor: false,
-});
-assert.equal(selectVerifiedDetectiveEvidence([wrongAuthor]), null);
-
 // Beta #001: the two Karin Slaughter series must retain distinct identities.
 assert.equal(detectiveSeriesNamesCompatible('Grant County', 'Will Trent'), false);
 assert.equal(detectiveSeriesNamesCompatible('Grant County', 'Grant County Series'), true);
@@ -1460,4 +1383,33 @@ async function verifyDetectiveRequestBudget() {
     assert.equal(cancelled.signal.aborted, true);
   } finally { cancelled.dispose(); }
 }
+// Claude's remaining adversarial cases: international identity, cross-series
+// descriptions, conflicting group merge, and the actual canonical seed selector.
+assert.equal(canonicalDetectiveAuthor('Мария Петрова'), 'мария петрова');
+assert.equal(detectiveAuthorsCompatible('Мария Петрова', 'Anyone Else'), false);
+assert.equal(detectiveAuthorsCompatible('', 'Anyone Else'), false);
+assert.equal(detectiveAuthorsCompatible('Unknown author', 'Unknown author'), false);
+assert.equal(detectiveAuthorsCompatible('王小明', '王小明'), true);
+assert.equal(detectiveAuthorsCompatible('王小明', '李小明'), false);
+assert.equal(detectiveAuthorsCompatible('Zoë Reader', 'Zoe Reader'), true);
+assert.equal(detectiveAuthorsCompatible('مُحَمَّد', 'Different Author'), false);
+assert.equal(inferKnownDetectiveSeriesFromDescription('Book 2 of the Other Saga. A tense standoff for fans of the Sample Series novels.', 'Sample Series'), null);
+assert.equal(inferKnownDetectiveSeriesFromDescription('Bestselling Willing Trenton author. A thriller.', 'Will Trent'), null);
+
+const seedClaimsAnchor = pipelineRecord('hardcover', 'Anchor Novel', 'A. Reader', 'Fixture Saga', 1, 'fixture-series');
+const seedClaimsOther = pipelineRecord('penguin-random-house', 'Anchor Novel', 'A. Reader', 'Fixture Saga', 1);
+assert.equal(selectDetectiveBookMembership([seedClaimsAnchor], pipelineOwned), null);
+assert.equal(selectDetectiveBookMembership([{ ...seedClaimsAnchor, membershipClaims: [] }, { ...seedClaimsOther, membershipClaims: [] }], pipelineOwned), null);
+assert.equal(selectDetectiveBookMembership([seedClaimsAnchor, { ...seedClaimsOther, membershipClaims: [] }], pipelineOwned), null);
+assert.equal(selectDetectiveBookMembership([seedClaimsAnchor, seedClaimsOther], pipelineOwned)?.position, 1);
+assert.equal(selectDetectiveBookMembership([seedClaimsAnchor, { ...seedClaimsOther, membershipClaims: membershipClaim('penguin-random-house', 'other', 'Fixture Saga') }], pipelineOwned)?.position, null);
+const seedClaimsConflict = pipelineRecord('open-library', 'Anchor Novel', 'A. Reader', 'Other Saga', 1);
+assert.equal(selectDetectiveBookMembership([seedClaimsAnchor, seedClaimsOther, seedClaimsConflict], pipelineOwned), null);
+const seedClaimsUnrelated = pipelineRecord('open-library', 'Different Novel', 'A. Reader', 'Fixture Saga', 1);
+assert.equal(selectDetectiveBookMembership([seedClaimsAnchor, seedClaimsUnrelated], pipelineOwned), null);
+const mergedConflictGroups = mergeDetectiveCandidates([seedClaimsConflict, seedClaimsAnchor, seedClaimsOther]);
+assert.equal(mergedConflictGroups.length, 2);
+assert.deepEqual(mergedConflictGroups.find((candidate) => candidate.seriesName === 'Fixture Saga')?.providerSources?.sort(), ['hardcover', 'penguin-random-house']);
+assert.equal(assembleDetectiveCandidates('Fixture Saga', 'A. Reader', [seedClaimsConflict, seedClaimsAnchor, seedClaimsOther], [pipelineOwned]).candidates.find((candidate) => candidate.work.title === 'Anchor Novel')?.verification, 'review');
+
 void verifyDetectiveRequestBudget().then(() => console.log('Inkbound Series Detective recovery regressions passed.')).catch((error) => { console.error(error); process.exitCode = 1; });
