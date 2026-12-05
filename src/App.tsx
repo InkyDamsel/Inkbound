@@ -78,7 +78,7 @@ import {
 import { withBookOwnership } from './features/ownership/bookOwnership';
 import { syncNativeLibraryLoanReminders } from './features/loans/nativeLibraryLoanReminders';
 import { replaceCanonicalLibrary, replaceCanonicalSessions } from './features/library/libraryMutations';
-import { openLibrarySeriesForBook } from './features/library/libraryNavigation';
+import { openLibraryBooksSection, openLibrarySeriesForBook } from './features/library/libraryNavigation';
 import { getActiveEdition, withReadingStatus } from './features/reading/bookReadingState';
 import { withCustomReadingStatus } from './features/reading/customReadingStatuses';
 import {
@@ -225,6 +225,11 @@ export default function App() {
     return () => window.removeEventListener(BACKUP_RESTORE_STATE_EVENT, refreshRestoreState);
   }, [ownerUid]);
   const [activeTab, setActiveTab] = usePersistentState<NavTab>('inkbound_active_tab', 'home');
+  // A Home shortcut seeds the existing Library filter for this visit only.
+  const [libraryEntryStatus, setLibraryEntryStatus] = useState<ReadingStatus | undefined>();
+  useEffect(() => {
+    if (activeTab !== 'library') setLibraryEntryStatus(undefined);
+  }, [activeTab]);
   const [isDarkMode, setIsDarkMode] = useState(() => {
     const savedTheme = readRuntimeValue(THEME_STORAGE_KEY);
     return savedTheme ? savedTheme === 'dark' : true;
@@ -969,8 +974,8 @@ export default function App() {
     <ResponsiveShell navigation={<Navbar activeTab={activeTab} setActiveTab={setActiveTab} books={books} onSelectBook={setSelectedBookForDetails} onOpenAddBook={() => setIsAddBookOpen(true)} onOpenTimer={() => openTimer()} isDarkMode={isDarkMode} setIsDarkMode={setIsDarkMode} />}>
       <ReadingWidgetSyncBridge books={books} sessions={sessions} onOpenTimer={openTimer} />
       <main className="inkbound-main-content"><ResponsiveContainer width="wide">
-        {activeTab === 'home' && <HomeDashboard books={books} sessions={sessions} onSelectBook={setSelectedBookForDetails} onStartSessionForBook={(book) => openTimer(book.id)} onUpdateStatus={handleUpdateStatus} onNavigateToTab={setActiveTab} onOpenAddBook={() => setIsAddBookOpen(true)} />}
-        {activeTab === 'library' && <LibraryScreen books={books} onAddReferenceToLibrary={addReferenceToLibrary} selectedBookIds={selectedBookIds} onToggleSelectBook={handleToggleSelectBook} onSelectAll={setSelectedBookIds} onClearSelection={() => setSelectedBookIds([])} onSelectBook={setSelectedBookForDetails} onOpenBatchEdit={() => setIsBatchEditOpen(true)} onOpenAddBook={() => setIsAddBookOpen(true)} />}
+        {activeTab === 'home' && <HomeDashboard books={books} sessions={sessions} onSelectBook={setSelectedBookForDetails} onStartSessionForBook={(book) => openTimer(book.id)} onUpdateStatus={handleUpdateStatus} onNavigateToTab={setActiveTab} onViewCurrentlyReading={() => { openLibraryBooksSection(); setLibraryEntryStatus('currently-reading'); setActiveTab('library'); }} onOpenAddBook={() => setIsAddBookOpen(true)} />}
+        {activeTab === 'library' && <LibraryScreen books={books} initialReadingStatus={libraryEntryStatus} onAddReferenceToLibrary={addReferenceToLibrary} selectedBookIds={selectedBookIds} onToggleSelectBook={handleToggleSelectBook} onSelectAll={setSelectedBookIds} onClearSelection={() => setSelectedBookIds([])} onSelectBook={setSelectedBookForDetails} onOpenBatchEdit={() => setIsBatchEditOpen(true)} onOpenAddBook={() => setIsAddBookOpen(true)} />}
         {activeTab === 'duplicates' && <DuplicateManagerScreen books={books} onMergeGroup={handleMergeDuplicateGroup} onSelectBook={setSelectedBookForDetails} onUpdateBook={handleUpdateBook} />}
         {activeTab === 'tbr' && <TBRScreen books={books} onSelectBook={setSelectedBookForDetails} onUpdateStatus={handleUpdateStatus} onUpdatePriority={handleUpdatePriority} />}
         {activeTab === 'sessions' && <div className="space-y-8"><ReadingActivityOverview books={books} sessions={sessions} onSelectBook={setSelectedBookForDetails} onUpdateBook={handleUpdateBook} /><ReadingSessionsScreen books={books} sessions={sessions} onOpenTimer={openTimer} onSelectBook={setSelectedBookForDetails} onSaveManualSession={handleSaveManualSession} onSaveManualSessions={handleSaveManualSessions} onUpdateSession={handleUpdateSession} onDeleteSession={handleDeleteSession} /></div>}
