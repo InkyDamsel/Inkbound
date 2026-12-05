@@ -45,6 +45,24 @@ import {
   shouldRemoteChangeReplacePending,
 } from '../src/features/sync/syncConflictPolicy';
 
+
+// Home is a five-book preview, not a second collection catalog or a separate reading-status filter.
+const homeNavigationSource = fs.readFileSync(new URL('../src/components/HomeDashboard.tsx', import.meta.url), 'utf8');
+const libraryNavigationAppSource = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+const libraryEntrySource = fs.readFileSync(new URL('../src/components/LibraryScreen.tsx', import.meta.url), 'utf8');
+const librarySectionNavigationSource = fs.readFileSync(new URL('../src/features/library/libraryNavigation.ts', import.meta.url), 'utf8');
+assert.doesNotMatch(homeNavigationSource, /eyebrow="Your shelves"|book\.collections\.forEach/);
+assert.match(homeNavigationSource, /books\.slice\(0, 5\)/);
+assert.match(homeNavigationSource, /title="Currently Reading"[^\n]*onAction=\{onViewCurrentlyReading\}/);
+assert.match(homeNavigationSource, /onNavigateToLibrary=\{\(\) => onNavigateToTab\('library'\)\}/);
+assert.match(libraryNavigationAppSource, /onViewCurrentlyReading=\{\(\) => \{ openLibraryBooksSection\(\); setLibraryEntryStatus\('currently-reading'\); setActiveTab\('library'\); \}\}/);
+assert.match(libraryNavigationAppSource, /<LibraryScreen books=\{books\} initialReadingStatus=\{libraryEntryStatus\}/);
+assert.match(libraryNavigationAppSource, /if \(activeTab !== 'library'\) setLibraryEntryStatus\(undefined\);/);
+assert.match(librarySectionNavigationSource, /export function openLibraryBooksSection\(\) \{\s*writeRuntimeJson\(LIBRARY_SECTION_STORAGE_KEY, DEFAULT_LIBRARY_SECTION\);\s*notifyRuntimeStorageChanged\(LIBRARY_SECTION_STORAGE_KEY\);/);
+assert.match(librarySectionNavigationSource, /DEFAULT_LIBRARY_SECTION: LibrarySection = 'books'/);
+assert.match(libraryEntrySource, /useState<string>\(initialReadingStatus \?\? 'all'\)/);
+assert.match(libraryEntrySource, /activeCategory !== 'all' && book\.status !== activeCategory as ReadingStatus/);
+
 const canonicalInputSource = fs.readFileSync(new URL('../src/components/form/CanonicalInput.tsx', import.meta.url), 'utf8');
 const webReadingSessionSource = fs.readFileSync(new URL('../src/components/ReadingSessionModal.tsx', import.meta.url), 'utf8');
 const webSessionEditorSource = fs.readFileSync(new URL('../src/components/SessionEditorModal.tsx', import.meta.url), 'utf8');
