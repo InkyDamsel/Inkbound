@@ -141,3 +141,46 @@ assert.match(
 
 assert.match(appSource, /!canPersistDetectiveMembership\(candidate\)/, 'Detective save must recheck membership-specific corroboration.');
 assert.match(appSource, /verifiedDetectiveWritePosition\(candidate\)/, 'Detective save must not persist single-source numbers.');
+
+
+// Live Phase 0 response shape (public, synthetic IDs; no production payload).
+const {
+  decodeHardcoverSearch,
+  selectAnchoredHardcoverSeries,
+  HARDCOVER_ROSTER_QUERY,
+} = await import('../functions/src/seriesDetectiveHardcoverRetrieval.js');
+const hit = { document: { id: 101, title: 'Anchor Novel' } };
+for (const payload of [[hit], { hits: [hit] }, JSON.stringify({ hits: [hit] })]) {
+  assert.deepEqual(decodeHardcoverSearch(payload), { recognized: true, documents: [hit.document] });
+}
+assert.deepEqual(decodeHardcoverSearch({ hits: [] }), { recognized: true, documents: [] });
+assert.equal(decodeHardcoverSearch({ unexpected: [] }).recognized, false);
+assert.equal(decodeHardcoverSearch('not json').recognized, false);
+const anchor = { title: 'Anchor Novel', author: 'A. Reader' };
+const anchorBook = {
+  id: 101, canonical_id: null, title: 'Anchor Novel',
+  contributions: [{ author: { name: 'A. Reader' } }],
+  book_series: [
+    { position: 2, series: { id: 11, name: 'Fixture Saga' } },
+    { position: 3, series: { id: 12, name: 'Fixture Reading Order' } },
+  ],
+};
+const unrelated = { ...anchorBook, id: 102, contributions: [{ author: { name: 'Other Author' } }],
+  book_series: [{ series: { id: 99, name: 'Fixture Saga' } }] };
+assert.deepEqual(selectAnchoredHardcoverSeries([anchorBook, unrelated], [anchor], 'Fixture Saga'), { ids: [11], partial: false });
+assert.deepEqual(selectAnchoredHardcoverSeries([anchorBook], [anchor], 'Fixture Reading Order'), { ids: [12], partial: false });
+assert.deepEqual(selectAnchoredHardcoverSeries([anchorBook], [anchor]), { ids: [11, 12], partial: false });
+assert.deepEqual(selectAnchoredHardcoverSeries([anchorBook, { ...anchorBook, id: 103 }], [anchor], 'Fixture Saga'), { ids: [], partial: true });
+assert.deepEqual(selectAnchoredHardcoverSeries([{ ...anchorBook, canonical_id: 200 }], [anchor], 'Fixture Saga'), { ids: [], partial: true });
+assert.deepEqual(selectAnchoredHardcoverSeries([anchorBook], [{ title: 'Anchor Novel', author: 'Wrong Author' }], 'Fixture Saga'), { ids: [], partial: true });
+assert.deepEqual(selectAnchoredHardcoverSeries([anchorBook], [], 'Fixture Saga'), { ids: [], partial: true });
+const unicodeAnchor = { title: 'Книга', author: 'Автор' };
+const unicodeBook = { ...anchorBook, title: unicodeAnchor.title, contributions: [{ author: { name: unicodeAnchor.author } }] };
+assert.deepEqual(selectAnchoredHardcoverSeries([unicodeBook], [unicodeAnchor], 'Fixture Saga'), { ids: [11], partial: false });
+assert.match(HARDCOVER_ROSTER_QUERY, /id:\s*\{_eq:\s*\$id\}/);
+assert.match(HARDCOVER_ROSTER_QUERY, /offset:\s*\$offset/);
+assert.doesNotMatch(detectiveCatalogServer, /_ilike\b/);
+assert.match(detectiveCatalogServer, /decodeHardcoverSearch\(searchData\.search\?\.results\)/);
+assert.match(detectiveCatalogServer, /selectAnchoredHardcoverSeries\(books, anchors, options\.seriesName\)/);
+assert.match(detectiveEngineSource, /anchorBooks: seriesBooks\.map/);
+console.log('Detective Hardcover live-response and anchored retrieval guards passed.');
