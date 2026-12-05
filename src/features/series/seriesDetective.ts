@@ -590,6 +590,7 @@ export async function findMissingSeriesBooks(
       scope.run((requestSignal) => searchDetectiveOpenLibraryContext(seriesName, author, requestSignal, true, recordOpenLibraryFailure, true), olFallback),
       scope.run(() => searchSeriesDetectiveHardcover(`${seriesName} ${author}`, true, {
         seriesName, anchorTitles: seriesBooks.map((book) => book.work.title), anchorAuthor: author,
+        anchorBooks: seriesBooks.map((book) => ({ title: book.work.title, author: book.work.author })),
       }), catalogFallback),
       scope.run(() => searchSeriesDetectiveHardcover(author), catalogFallback),
       scope.run(() => searchSeriesDetectivePenguinRandomHouse(`${seriesName} ${author}`, true, {
