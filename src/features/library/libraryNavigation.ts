@@ -13,6 +13,12 @@ export const DEFAULT_LIBRARY_SECTION: LibrarySection = 'books';
 const APP_TAB_STORAGE_KEY = 'inkbound_active_tab';
 export const SERIES_FOCUS_BOOK_STORAGE_KEY = 'inkbound_library_series_focus_book';
 
+/** Select My Library > Books without changing reading records or other preferences. */
+export function openLibraryBooksSection() {
+  writeRuntimeJson(LIBRARY_SECTION_STORAGE_KEY, DEFAULT_LIBRARY_SECTION);
+  notifyRuntimeStorageChanged(LIBRARY_SECTION_STORAGE_KEY);
+}
+
 /**
  * Navigate into My Library > Series and remember which library item should be
  * revealed. Both App and LibraryScreen already consume these persistent keys,
