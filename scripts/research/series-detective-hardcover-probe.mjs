@@ -155,15 +155,14 @@ async function main() {
     requestLog.push(record);
     return { ...record, data };
   };
-  const oldTitle = await call('oldTitle', { value: benchmark[0].title });
-  const oldSeries = await call('oldSeries', { value: benchmark[0].series });
+  // Legacy queries were investigated separately; do not repeat forbidden operations.
+  const legacyQueries = { status: 'skipped', reason: 'Legacy query returned HTTP 403; supported search independently returned HTTP 200.' };
   const cases = [];
   for (const input of benchmark) {
     if (stopReason) break;
     cases.push(await probeCase(input, call));
   }
-  const statusOnly = ({data, ...status}) => status;
-  console.log(JSON.stringify({ schema: 1, retrievedAt: new Date().toISOString(), provider: 'Hardcover', baseline: 'e656a896aeca23e891d9cc59883dc757e7a7be46', limits: {maxRequests, pageSize, maxPages, maxSeriesPerAnchor}, legacyQueries: [statusOnly(oldTitle), statusOnly(oldSeries)], cases, requestLog, stopReason, note: 'Read-only catalog assertions, not verified work identities, complete series, or library missing-book decisions. No reader data queried.' }, null, 2));
+  console.log(JSON.stringify({ schema: 1, retrievedAt: new Date().toISOString(), provider: 'Hardcover', baseline: 'e656a896aeca23e891d9cc59883dc757e7a7be46', limits: {maxRequests, pageSize, maxPages, maxSeriesPerAnchor}, legacyQueries, cases, requestLog, stopReason, note: 'Read-only catalog assertions, not verified work identities, complete series, or library missing-book decisions. No reader data queried.' }, null, 2));
   if (stopReason) process.exitCode = 2;
 }
 main().catch(() => { console.error('Probe failed unexpectedly; no raw exception or credentials emitted.'); process.exitCode = 1; });
