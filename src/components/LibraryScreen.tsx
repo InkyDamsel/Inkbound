@@ -36,6 +36,7 @@ import { ChiliPepperIcon } from './reading/IconStepRating';
 
 interface LibraryScreenProps {
   books: UserBookRecord[];
+  initialReadingStatus?: ReadingStatus;
   onAddReferenceToLibrary: AddReferenceToLibrary;
   selectedBookIds: string[];
   onToggleSelectBook: (id: string) => void;
@@ -57,6 +58,7 @@ const normalizeTag = tagIdentity;
 
 export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   books,
+  initialReadingStatus,
   onAddReferenceToLibrary,
   selectedBookIds,
   onToggleSelectBook,
@@ -71,7 +73,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   const [section, setSection] = usePersistentState<LibrarySection>(LIBRARY_SECTION_STORAGE_KEY, DEFAULT_LIBRARY_SECTION);
   const [viewMode, setViewMode] = useState<ViewMode>('grid');
   const [filtersExpanded, setFiltersExpanded] = usePersistentState<boolean>('inkbound_library_filters_expanded', false);
-  const [activeCategory, setActiveCategory] = useState('all');
+  const [activeCategory, setActiveCategory] = useState<string>(initialReadingStatus ?? 'all');
   const [customOwnershipCategories, setCustomOwnershipCategories] = useState<CustomOwnershipCategory[]>(() => readCustomOwnershipCategories());
   const [customReadingStatuses, setCustomReadingStatuses] = useState<CustomReadingStatus[]>(() => readCustomReadingStatuses());
   const [searchFilter, setSearchFilter] = useState('');
