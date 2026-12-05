@@ -1,5 +1,6 @@
 import { defineSecret } from 'firebase-functions/params';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
+import { decodeHardcoverSearch, normalizeHardcoverSeries, selectAnchoredHardcoverSeries, HARDCOVER_ANCHOR_LIMIT, HARDCOVER_ROSTER_PAGE_SIZE, HARDCOVER_ROSTER_PAGE_LIMIT, HARDCOVER_ROSTER_QUERY, type HardcoverAnchor } from './seriesDetectiveHardcoverRetrieval.js';
 
 const HARDCOVER_API_TOKEN = defineSecret('HARDCOVER_API_TOKEN');
 const GOOGLE_BOOKS_API_KEY = defineSecret('GOOGLE_BOOKS_API_KEY');
@@ -178,6 +179,7 @@ interface HardcoverSeriesMembership {
 
 interface HardcoverBook {
   id?: number | string;
+  canonical_id?: number | string | null;
   title?: string;
   subtitle?: string;
   description?: string;
@@ -264,71 +266,11 @@ const authorNames = (result: SearchResult): string[] => {
   return ['Unknown author'];
 };
 
-const normalizeHardcoverText = (value?: string): string =>
-  value?.trim().toLocaleLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() ?? '';
-
-const normalizeHardcoverSeries = (value?: string): string => {
-  const tokens = normalizeHardcoverText(value).split(' ').filter(Boolean);
-  // Generic series qualifiers only; no franchise-specific aliases.
-  while (tokens.length > 1 && ['a', 'an', 'the'].includes(tokens[0])) tokens.shift();
-  while (
-    tokens.length > 1
-    && ['series', 'saga', 'novel', 'novels', 'book', 'books', 'collection', 'collections', 'trilogy', 'duology', 'duet', 'quartet', 'quintet', 'sextet', 'septet', 'octet'].includes(tokens[tokens.length - 1])
-  ) tokens.pop();
-  return tokens.filter((token) => token !== 'x' && token !== 'and').join(' ');
-};
-
-// Hardcover stores "Hades x Persephone", "Hades & Persephone" and "The
-// Selection Series" as different strings. A raw %name% ILIKE only finds the
-// exact spelling, so match on the significant tokens in order instead. The
-// strict normalized-equality check below still decides which series is used.
-const hardcoverSeriesPattern = (value: string): string => {
-  const tokens = normalizeHardcoverSeries(value).split(' ').filter(Boolean);
-  return tokens.length ? `%${tokens.join('%')}%` : `%${value.trim()}%`;
-};
-
-// Anchor titles come from the reader's own library, where a title may carry a
-// subtitle or edition suffix that Hardcover omits (or vice versa).
-const hardcoverTitleMatchesAnchor = (anchors: string[], title?: string): boolean => {
-  const normalized = normalizeHardcoverText(title);
-  if (!normalized) return false;
-  return anchors.some((anchor) =>
-    anchor === normalized
-    || normalized.startsWith(`${anchor} `)
-    || anchor.startsWith(`${normalized} `),
-  );
-};
-
 const hardcoverBookAuthors = (book?: HardcoverBook, fallback: string[] = []): string[] => {
   const authors = book?.contributions
     ?.map((contribution) => contribution.author?.name?.trim())
     .filter((name): name is string => Boolean(name)) ?? [];
   return authors.length ? authors : fallback.length ? fallback : ['Unknown author'];
-};
-
-const hardcoverTitlesMatch = (left?: string, right?: string): boolean => {
-  const a = normalizeHardcoverText(left);
-  const b = normalizeHardcoverText(right);
-  return Boolean(a && b && a === b);
-};
-
-const parseSearchResults = (value: unknown): SearchResult[] => {
-  if (Array.isArray(value)) {
-    return value.flatMap((item) => {
-      if (!item || typeof item !== 'object') return [];
-      const record = item as Record<string, unknown>;
-      if (record.document && typeof record.document === 'object') return [record.document as SearchResult];
-      return [item as SearchResult];
-    });
-  }
-  if (typeof value === 'string') {
-    try {
-      return parseSearchResults(JSON.parse(value));
-    } catch {
-      return [];
-    }
-  }
-  return [];
 };
 
 async function hardcoverGraphql<T>(
@@ -359,74 +301,59 @@ async function detectiveHardcoverCatalog(
     seriesName?: string;
     anchorTitles?: string[];
     anchorAuthor?: string;
+    anchorBooks?: HardcoverAnchor[];
   } = {},
 ) {
   const token = HARDCOVER_API_TOKEN.value();
   if (!token) throw new HttpsError('failed-precondition', 'Series Detective Hardcover search is not configured.');
 
-  const searchData = await hardcoverGraphql<{ search?: { results?: unknown } }>(
-    token,
-    `query SeriesDetectiveSearch($q: String!) {
-      search(query: $q, query_type: "Book", per_page: 40, page: 1) { results }
-    }`,
-    { q: query },
-  );
-
-  const searchResults = parseSearchResults(searchData.search?.results).filter((result) => result.title);
-  const ids = searchResults.map((result) => Number(result.id)).filter((id) => Number.isFinite(id));
-
+  // Resolve actual owned anchors first; retain the ordinary query for seed
+  // detection and author bibliography. Never expand an unanchored name hit.
+  const suppliedAnchors = options.anchorBooks?.length
+    ? options.anchorBooks
+    : (options.anchorTitles ?? []).map((title) => ({ title, author: options.anchorAuthor ?? '' }));
+  const anchors = suppliedAnchors.filter((anchor) => anchor.title.trim() && anchor.author.trim()).slice(0, HARDCOVER_ANCHOR_LIMIT);
+  const queries = expandSeries && anchors.length
+    ? [...new Set(anchors.map((anchor) => `${anchor.title} ${anchor.author}`.slice(0, 300)))]
+    : [query];
   let providerPartial = false;
-  let editions: HardcoverEdition[] = [];
-  let books: HardcoverBook[] = [];
-
-  // Search is useful for discovery, but seed reconciliation should not depend
-  // on ranking. When Inkbound already knows the title, ask Hardcover's catalog
-  // directly for that title and read its structured book_series relationship.
-  if (options.exactTitle?.trim()) {
+  const searchResults: SearchResult[] = [];
+  const seenSearchIds = new Set<number>();
+  for (const q of queries) {
     try {
-      const exactTitle = options.exactTitle.trim();
-      const direct = await hardcoverGraphql<{ books?: HardcoverBook[] }>(
+      const searchData = await hardcoverGraphql<{ search?: { results?: unknown } }>(
         token,
-        `query SeriesDetectiveExactBook($titlePattern: String!) {
-          books(
-            where: {
-              title: { _ilike: $titlePattern }
-              canonical_id: { _is_null: true }
-            }
-            limit: 40
-          ) {
-            id title subtitle description release_year image { url }
-            contributions { author { name } }
-            book_series { position series { id name } }
-          }
+        `query SeriesDetectiveSearch($q: String!) {
+          search(query: $q, query_type: "Book", per_page: 40, page: 1) { results }
         }`,
-        { titlePattern: exactTitle },
+        { q },
       );
-      const exactBooks = (direct.books ?? []).filter((book) => hardcoverTitlesMatch(book.title, exactTitle));
-      for (const book of exactBooks) {
-        const id = String(book.id ?? '');
-        if (!id) continue;
-        const index = books.findIndex((candidate) => String(candidate.id ?? '') === id);
-        if (index >= 0) books[index] = { ...books[index], ...book };
-        else books.push(book);
+      const decoded = decodeHardcoverSearch(searchData.search?.results);
+      if (!decoded.recognized) providerPartial = true;
+      for (const raw of decoded.documents) {
+        const result = raw as SearchResult;
+        const id = Number(result.id);
+        if (!result.title || !Number.isSafeInteger(id) || id <= 0) { providerPartial = true; continue; }
+        if (seenSearchIds.has(id)) continue;
+        seenSearchIds.add(id);
+        searchResults.push(result);
       }
-      exactBooks
-        .map((book) => Number(book.id))
-        .filter((id) => Number.isFinite(id))
-        .forEach((id) => {
-          if (!ids.includes(id)) ids.push(id);
-        });
     } catch (error) {
-      console.warn('Series Detective Hardcover exact-title lookup unavailable.', error);
+      console.warn('Series Detective Hardcover anchor search unavailable.', error);
       providerPartial = true;
+      // Do not continue through a provider access/rate limit failure.
+      if (error instanceof Error && /returned (401|403|429)\b/.test(error.message)) break;
     }
   }
+  const ids = [...seenSearchIds];
+  let editions: HardcoverEdition[] = [];
+  const books: HardcoverBook[] = [];
   if (ids.length > 0) {
     const detailData = await hardcoverGraphql<{ editions?: HardcoverEdition[]; books?: HardcoverBook[] }>(
       token,
       `query SeriesDetectiveDetails($ids: [Int!]!) {
         books(where: { id: { _in: $ids } }, limit: 160) {
-          id title subtitle description release_year image { url }
+          id title canonical_id subtitle description release_year image { url }
           contributions { author { name } }
           book_series { position series { id name } }
         }
@@ -444,133 +371,57 @@ async function detectiveHardcoverCatalog(
       { ids },
     );
     editions = detailData.editions ?? [];
-    const detailedBooks = detailData.books ?? [];
-    detailedBooks.forEach((book) => {
-      const key = String(book.id ?? '');
-      if (!key) return;
-      const index = books.findIndex((candidate) => String(candidate.id ?? '') === key);
-      if (index >= 0) books[index] = { ...books[index], ...book };
-      else books.push(book);
-    });
+    books.push(...(detailData.books ?? []));
+    if (!Array.isArray(detailData.books) || !Array.isArray(detailData.editions) || editions.length >= 240) providerPartial = true;
   }
 
-  if (expandSeries && options.seriesName?.trim()) {
-    try {
-      const requestedSeries = options.seriesName.trim();
-      const anchors = (options.anchorTitles ?? [])
-        .map(normalizeHardcoverText)
-        .filter(Boolean);
-
-      const seriesData = await hardcoverGraphql<{ series?: HardcoverSeries[] }>(
-        token,
-        `query SeriesDetectiveDirectSeries($seriesPattern: String!) {
-          series(
-            where: {
-              name: { _ilike: $seriesPattern }
-              books_count: { _gt: 0 }
-              canonical_id: { _is_null: true }
-            }
-            order_by: { books_count: desc }
-            limit: 40
-          ) {
-            id
-            name
-            book_series(
-              limit: 250
-              order_by: [{ position: asc_nulls_last }, { book: { users_count: desc } }]
-              where: {
-                book: {
-                  canonical_id: { _is_null: true }
-                  is_partial_book: { _eq: false }
-                }
-                compilation: { _eq: false }
-              }
-            ) {
-              position
-              series { id name }
-              book {
-                id title subtitle description release_year image { url }
-                contributions { author { name } }
-              }
-            }
+  if (expandSeries) {
+    const selected = selectAnchoredHardcoverSeries(books, anchors, options.seriesName);
+    if (selected.partial || !anchors.length) providerPartial = true;
+    const expandedIds = new Set<number>();
+    let stopExpansion = false;
+    for (const id of selected.ids) {
+      if (stopExpansion) break;
+      for (let page = 0; page < HARDCOVER_ROSTER_PAGE_LIMIT; page++) {
+        try {
+          const data = await hardcoverGraphql<{ series?: HardcoverSeries[] }>(
+            token, HARDCOVER_ROSTER_QUERY,
+            { id, offset: page * HARDCOVER_ROSTER_PAGE_SIZE, limit: HARDCOVER_ROSTER_PAGE_SIZE },
+          );
+          const series = data.series?.find((candidate) => Number(candidate.id) === id);
+          if (!series?.name?.trim() || !Array.isArray(series.book_series)) { providerPartial = true; break; }
+          for (const membership of series.book_series) {
+            const book = membership.book;
+            const bookId = Number(book?.id);
+            if (!book || !Number.isSafeInteger(bookId) || bookId <= 0) { providerPartial = true; continue; }
+            expandedIds.add(bookId);
+            const index = books.findIndex((candidate) => String(candidate.id) === String(book.id));
+            const existing = index >= 0 ? books[index] : undefined;
+            const nextMembership: HardcoverSeriesMembership = { position: membership.position, series: { id: series.id, name: series.name } };
+            const memberships = [...(existing?.book_series ?? []), nextMembership];
+            const distinct = memberships.filter((item, idx) => memberships.findIndex((other) =>
+              String(other.series?.id ?? '') === String(item.series?.id ?? '')
+              && other.series?.name === item.series?.name && other.position === item.position) === idx);
+            const next = { ...existing, ...book, book_series: distinct };
+            if (index >= 0) books[index] = next;
+            else books.push(next);
           }
-        }`,
-        { seriesPattern: hardcoverSeriesPattern(requestedSeries) },
-      );
-
-      const requestedSeriesIdentity = normalizeHardcoverSeries(requestedSeries);
-      const sameNameSeries = (seriesData.series ?? []).filter((series) =>
-        Boolean(requestedSeriesIdentity)
-        && normalizeHardcoverSeries(series.name) === requestedSeriesIdentity,
-      );
-      // Establish the owned title/author anchor before considering any other
-      // record. Same-name catalog series are not inherently the same series.
-      const anchoredSeries = sameNameSeries.filter((series) =>
-        anchors.length > 0 && (series.book_series ?? []).some((membership) =>
-          hardcoverTitleMatchesAnchor(anchors, membership.book?.title)
-          && (!options.anchorAuthor?.trim() || hardcoverBookAuthors(membership.book)
-            .some((name) => normalizeHardcoverText(name) === normalizeHardcoverText(options.anchorAuthor))),
-        ),
-      );
-      const familyBooks = sameNameSeries.flatMap((series) =>
-        (series.book_series ?? []).map((membership) => membership.book).filter(
-          (book): book is HardcoverBook => Boolean(book?.id),
-        ),
-      );
-      const familyBookIds = new Set(familyBooks.map((book) => String(book.id)));
-      const familyAuthors = new Set(familyBooks.flatMap((book) =>
-        hardcoverBookAuthors(book).map(normalizeHardcoverText).filter(Boolean),
-      ));
-      // Shared-world series can be split into one Hardcover series record per
-      // contributing author. Only expand beyond the anchored record when the
-      // same-name family demonstrates multiple works and multiple authors.
-      const sharedWorldFamily = anchoredSeries.length > 0
-        && familyBookIds.size >= 3
-        && familyAuthors.size >= 2;
-      const matchingSeries = sharedWorldFamily ? sameNameSeries : anchoredSeries;
-
-      const memberships = matchingSeries.flatMap((series) => series.book_series ?? []);
-      const directSeriesBooks: HardcoverBook[] = memberships.flatMap((membership) => {
-        const book = membership.book;
-        if (!book?.id) return [];
-        const parentSeries = matchingSeries.find((candidate) =>
-          candidate.book_series?.includes(membership));
-        const directBook: HardcoverBook = {
-          ...book,
-          book_series: [{
-            position: membership.position,
-            series: membership.series ?? {
-              id: parentSeries?.id,
-              name: parentSeries?.name,
-            },
-          }],
-        };
-        return [directBook];
-      });
-
-      directSeriesBooks.forEach((book) => {
-        const key = String(book.id ?? '');
-        const index = books.findIndex((candidate) => String(candidate.id ?? '') === key);
-        if (index >= 0) {
-          const existingMemberships = books[index].book_series ?? [];
-          books[index] = {
-            ...books[index],
-            ...book,
-            book_series: [...existingMemberships, ...(book.book_series ?? [])],
-          };
-        } else {
-          books.push(book);
+          if (series.book_series.length < HARDCOVER_ROSTER_PAGE_SIZE) break;
+          if (page === HARDCOVER_ROSTER_PAGE_LIMIT - 1) providerPartial = true;
+        } catch (error) {
+          console.warn('Series Detective Hardcover anchored roster unavailable.', error);
+          providerPartial = true;
+          if (error instanceof Error && /returned (401|403|429)\b/.test(error.message)) stopExpansion = true;
+          break;
         }
-      });
-
-      const directIds = [...new Set(directSeriesBooks
-        .map((book) => Number(book.id))
-        .filter((id) => Number.isFinite(id)))];
-
-      if (directIds.length > 0) {
-        const directEditionData = await hardcoverGraphql<{ editions?: HardcoverEdition[] }>(
+      }
+    }
+    // Retain roster assertions even if optional edition enrichment fails.
+    if (expandedIds.size && !stopExpansion) {
+      try {
+        const expandedEditionData = await hardcoverGraphql<{ editions?: HardcoverEdition[] }>(
           token,
-          `query SeriesDetectiveDirectSeriesEditions($ids: [Int!]!) {
+          `query SeriesDetectiveExpandedEditions($ids: [Int!]!) {
             editions(where: { book_id: { _in: $ids } }, limit: 600) {
               id book_id title pages isbn_10 isbn_13 release_date edition_format
               image { url }
@@ -578,107 +429,19 @@ async function detectiveHardcoverCatalog(
               book { id title subtitle description release_year image { url } contributions { author { name } } }
             }
           }`,
-          { ids: directIds },
+          { ids: [...expandedIds].filter((id) => !editions.some((edition) => Number(edition.book_id ?? edition.book?.id) === id)) },
         );
         const knownEditionIds = new Set(editions.map((edition) => String(edition.id ?? '')).filter(Boolean));
-        for (const edition of directEditionData.editions ?? []) {
+        for (const edition of expandedEditionData.editions ?? []) {
           const id = String(edition.id ?? '');
           if (id && knownEditionIds.has(id)) continue;
           editions.push(edition);
           if (id) knownEditionIds.add(id);
         }
-      }
-    } catch (error) {
-      console.warn('Series Detective Hardcover direct series lookup unavailable.', error);
-      providerPartial = true;
-    }
-  }
-
-  if (expandSeries && books.length > 0 && !options.seriesName?.trim()) {
-    const seriesIds = [...new Set(books.flatMap((book) =>
-      (book.book_series ?? [])
-        .map((membership) => membership.series?.id)
-        .filter((id): id is string | number => id !== undefined && id !== null),
-    ))];
-
-    if (seriesIds.length > 0) {
-      try {
-        const membershipData = await hardcoverGraphql<{
-          book_series?: HardcoverSeriesMembership[];
-        }>(
-          token,
-          `query SeriesDetectiveExpandSeries($seriesIds: [Int!]!) {
-            book_series(
-              where: { series_id: { _in: $seriesIds } }
-              order_by: { position: asc }
-              limit: 400
-            ) {
-              position
-              series { id name }
-              book { id title subtitle description release_year image { url } }
-            }
-          }`,
-          { seriesIds: seriesIds.map((id) => Number(id)).filter((id) => Number.isFinite(id)) },
-        );
-
-        const memberships = membershipData.book_series ?? [];
-        const expandedBooks = memberships
-          .map((membership) => membership.book)
-          .filter((book): book is HardcoverBook => Boolean(book?.id));
-
-        const expandedIds = [...new Set(expandedBooks
-          .map((book) => Number(book.id))
-          .filter((id) => Number.isFinite(id)))];
-
-        if (expandedIds.length > 0) {
-          const expandedEditionData = await hardcoverGraphql<{ editions?: HardcoverEdition[] }>(
-            token,
-            `query SeriesDetectiveExpandedEditions($ids: [Int!]!) {
-              editions(where: { book_id: { _in: $ids } }, limit: 600) {
-                id book_id title pages isbn_10 isbn_13 release_date edition_format
-                image { url }
-                publisher { name }
-                book { id title subtitle description release_year image { url } }
-              }
-            }`,
-            { ids: expandedIds },
-          );
-
-          const membershipByBookId = new Map<string, HardcoverSeriesMembership[]>();
-          memberships.forEach((membership) => {
-            const key = String(membership.book?.id ?? '');
-            if (!key) return;
-            membershipByBookId.set(key, [...(membershipByBookId.get(key) ?? []), membership]);
-          });
-
-          expandedBooks.forEach((book) => {
-            const key = String(book.id ?? '');
-            const membershipsForBook = membershipByBookId.get(key) ?? [];
-            const existing = books.find((candidate) => String(candidate.id ?? '') === key);
-            const mergedMemberships = [
-              ...(existing?.book_series ?? []),
-              ...membershipsForBook.map((membership) => ({
-                position: membership.position,
-                series: membership.series,
-              })),
-            ];
-            const nextBook = { ...existing, ...book, book_series: mergedMemberships };
-            const index = books.findIndex((candidate) => String(candidate.id ?? '') === key);
-            if (index >= 0) books[index] = nextBook;
-            else books.push(nextBook);
-          });
-
-          const knownEditionIds = new Set(editions.map((edition) => String(edition.id ?? '')).filter(Boolean));
-          for (const edition of expandedEditionData.editions ?? []) {
-            const id = String(edition.id ?? '');
-            if (id && knownEditionIds.has(id)) continue;
-            editions.push(edition);
-            if (id) knownEditionIds.add(id);
-          }
-        }
+        if (!Array.isArray(expandedEditionData.editions) || expandedEditionData.editions.length >= 600) providerPartial = true;
       } catch (error) {
-        console.warn('Series Detective Hardcover series expansion unavailable.', error);
-      providerPartial = true;
+        console.warn('Series Detective Hardcover roster edition enrichment unavailable.', error);
+        providerPartial = true;
       }
     }
   }
@@ -719,7 +482,7 @@ async function detectiveHardcoverCatalog(
       }));
     const normalizedEditions: NormalizedHardcoverEdition[] = matchedEditions.length > 0
       ? matchedEditions.map((edition) => {
-          const membership = requestedMembership(edition.book?.book_series) ?? bookMembership;
+          const membership = bookMembership ?? requestedMembership(edition.book?.book_series);
           return {
             source: 'hardcover' as const,
             externalEditionId: String(edition.id ?? `${id}-${edition.isbn_13 ?? edition.isbn_10 ?? edition.title ?? 'edition'}`),
@@ -739,7 +502,7 @@ async function detectiveHardcoverCatalog(
             editionName: edition.title,
             binding: edition.edition_format,
             specialFeatures: [] as string[],
-            seriesMemberships: allMemberships(edition.book?.book_series?.length ? edition.book.book_series : matchedBook?.book_series),
+            seriesMemberships: allMemberships(matchedBook?.book_series ?? edition.book?.book_series),
             seriesName: membership?.series?.name?.trim(),
             seriesOrder: typeof membership?.position === 'number' ? membership.position : undefined,
           };
@@ -859,6 +622,15 @@ export const searchSeriesDetectiveHardcover = onCall(
     const exactTitle = typeof request.data?.exactTitle === 'string' ? request.data.exactTitle.trim() : '';
     const seriesName = typeof request.data?.seriesName === 'string' ? request.data.seriesName.trim() : '';
     const anchorAuthor = typeof request.data?.anchorAuthor === 'string' ? request.data.anchorAuthor.trim().slice(0, 160) : '';
+    const anchorBooks: HardcoverAnchor[] = Array.isArray(request.data?.anchorBooks)
+      ? request.data.anchorBooks.flatMap((value: unknown) => {
+          if (!value || typeof value !== 'object') return [];
+          const anchor = value as Record<string, unknown>;
+          const title = typeof anchor.title === 'string' ? anchor.title.trim().slice(0, 200) : '';
+          const author = typeof anchor.author === 'string' ? anchor.author.trim().slice(0, 160) : '';
+          return title && author ? [{ title, author }] : [];
+        }).slice(0, HARDCOVER_ANCHOR_LIMIT)
+      : [];
     const anchorTitles = Array.isArray(request.data?.anchorTitles)
       ? request.data.anchorTitles
         .filter((value: unknown): value is string => typeof value === 'string')
@@ -874,6 +646,7 @@ export const searchSeriesDetectiveHardcover = onCall(
         seriesName: seriesName || undefined,
         anchorTitles,
         anchorAuthor: anchorAuthor || undefined,
+        anchorBooks,
       });
     } catch (error) {
       console.warn('Series Detective Hardcover catalog unavailable.', error);
