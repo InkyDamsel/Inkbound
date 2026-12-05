@@ -29,11 +29,21 @@ function normalize(value) {
   return String(value ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 }
 
+// Match the supported response shapes in functions/src/bookSearch.ts.
+// Record only shape/count diagnostics and public catalog IDs, not raw payloads.
 function parseSearch(value) {
+  const shape = [];
   if (typeof value === 'string') {
-    try { return parseSearch(JSON.parse(value)); } catch { return []; }
+    shape.push('json-string');
+    try { value = JSON.parse(value); } catch { return { documents: [], shape: [...shape, 'invalid-json'], recognized: false }; }
   }
-  return Array.isArray(value) ? value.map(x => x?.document ?? x).filter(x => x && typeof x === 'object') : [];
+  if (value && typeof value === 'object' && !Array.isArray(value) && Array.isArray(value.hits)) {
+    shape.push('hits-object');
+    value = value.hits;
+  }
+  if (!Array.isArray(value)) return { documents: [], shape: [...shape, value === null ? 'null' : typeof value], recognized: false };
+  shape.push('array');
+  return { documents: value.map(x => x?.document ?? x).filter(x => x && typeof x === 'object'), shape, recognized: true, rawCount: value.length };
 }
 
 function authors(book) {
@@ -48,9 +58,12 @@ async function probeCase(input, call) {
   const result = { input, status: 'unknown', seedCandidates: [], rosters: [] };
   const search = await call('search', { q: `${input.title} ${input.author}` });
   if (!search.ok) return { ...result, status: 'search-failed' };
-  const ids = [...new Set(parseSearch(search.data?.search?.results).map(x => Number(x.id)).filter(x => Number.isSafeInteger(x) && x > 0))].slice(0, 40);
+  const decoded = parseSearch(search.data?.search?.results);
+  const ids = [...new Set(decoded.documents.map(x => Number(x.id)).filter(x => Number.isSafeInteger(x) && x > 0))].slice(0, 40);
+  result.searchDecode = { shape: decoded.shape, recognized: decoded.recognized, rawCount: decoded.rawCount ?? null, documentCount: decoded.documents.length, validIdCount: ids.length };
   result.searchIds = ids;
-  if (!ids.length) return { ...result, status: 'no-search-ids' };
+  if (!decoded.recognized) return { ...result, status: 'unrecognized-search-shape' };
+  if (!ids.length) return { ...result, status: decoded.rawCount === 0 ? 'empty-search-results' : 'no-search-ids' };
   const detail = await call('details', { ids });
   if (!detail.ok || !Array.isArray(detail.data?.books)) return { ...result, status: 'details-failed' };
   const seeds = detail.data.books.filter(b => b.canonical_id == null && normalize(b.title) === normalize(input.title) && authors(b).some(a => normalize(a) === normalize(input.author)));
@@ -112,7 +125,16 @@ async function selfTest() {
   assert.equal(paged.rosters[0].pages, 2);
   assert.equal(paged.rosters[0].members.length, 101);
   assert.equal(paged.rosters[0].completeness, 'unknown');
-  return '12 assertions passed';
+  const wrapped = await probeCase(input, async (op, v) => op === 'search' ? { ok: true, data: { search: { results: JSON.stringify({ hits: [{ document: { id: 1 } }] }) } } } : mock(op,v));
+  assert.deepEqual(wrapped.searchIds, [1]);
+  assert.deepEqual(wrapped.searchDecode.shape, ['json-string', 'hits-object', 'array']);
+  assert.equal(wrapped.rosters.length, 2);
+  assert.equal(parseSearch({ hits: [{ document: { id: 2 } }] }).documents[0].id, 2);
+  const unknown = await probeCase(input, async () => ({ ok: true, data: { search: { results: { unexpected: [] } } } }));
+  assert.equal(unknown.status, 'unrecognized-search-shape');
+  const empty = await probeCase(input, async () => ({ ok: true, data: { search: { results: { hits: [] } } } }));
+  assert.equal(empty.status, 'empty-search-results');
+  return '18 assertions passed';
 }
 
 async function main() {
