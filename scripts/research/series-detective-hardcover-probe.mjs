@@ -126,7 +126,8 @@ async function main() {
   let lastStart = 0;
   let stopReason = null;
   const call = async (op, variables) => {
-    if (stopReason || requestLog.length >= maxRequests) return { ok: false, status: stopReason ?? 'request-cap' };
+    if (requestLog.length >= maxRequests && !stopReason) stopReason = 'request-cap';
+    if (stopReason) return { ok: false, status: stopReason };
     await new Promise(resolve => setTimeout(resolve, Math.max(0, 1100 - (Date.now() - lastStart))));
     lastStart = Date.now();
     const started = lastStart;
@@ -150,6 +151,7 @@ async function main() {
       record = { op, ok: false, category: error?.name === 'TimeoutError' ? 'timeout' : 'transport-failure' };
     }
     record.elapsedMs = Date.now() - started;
+    record.variables = variables; // Public benchmark terms, IDs and page offsets only.
     requestLog.push(record);
     return { ...record, data };
   };
