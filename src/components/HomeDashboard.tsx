@@ -30,6 +30,7 @@ interface HomeDashboardProps {
   onStartSessionForBook: (book: UserBookRecord) => void;
   onUpdateStatus: (bookId: string, status: ReadingStatus) => void;
   onNavigateToTab: (tab: any) => void;
+  onViewCurrentlyReading: () => void;
   onOpenAddBook: () => void;
 }
 
@@ -56,6 +57,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   onStartSessionForBook,
   onUpdateStatus,
   onNavigateToTab,
+  onViewCurrentlyReading,
   onOpenAddBook,
 }) => {
   const [dragon] = usePersistentState(ACCOUNT_DATA_STORAGE_KEYS.dragonProfile, { id: 'library-dragon', name: 'Lumis' });
@@ -109,12 +111,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       .sort((a, b) => new Date(b.dateFinished ?? b.dateAdded).getTime() - new Date(a.dateFinished ?? a.dateAdded).getTime())[0];
     if (withReview?.review) return { type: 'review' as const, book: withReview, text: withReview.review };
     return null;
-  }, [books]);
-
-  const collections = useMemo(() => {
-    const counts = new Map<string, number>();
-    books.forEach((book) => book.collections.forEach((collection) => counts.set(collection, (counts.get(collection) ?? 0) + 1)));
-    return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
   }, [books]);
 
   const recentSession = useMemo(
@@ -177,10 +173,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         </section>
       </div>
 
-      <BookRow title="Currently Reading" eyebrow="Continue your journey" books={currentlyReading} emptyText="Start a book and it will appear here." actionLabel="View library" onAction={() => onNavigateToTab('library')} onSelectBook={onSelectBook} onStart={(book) => onStartSessionForBook(book)} />
+      <BookRow title="Currently Reading" eyebrow="Continue your journey" books={currentlyReading} emptyText="Start a book and it will appear here." actionLabel="View library" onAction={onViewCurrentlyReading} onSelectBook={onSelectBook} onStart={(book) => onStartSessionForBook(book)} />
       <BookRow title="Recently Finished" eyebrow="Stories you have carried" books={recentlyFinished} emptyText="Finished books will collect here." actionLabel="View timeline" onAction={() => onNavigateToTab('timeline')} onSelectBook={onSelectBook} />
-
-      <section className="inkbound-panel rounded-3xl p-5 sm:p-7"><div className="flex items-center justify-between gap-4"><SectionHeading icon={<Library className="h-5 w-5" />} eyebrow="Your shelves" title="Collections" /><button type="button" onClick={() => onNavigateToTab('collections')} className="quiet-shelf-secondary-action">View all</button></div>{collections.length > 0 ? <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{collections.map(([name, count]) => <button key={name} type="button" onClick={() => onNavigateToTab('collections')} className="rounded-2xl border border-[var(--ink-border-subtle)] bg-[var(--ink-surface-soft)] p-4 text-left transition hover:border-[var(--ink-border-strong)]"><p className="break-words font-serif text-lg text-[var(--ink-ivory)]">{name}</p><p className="mt-2 text-xs text-[var(--ink-muted)]">{count} {count === 1 ? 'book' : 'books'}</p></button>)}</div> : <div className="mt-5 rounded-2xl border border-dashed border-[var(--ink-border-subtle)] bg-[var(--ink-surface-soft)] p-6"><p className="font-serif text-xl text-[var(--ink-ivory)]">Curate your first collection.</p><p className="mt-2 text-sm text-[var(--ink-muted)]">Group books by mood, genre, season, or anything meaningful to you.</p></div>}</section>
 
       {currentlyReading.length === 0 && books.some((book) => book.status === 'tbr') && <section className="inkbound-panel rounded-3xl p-5 sm:p-7"><div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="inkbound-kicker">A gentle suggestion</p><h2 className="mt-1 font-serif text-2xl text-[var(--ink-ivory)]">Choose something from your TBR</h2><p className="mt-2 text-sm text-[var(--ink-muted)]">Your next story may already be waiting.</p></div><button type="button" onClick={() => { const nextBook = books.find((book) => book.status === 'tbr'); if (nextBook) onUpdateStatus(nextBook.id, 'currently-reading'); }} className="quiet-shelf-primary-action w-full justify-center sm:w-auto">Start next book</button></div></section>}
     </div>
