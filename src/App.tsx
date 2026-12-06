@@ -48,6 +48,7 @@ import type { BookSearchEdition, BookSearchWorkGroup } from './features/book-sea
 import { createBookFromSearchEdition } from './features/book-search/mapping/bookSearchMapper';
 import { canPersistDetectiveMembership, verifiedDetectiveWritePosition } from './features/series/seriesDetectiveClaims';
 import { readSeriesOverrides } from './features/series/seriesOverrides';
+import { planDetectiveSeriesUpdates } from './features/series/seriesDetectiveMutations';
 import { resolveDetectiveOwnership, type SeriesDetectiveCandidate } from './features/series/seriesDetective';
 import { ResponsiveShell } from './layout/shell/ResponsiveShell';
 import { ResponsiveContainer } from './layout/responsive/ResponsiveContainer';
@@ -307,53 +308,17 @@ export default function App() {
       if (commitCanonicalBooks(next) !== next) { showToast('Could not save books. Your library was not changed.'); return; }
       showToast(`Added ${additions.length} ${additions.length === 1 ? 'book' : 'books'} to Inkbound.`);
     };
+    const saveDetectiveConnections = (requests: unknown) => {
+      const plan = planDetectiveSeriesUpdates(booksRef.current, requests, readSeriesOverrides());
+      if (!plan.updated) { showToast('No verified series updates available. Existing library metadata was preserved.'); return; }
+      if (commitCanonicalBooks(plan.books) !== plan.books) { showToast('Could not save series metadata.'); return; }
+      showToast(`Saved series metadata for ${plan.updated} existing book(s).`);
+    };
     const applyDetectiveSeries = (event: Event) => {
-      const detail = (event as CustomEvent<{ bookId: string; seriesName: string; position: number | null }>).detail;
-      if (!detail?.bookId || !detail.seriesName?.trim()) return;
-      const current = booksRef.current;
-      const target = current.find((book) => book.id === detail.bookId);
-      if (!target) { showToast('Book not found. Series was not changed.'); return; }
-      // Explicit user confirmation is required by the Detective UI. Never
-      // overwrite a manually recorded series or series position.
-      if (target.work.seriesName?.trim() && target.work.seriesName.trim() !== detail.seriesName.trim()) {
-        showToast('This book already has a different series. No changes made.');
-        return;
-      }
-      const position = typeof detail.position === 'number' && Number.isFinite(detail.position)
-        ? detail.position : null;
-      const next = current.map((book) => book.id === detail.bookId ? {
-        ...book,
-        work: {
-          ...book.work,
-          seriesName: book.work.seriesName?.trim() || detail.seriesName.trim(),
-          ...(book.work.seriesOrder == null && position !== null ? { seriesOrder: position } : {}),
-        },
-      } : book);
-      if (commitCanonicalBooks(next) !== next) { showToast('Could not save series metadata.'); return; }
-      showToast('Series metadata saved to your library.');
+      saveDetectiveConnections([(event as CustomEvent<unknown>).detail]);
     };
     const connectDetectiveBooks = (event: Event) => {
-      const entries = (event as CustomEvent<{ books: Array<{ bookId: string; seriesName: string; position: number | null }> }>).detail?.books;
-      if (!Array.isArray(entries) || !entries.length) return;
-      const byId = new Map(entries.filter((entry) => entry.bookId && entry.seriesName?.trim())
-        .map((entry) => [entry.bookId, entry]));
-      const current = booksRef.current;
-      let updated = 0;
-      const next = current.map((book) => {
-        const entry = byId.get(book.id);
-        // Preserve existing user metadata, statuses, editions and ownership.
-        if (!entry || book.work.seriesName?.trim()) return book;
-        updated++;
-        return { ...book, work: {
-          ...book.work,
-          seriesName: entry.seriesName.trim(),
-          ...(book.work.seriesOrder == null && typeof entry.position === 'number' && Number.isFinite(entry.position)
-            ? { seriesOrder: entry.position } : {}),
-        } };
-      });
-      if (!updated) { showToast('No empty series fields needed repair.'); return; }
-      if (commitCanonicalBooks(next) !== next) { showToast('Could not save series connections.'); return; }
-      showToast(`Connected ${updated} existing book(s) to their series.`);
+      saveDetectiveConnections((event as CustomEvent<{ books?: unknown }>).detail?.books);
     };
     window.addEventListener('inkbound:series-detective-connect', connectDetectiveBooks);
     window.addEventListener('inkbound:series-detective-apply', applyDetectiveSeries);
