@@ -318,3 +318,88 @@ assert.doesNotMatch(detectiveCatalogServer, /\bHARDCOVER_API_TOKEN\b/);
 assert.match(ordinaryHardcoverServer, /defineSecret\('HARDCOVER_API_TOKEN'\)/);
 assert.doesNotMatch(ordinaryHardcoverServer, /HARDCOVER_SERIES_DETECTIVE_API_TOKEN/);
 console.log('Detective dedicated Hardcover credential isolation guards passed.');
+
+
+// Shared budget policy is deterministic and network-free. No production
+// Firestore access or live Hardcover traffic in these regressions.
+const { HardcoverQuotaError, hardcoverQuotaExperimentEnabled, hardcoverQuotaLocalHost,
+  hardcoverOperationCost, reserveHardcoverQuotaState, readHardcoverQuotaState,
+  recordHardcoverQuotaCooldown } = await import('../functions/src/hardcoverQuotaPolicy.js');
+const quotaEnv = { HARDCOVER_QUOTA_EXPERIMENT: 'true', FUNCTIONS_EMULATOR: 'true', GCLOUD_PROJECT: 'demo-inkbound' };
+assert.equal(hardcoverQuotaExperimentEnabled(quotaEnv), true);
+assert.equal(hardcoverQuotaExperimentEnabled({ ...quotaEnv, GCLOUD_PROJECT: 'inkbound-app' }), false);
+assert.equal(hardcoverQuotaExperimentEnabled({ ...quotaEnv, FUNCTIONS_EMULATOR: undefined }), false);
+assert.equal(hardcoverQuotaExperimentEnabled({ ...quotaEnv, HARDCOVER_QUOTA_EXPERIMENT: undefined }), false);
+assert.equal(hardcoverQuotaLocalHost('127.0.0.1:8080'), true);
+assert.equal(hardcoverQuotaLocalHost('localhost:8080'), true);
+assert.equal(hardcoverQuotaLocalHost('0.0.0.0:8080'), false);
+assert.equal(hardcoverQuotaLocalHost(undefined), false);
+assert.equal(hardcoverQuotaLocalHost('localhost.example:8080'), false);
+const budgetDenied = { code: 'local-quota-exhausted' };
+const budgetUnavailable = { code: 'quota-unavailable' };
+const quotaNow = 200_000_000;
+let quota = reserveHardcoverQuotaState(undefined, quotaNow, 'detective', 2);
+quota = reserveHardcoverQuotaState(quota, quotaNow, 'detective', 2);
+assert.throws(() => reserveHardcoverQuotaState(quota, quotaNow, 'detective', 1), budgetDenied);
+quota = reserveHardcoverQuotaState(quota, quotaNow, 'search', 2);
+assert.equal(quota.events.reduce((total, event) => total + event.cost, 0), 6);
+assert.throws(() => reserveHardcoverQuotaState(quota, quotaNow, 'search', 1), budgetDenied);
+assert.equal(reserveHardcoverQuotaState(quota, quotaNow + 1000, 'search', 1).events.length, 4);
+const minuteFixture = { version: 1, cooldownUntil: 0, events: Array.from({ length: 10 }, (_, i) => ({ at: quotaNow - (i + 1) * 2000, lane: 'detective', cost: 2 })) };
+assert.throws(() => reserveHardcoverQuotaState(minuteFixture, quotaNow, 'detective', 1), budgetDenied);
+assert.equal(reserveHardcoverQuotaState(minuteFixture, quotaNow, 'search', 2).events.length, 11);
+const totalMinuteFixture = { ...minuteFixture, events: Array.from({ length: 45 }, () => ({ at: quotaNow - 2000, lane: 'search', cost: 1 })) };
+assert.throws(() => reserveHardcoverQuotaState(totalMinuteFixture, quotaNow, 'search', 1), budgetDenied);
+const dailyFixture = { ...minuteFixture, events: Array.from({ length: 1000 }, () => ({ at: quotaNow - 120_000, lane: 'detective', cost: 1 })) };
+assert.throws(() => reserveHardcoverQuotaState(dailyFixture, quotaNow, 'detective', 1), budgetDenied);
+assert.equal(reserveHardcoverQuotaState(dailyFixture, quotaNow, 'search', 1).events.length, 1001);
+const totalDailyFixture = { ...minuteFixture, events: Array.from({ length: 4000 }, () => ({ at: quotaNow - 120_000, lane: 'search', cost: 1 })) };
+assert.throws(() => reserveHardcoverQuotaState(totalDailyFixture, quotaNow, 'search', 1), budgetDenied);
+assert.equal(reserveHardcoverQuotaState(totalDailyFixture, quotaNow + 86_400_000, 'search', 1).events.length, 1);
+assert.throws(() => reserveHardcoverQuotaState({}, quotaNow, 'search', 1), budgetUnavailable);
+assert.throws(() => reserveHardcoverQuotaState(null, quotaNow, 'search', 1), budgetUnavailable);
+assert.throws(() => reserveHardcoverQuotaState(quota, quotaNow - 1, 'search', 1), budgetUnavailable);
+assert.throws(() => reserveHardcoverQuotaState(quota, quotaNow, 'search', 0), budgetUnavailable);
+const sharedCooldown = recordHardcoverQuotaCooldown(quota, quotaNow, quotaNow + 120_000);
+assert.throws(() => reserveHardcoverQuotaState(sharedCooldown, quotaNow + 60_000, 'search', 1), budgetDenied);
+assert.throws(() => reserveHardcoverQuotaState(sharedCooldown, quotaNow + 60_000, 'detective', 1), budgetDenied);
+assert.equal(recordHardcoverQuotaCooldown(sharedCooldown, quotaNow + 1000, quotaNow + 10_000).cooldownUntil, quotaNow + 120_000);
+assert.equal(reserveHardcoverQuotaState(sharedCooldown, quotaNow + 120_000, 'detective', 1).events.length, 4);
+assert.equal(hardcoverFailureCode(new HardcoverQuotaError('local-quota-exhausted')), 'local-quota-exhausted');
+assert.equal(hardcoverFailureCode(new HardcoverQuotaError('quota-unavailable')), 'quota-unavailable');
+assert.deepEqual(hardcoverResultStatus(['initial-edition-limit', 'local-quota-exhausted'], 3), { providerStatus: 'partial', providerErrorCode: 'local-quota-exhausted' });
+assert.deepEqual(hardcoverResultStatus(['local-quota-exhausted'], 0), { providerStatus: 'rate-limited', providerErrorCode: 'local-quota-exhausted' });
+assert.deepEqual(hardcoverResultStatus(['quota-unavailable'], 0), { providerStatus: 'unavailable', providerErrorCode: 'quota-unavailable' });
+
+// The current named templates all select object-valued root fields. Count
+// root selection blocks (ignore argument input objects) to audit the fixed
+// operation cost table. This is not a general GraphQL parser.
+const rootBlocks = (query: string) => {
+  let braces = 0, parens = 0, roots = 0;
+  for (const char of query) {
+    if (char === '(') parens++;
+    else if (char === ')') parens--;
+    else if (!parens && char === '{') { if (braces === 1) roots++; braces++; }
+    else if (!parens && char === '}') braces--;
+  }
+  return roots;
+};
+const quotaTemplates = (source: string) => [...source.matchAll(/`(query\s+[A-Za-z_][A-Za-z_0-9]*\s*\([\s\S]*?)`/g)].map((match) => match[1]);
+const searchTemplates = quotaTemplates(ordinaryHardcoverServer);
+const detectiveTemplates = [...quotaTemplates(detectiveCatalogServer), HARDCOVER_ROSTER_QUERY];
+assert.equal(searchTemplates.length, 5);
+assert.equal(detectiveTemplates.length, 8);
+for (const query of searchTemplates) assert.equal(hardcoverOperationCost('search', query), rootBlocks(query));
+for (const query of detectiveTemplates) assert.equal(hardcoverOperationCost('detective', query), rootBlocks(query));
+assert.throws(() => hardcoverOperationCost('search', 'query Unknown($id: Int!) { books { id } }'), budgetUnavailable);
+assert.throws(() => hardcoverOperationCost('search', HARDCOVER_ROSTER_QUERY), budgetUnavailable);
+const quotaAdapter = fs.readFileSync(path.join(ROOT, 'functions/src/hardcoverQuotaExperiment.ts'), 'utf8');
+assert.match(quotaAdapter, /if \(!hardcoverQuotaExperimentEnabled\(process.env\)\) return;/);
+assert.match(quotaAdapter, /hardcoverQuotaLocalHost\(process.env.FIRESTORE_EMULATOR_HOST\)/);
+assert.match(quotaAdapter, /runTransaction\(async \(transaction\) =>/);
+assert.doesNotMatch(quotaAdapter, /\bfetch\(/);
+assert.match(ordinaryHardcoverServer, /await reserveHardcoverBudget\('search', query\);\s*const response = await fetch\(HARDCOVER_ENDPOINT/);
+assert.match(detectiveCatalogServer, /await reserveHardcoverBudget\('detective', query\);\s*const response = await fetch\(HARDCOVER_ENDPOINT/);
+assert.match(ordinaryHardcoverServer, /await recordSharedHardcoverCooldown\(/);
+assert.match(detectiveCatalogServer, /await recordSharedHardcoverCooldown\(limited.retryAt\)/);
+console.log('Hardcover emulator-only shared quota policy and reservation boundary guards passed.');
