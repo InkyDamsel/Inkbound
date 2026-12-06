@@ -2,6 +2,9 @@ import { defineSecret } from 'firebase-functions/params';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { decodeHardcoverSearch, normalizeHardcoverSeries, selectAnchoredHardcoverSeries, HARDCOVER_ANCHOR_LIMIT, HARDCOVER_ROSTER_PAGE_SIZE, HARDCOVER_ROSTER_PAGE_LIMIT, HARDCOVER_ROSTER_QUERY, type HardcoverAnchor } from './seriesDetectiveHardcoverRetrieval.js';
 
+import { createHardcoverCooldown, hardcoverFailureCode, hardcoverResultStatus } from './seriesDetectiveHardcoverDiagnostics.js';
+
+const hardcoverCooldown = createHardcoverCooldown();
 const HARDCOVER_API_TOKEN = defineSecret('HARDCOVER_API_TOKEN');
 const GOOGLE_BOOKS_API_KEY = defineSecret('GOOGLE_BOOKS_API_KEY');
 const PENGUIN_RANDOM_HOUSE_API_KEY = defineSecret('PENGUIN_RANDOM_HOUSE_API_KEY');
@@ -278,6 +281,7 @@ async function hardcoverGraphql<T>(
   query: string,
   variables: Record<string, unknown>,
 ): Promise<T> {
+  hardcoverCooldown.assertAvailable();
   const response = await fetch(HARDCOVER_ENDPOINT, {
     method: 'POST',
     headers: {
@@ -286,6 +290,7 @@ async function hardcoverGraphql<T>(
     },
     body: JSON.stringify({ query, variables }),
   });
+  if (response.status === 429) throw hardcoverCooldown.recordRateLimit(response.headers.get('Retry-After'));
   if (!response.ok) throw new Error(`Hardcover returned ${response.status}.`);
   const payload = await response.json() as { data?: T; errors?: Array<{ message?: string }> };
   if (payload.errors?.length) throw new Error(payload.errors[0]?.message || 'Hardcover Detective search failed.');
@@ -316,7 +321,7 @@ async function detectiveHardcoverCatalog(
   const queries = expandSeries && anchors.length
     ? [...new Set(anchors.map((anchor) => `${anchor.title} ${anchor.author}`.slice(0, 300)))]
     : [query];
-  let providerPartial = false;
+  const partialReasons = new Set<string>();
   const searchResults: SearchResult[] = [];
   const seenSearchIds = new Set<number>();
   for (const q of queries) {
@@ -329,20 +334,20 @@ async function detectiveHardcoverCatalog(
         { q },
       );
       const decoded = decodeHardcoverSearch(searchData.search?.results);
-      if (!decoded.recognized) providerPartial = true;
+      if (!decoded.recognized) partialReasons.add('search-response-shape');
       for (const raw of decoded.documents) {
         const result = raw as SearchResult;
         const id = Number(result.id);
-        if (!result.title || !Number.isSafeInteger(id) || id <= 0) { providerPartial = true; continue; }
+        if (!result.title || !Number.isSafeInteger(id) || id <= 0) { partialReasons.add('invalid-search-hit'); continue; }
         if (seenSearchIds.has(id)) continue;
         seenSearchIds.add(id);
         searchResults.push(result);
       }
     } catch (error) {
-      console.warn('Series Detective Hardcover anchor search unavailable.', error);
-      providerPartial = true;
-      // Do not continue through a provider access/rate limit failure.
-      if (error instanceof Error && /returned (401|403|429)\b/.test(error.message)) throw error;
+      const code = hardcoverFailureCode(error);
+      console.warn('Series Detective Hardcover anchor search unavailable.', { code });
+      partialReasons.add(code);
+      if (code === 'rate-limited' || code === 'access-denied') throw error;
     }
   }
   const ids = [...seenSearchIds];
@@ -370,14 +375,16 @@ async function detectiveHardcoverCatalog(
       }`,
       { ids },
     );
-    editions = detailData.editions ?? [];
-    books.push(...(detailData.books ?? []));
-    if (!Array.isArray(detailData.books) || !Array.isArray(detailData.editions) || editions.length >= 240) providerPartial = true;
+    editions = Array.isArray(detailData.editions) ? detailData.editions : [];
+    books.push(...(Array.isArray(detailData.books) ? detailData.books : []));
+    if (!Array.isArray(detailData.books) || !Array.isArray(detailData.editions)) partialReasons.add('detail-response-shape');
+    if (editions.length >= 240) partialReasons.add('initial-edition-limit');
   }
 
   if (expandSeries) {
     const selected = selectAnchoredHardcoverSeries(books, anchors, options.seriesName);
-    if (selected.partial || !anchors.length || suppliedAnchors.length > HARDCOVER_ANCHOR_LIMIT) providerPartial = true;
+    if (selected.partial || !anchors.length) partialReasons.add('anchor-unresolved-or-series-limit');
+    if (suppliedAnchors.length > HARDCOVER_ANCHOR_LIMIT) partialReasons.add('anchor-limit');
     const expandedIds = new Set<number>();
     let stopExpansion = false;
     for (const id of selected.ids) {
@@ -389,11 +396,11 @@ async function detectiveHardcoverCatalog(
             { id, offset: page * HARDCOVER_ROSTER_PAGE_SIZE, limit: HARDCOVER_ROSTER_PAGE_SIZE },
           );
           const series = data.series?.find((candidate) => Number(candidate.id) === id);
-          if (!series?.name?.trim() || !Array.isArray(series.book_series)) { providerPartial = true; break; }
+          if (!series?.name?.trim() || !Array.isArray(series.book_series)) { partialReasons.add('roster-response-shape'); break; }
           for (const membership of series.book_series) {
             const book = membership.book;
             const bookId = Number(book?.id);
-            if (!book || !Number.isSafeInteger(bookId) || bookId <= 0) { providerPartial = true; continue; }
+            if (!book || !Number.isSafeInteger(bookId) || bookId <= 0) { partialReasons.add('invalid-roster-book'); continue; }
             expandedIds.add(bookId);
             const index = books.findIndex((candidate) => String(candidate.id) === String(book.id));
             const existing = index >= 0 ? books[index] : undefined;
@@ -407,11 +414,12 @@ async function detectiveHardcoverCatalog(
             else books.push(next);
           }
           if (series.book_series.length < HARDCOVER_ROSTER_PAGE_SIZE) break;
-          if (page === HARDCOVER_ROSTER_PAGE_LIMIT - 1) providerPartial = true;
+          if (page === HARDCOVER_ROSTER_PAGE_LIMIT - 1) partialReasons.add('roster-page-limit');
         } catch (error) {
-          console.warn('Series Detective Hardcover anchored roster unavailable.', error);
-          providerPartial = true;
-          if (error instanceof Error && /returned (401|403|429)\b/.test(error.message)) stopExpansion = true;
+          const code = hardcoverFailureCode(error);
+          console.warn('Series Detective Hardcover anchored roster unavailable.', { code });
+          partialReasons.add(code);
+          if (code === 'rate-limited' || code === 'access-denied') stopExpansion = true;
           break;
         }
       }
@@ -433,16 +441,18 @@ async function detectiveHardcoverCatalog(
           { ids: unhydratedIds },
         );
         const knownEditionIds = new Set(editions.map((edition) => String(edition.id ?? '')).filter(Boolean));
-        for (const edition of expandedEditionData.editions ?? []) {
+        for (const edition of Array.isArray(expandedEditionData.editions) ? expandedEditionData.editions : []) {
           const id = String(edition.id ?? '');
           if (id && knownEditionIds.has(id)) continue;
           editions.push(edition);
           if (id) knownEditionIds.add(id);
         }
-        if (!Array.isArray(expandedEditionData.editions) || expandedEditionData.editions.length >= 600) providerPartial = true;
+        if (!Array.isArray(expandedEditionData.editions)) partialReasons.add('expanded-edition-response-shape');
+        if ((expandedEditionData.editions?.length ?? 0) >= 600) partialReasons.add('expanded-edition-limit');
       } catch (error) {
-        console.warn('Series Detective Hardcover roster edition enrichment unavailable.', error);
-        providerPartial = true;
+        const code = hardcoverFailureCode(error);
+        console.warn('Series Detective Hardcover roster edition enrichment unavailable.', { code });
+        partialReasons.add(code);
       }
     }
   }
@@ -611,7 +621,11 @@ async function detectiveHardcoverCatalog(
     });
   });
 
-  return { groups, totalItems: groups.length, providerStatus: providerPartial ? 'partial' as const : 'ok' as const, providerErrorCode: providerPartial ? 'expansion-failed' : undefined };
+  const reasons = [...partialReasons];
+  if (reasons.length) console.warn('Series Detective Hardcover partial retrieval.', {
+    reasons, searchHits: searchResults.length, books: books.length, editions: editions.length, groups: groups.length,
+  });
+  return { groups, totalItems: groups.length, ...hardcoverResultStatus(reasons, groups.length) };
 }
 
 export const searchSeriesDetectiveHardcover = onCall(
@@ -650,8 +664,9 @@ export const searchSeriesDetectiveHardcover = onCall(
         anchorBooks,
       });
     } catch (error) {
-      console.warn('Series Detective Hardcover catalog unavailable.', error);
-      return { groups: [], totalItems: 0, providerStatus: 'unavailable' as const, providerErrorCode: 'upstream-failure' };
+      const code = hardcoverFailureCode(error);
+      console.warn('Series Detective Hardcover catalog unavailable.', { code });
+      return { groups: [], totalItems: 0, providerStatus: code === 'rate-limited' ? 'rate-limited' as const : 'unavailable' as const, providerErrorCode: code };
     }
   },
 );
