@@ -15,7 +15,17 @@ const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const DAY = 24 * 60 * MINUTE;
 type Reservation = { at: number; cost: number; lane: HardcoverLane };
-export type HardcoverQuotaState = { version: 1; cooldownUntil: number; events: Reservation[] };
+// Integer credit scale: 12,000 credits per unit. Refill at 9 credits/ms
+// (45 units/min) globally and 4 credits/ms (20/min) for the optional lane.
+const CREDIT = 12_000;
+const GLOBAL_REFILL_PER_MS = 9;
+const DETECTIVE_REFILL_PER_MS = 4;
+const GLOBAL_CAP = HARDCOVER_QUOTA_LIMITS.burst * CREDIT;
+const DETECTIVE_CAP = HARDCOVER_QUOTA_LIMITS.detectiveBurst * CREDIT;
+export type HardcoverQuotaState = {
+  version: 1; cooldownUntil: number; events: Reservation[];
+  refilledAt: number; globalCredits: number; detectiveCredits: number;
+};
 
 export function hardcoverQuotaExperimentEnabled(env: Record<string, string | undefined>): boolean {
   return env.HARDCOVER_QUOTA_EXPERIMENT === 'true'
@@ -48,16 +58,26 @@ const validCost = (value: unknown): value is number => value === 1 || value === 
 // Invalid persisted state is never silently replaced with an empty budget.
 export function readHardcoverQuotaState(raw: unknown, now: number): HardcoverQuotaState {
   if (!validTime(now)) throw new HardcoverQuotaError('quota-unavailable');
-  if (raw === undefined) return { version: 1, cooldownUntil: 0, events: [] };
+  if (raw === undefined) return { version: 1, cooldownUntil: 0, events: [], refilledAt: now, globalCredits: GLOBAL_CAP, detectiveCredits: DETECTIVE_CAP };
   if (!raw || typeof raw !== 'object') throw new HardcoverQuotaError('quota-unavailable');
   const state = raw as Partial<HardcoverQuotaState>;
-  if (state.version !== 1 || !validTime(state.cooldownUntil) || !Array.isArray(state.events)
+  if (state.version !== 1 || !validTime(state.cooldownUntil)
+    || !validTime(state.refilledAt) || state.refilledAt > now
+    || !validTime(state.globalCredits) || state.globalCredits > GLOBAL_CAP
+    || !validTime(state.detectiveCredits) || state.detectiveCredits > DETECTIVE_CAP
+    || !Array.isArray(state.events)
     || state.events.length > HARDCOVER_QUOTA_LIMITS.day
     || !state.events.every((event) => event && validTime(event.at) && event.at <= now
       && validCost(event.cost) && (event.lane === 'search' || event.lane === 'detective'))) {
     throw new HardcoverQuotaError('quota-unavailable');
   }
-  return { version: 1, cooldownUntil: state.cooldownUntil, events: state.events.filter((event) => now - event.at < DAY) };
+  // Cap elapsed time before multiplication to keep arithmetic bounded.
+  const elapsed = Math.min(DAY, now - state.refilledAt);
+  return { version: 1, cooldownUntil: state.cooldownUntil,
+    events: state.events.filter((event) => now - event.at < DAY),
+    refilledAt: now,
+    globalCredits: Math.min(GLOBAL_CAP, state.globalCredits + elapsed * GLOBAL_REFILL_PER_MS),
+    detectiveCredits: Math.min(DETECTIVE_CAP, state.detectiveCredits + elapsed * DETECTIVE_REFILL_PER_MS) };
 }
 
 export function reserveHardcoverQuotaState(raw: unknown, now: number, lane: HardcoverLane, cost: number): HardcoverQuotaState {
@@ -66,13 +86,17 @@ export function reserveHardcoverQuotaState(raw: unknown, now: number, lane: Hard
   const sum = (window: number, onlyDetective = false) => state.events.reduce((total, event) =>
     total + (now - event.at < window && (!onlyDetective || event.lane === 'detective') ? event.cost : 0), 0);
   const cap = HARDCOVER_QUOTA_LIMITS;
-  if (now < state.cooldownUntil
+  if (now < state.cooldownUntil || state.globalCredits < cost * CREDIT
+    || (lane === 'detective' && state.detectiveCredits < cost * CREDIT)
     || sum(SECOND) + cost > cap.burst || sum(MINUTE) + cost > cap.minute || sum(DAY) + cost > cap.day
     || (lane === 'detective' && (sum(SECOND, true) + cost > cap.detectiveBurst
       || sum(MINUTE, true) + cost > cap.detectiveMinute || sum(DAY, true) + cost > cap.detectiveDay))) {
     throw new HardcoverQuotaError('local-quota-exhausted');
   }
-  return { ...state, events: [...state.events, { at: now, cost, lane }] };
+  return { ...state,
+    globalCredits: state.globalCredits - cost * CREDIT,
+    detectiveCredits: state.detectiveCredits - (lane === 'detective' ? cost * CREDIT : 0),
+    events: [...state.events, { at: now, cost, lane }] };
 }
 
 export function recordHardcoverQuotaCooldown(raw: unknown, now: number, retryAt: number): HardcoverQuotaState {
