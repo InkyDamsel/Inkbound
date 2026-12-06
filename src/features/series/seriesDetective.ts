@@ -608,8 +608,8 @@ export async function findMissingSeriesBooks(
       const failed = results.filter((result) => result.providerStatus !== 'ok');
       providerReports.push({
         provider,
-        status: failed.length ? (results.every((result) => result.providerStatus === 'timed-out') ? 'timed-out' : results.every((result) => result.providerStatus === 'unavailable' || result.providerStatus === 'rate-limited' || result.providerStatus === 'timed-out') ? 'unavailable' : 'partial') : 'ok',
-        errorCode: failed.map((result) => result.providerErrorCode).find(Boolean),
+        status: failed.length ? (results.every((result) => result.providerStatus === 'rate-limited') ? 'rate-limited' : results.every((result) => result.providerStatus === 'timed-out') ? 'timed-out' : results.every((result) => result.providerStatus === 'unavailable' || result.providerStatus === 'rate-limited' || result.providerStatus === 'timed-out') ? 'unavailable' : 'partial') : 'ok',
+        errorCode: failed.some((result) => result.providerErrorCode === 'rate-limited') ? 'rate-limited' : failed.map((result) => result.providerErrorCode).find(Boolean),
         retrievedAt,
       });
     };
