@@ -1690,4 +1690,5 @@ await import('./series-detective-claim-semantics-regressions');
 await import('./series-detective-open-library-evidence-regressions');
 await import('./series-detective-candidate-reference-regressions');
 await import('./series-detective-event-boundary-regressions');
+await import('./series-detective-server-scope-regressions');
 console.log('Inkbound Series Detective recovery regressions passed.');
