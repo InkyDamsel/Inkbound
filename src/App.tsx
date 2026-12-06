@@ -47,7 +47,8 @@ import { findReferenceLibraryMatches, findSearchLibraryPresence, indexSearchLibr
 import type { BookSearchEdition, BookSearchWorkGroup } from './features/book-search/model/bookSearch';
 import { createBookFromSearchEdition } from './features/book-search/mapping/bookSearchMapper';
 import { canPersistDetectiveMembership, verifiedDetectiveWritePosition } from './features/series/seriesDetectiveClaims';
-import { findLibraryBookForCandidate, type SeriesDetectiveCandidate } from './features/series/seriesDetective';
+import { readSeriesOverrides } from './features/series/seriesOverrides';
+import { resolveDetectiveOwnership, type SeriesDetectiveCandidate } from './features/series/seriesDetective';
 import { ResponsiveShell } from './layout/shell/ResponsiveShell';
 import { ResponsiveContainer } from './layout/responsive/ResponsiveContainer';
 import { usePersistentState } from './hooks/usePersistentState';
@@ -270,7 +271,7 @@ export default function App() {
           || !candidate.work.authors?.[0]?.trim()
           || !candidate.edition
           || !candidate.seriesName?.trim()) continue;
-        if (findLibraryBookForCandidate(candidate, [...current, ...pendingWorks])) continue;
+        if (resolveDetectiveOwnership(candidate, [...current, ...pendingWorks], readSeriesOverrides()).status !== 'unmatched') continue;
         const pending = createBookFromSearchEdition({
           work: candidate.work,
           edition: candidate.edition,
