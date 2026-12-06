@@ -128,8 +128,7 @@ export const SeriesDetectiveRoster: React.FC<Props> = ({ entries, onOpenBook }) 
         {disconnectedEntries.length > 0 && <button type="button" onClick={() => {
           const books = disconnectedEntries.map((entry) => ({
             bookId: entry.book!.id,
-            seriesName: entry.candidate!.seriesName,
-            position: entry.candidate!.position,
+            candidate: entry.candidate!,
           }));
           if (!window.confirm(`Connect ${books.length} existing book(s) to their verified series? Only empty series fields will be filled. No books will be added or removed.`)) return;
           window.dispatchEvent(new CustomEvent('inkbound:series-detective-connect', { detail: { books } }));
