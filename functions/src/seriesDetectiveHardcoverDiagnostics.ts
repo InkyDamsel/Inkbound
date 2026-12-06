@@ -1,4 +1,5 @@
 import { HardcoverQuotaError } from './hardcoverQuotaPolicy.js';
+import { DetectiveServerScopeError } from './seriesDetectiveServerScope.js';
 
 // Detective-only cooldown. Warm-instance state is NOT an account-wide limiter.
 export class HardcoverRateLimitError extends Error {
@@ -29,13 +30,15 @@ export function createHardcoverCooldown(clock: () => number = Date.now) {
 export function hardcoverFailureCode(error: unknown): string {
   if (error instanceof HardcoverRateLimitError) return 'rate-limited';
   if (error instanceof HardcoverQuotaError) return error.code;
+  if (error instanceof DetectiveServerScopeError) return error.code;
   if (error instanceof Error && /returned (401|403)\b/.test(error.message)) return 'access-denied';
   return 'upstream-failure';
 }
 export const hardcoverIsRateLimit = (code: string): boolean =>
   code === 'rate-limited' || code === 'local-quota-exhausted';
 export const hardcoverShouldStop = (code: string): boolean =>
-  hardcoverIsRateLimit(code) || code === 'access-denied' || code === 'quota-unavailable';
+  hardcoverIsRateLimit(code) || code === 'access-denied' || code === 'quota-unavailable'
+  || code === 'deadline-exceeded' || code === 'request-timeout' || code === 'request-limit-exceeded';
 
 export function hardcoverResultStatus(reasons: readonly string[], groupCount: number) {
   const rateLimited = reasons.find(hardcoverIsRateLimit);
