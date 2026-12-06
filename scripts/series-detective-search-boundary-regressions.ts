@@ -294,3 +294,16 @@ assert.match(detectiveCatalogServer, /if \(representativeEditionExperiment && \(
 assert.match(detectiveCatalogServer, /recoveredOwnedIsbnEditions \+= 1/);
 assert.doesNotMatch(detectiveEngineSource, /representativeEditionExperiment/);
 console.log('Detective Hardcover emulator-only representative edition experiment guards passed.');
+
+const detectiveMutationSource = fs.readFileSync(path.join(ROOT, 'src/features/series/seriesDetectiveMutations.ts'), 'utf8');
+const detectiveLookupSource = fs.readFileSync(path.join(ROOT, 'src/components/library/SeriesDetectiveBookLookup.tsx'), 'utf8');
+const detectiveRosterSource = fs.readFileSync(path.join(ROOT, 'src/components/library/SeriesDetectiveRoster.tsx'), 'utf8');
+assert.match(appSource, /planDetectiveSeriesUpdates\(booksRef.current, requests, readSeriesOverrides\(\)\)/);
+assert.match(appSource, /commitCanonicalBooks\(plan.books\)/);
+assert.match(detectiveMutationSource, /!canPersistDetectiveMembership\(candidate\)/);
+assert.match(detectiveMutationSource, /resolveDetectiveOwnership\(candidate, books, overrides\)/);
+assert.match(detectiveMutationSource, /existing\?\.source === 'manual'/);
+assert.match(detectiveMutationSource, /verifiedDetectiveWritePosition\(candidate\)/);
+assert.match(detectiveLookupSource, /detail: \{ bookId: book.id, candidate: match.writeCandidate \}/);
+assert.match(detectiveRosterSource, /candidate: entry.candidate!/);
+console.log('Detective existing-book mutation boundary guards passed.');
