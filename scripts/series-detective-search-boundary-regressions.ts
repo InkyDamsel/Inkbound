@@ -106,7 +106,7 @@ assert.match(appSource, /const addDetectiveBooks = \(event: Event\) =>/,
   'Detective bulk writes must remain App-owned.');
 assert.match(appSource, /candidate\?\.verification !== 'verified'/,
   'App must reject unverified Detective candidates at the mutation boundary.');
-assert.match(appSource, /findLibraryBookForCandidate\(candidate, \[\.\.\.current, \.\.\.pendingWorks\]\)/,
+assert.match(appSource, /resolveDetectiveOwnership\(candidate, \[\.\.\.current, \.\.\.pendingWorks\], readSeriesOverrides\(\)\)\.status !== 'unmatched'/,
   'Detective bulk writes must deduplicate against existing and pending works.');
 assert.match(appSource, /commitCanonicalBooks\(next\)/,
   'Detective writes must use the canonical library commit path.');
