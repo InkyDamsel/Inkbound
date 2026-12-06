@@ -399,8 +399,9 @@ assert.match(quotaAdapter, /if \(!hardcoverQuotaExperimentEnabled\(process.env\)
 assert.match(quotaAdapter, /hardcoverQuotaLocalHost\(process.env.FIRESTORE_EMULATOR_HOST\)/);
 assert.match(quotaAdapter, /runTransaction\(async \(transaction\) =>/);
 assert.doesNotMatch(quotaAdapter, /\bfetch\(/);
-assert.match(ordinaryHardcoverServer, /await reserveHardcoverBudget\('search', query\);\s*const response = await fetch\(HARDCOVER_ENDPOINT/);
-assert.match(detectiveCatalogServer, /await reserveHardcoverBudget\('detective', query\);\s*const response = await fetch\(HARDCOVER_ENDPOINT/);
-assert.match(ordinaryHardcoverServer, /await recordSharedHardcoverCooldown\(/);
-assert.match(detectiveCatalogServer, /await recordSharedHardcoverCooldown\(limited.retryAt\)/);
+assert.doesNotMatch(ordinaryHardcoverServer, /hardcoverQuotaExperiment|reserveHardcoverBudget|recordSharedHardcoverCooldown/,
+  'Protected ordinary Search must not import or invoke Detective quota infrastructure.');
+assert.match(ordinaryHardcoverServer, /if \\(response\\.status === 429\\) hardcoverRateLimitUntil = Date\\.now\\(\\) \\+ HARDCOVER_RATE_LIMIT_COOLDOWN_MS/);
+assert.match(detectiveCatalogServer, /await reserveHardcoverBudget\\('detective', query\\);\\s*const response = await fetch\\(HARDCOVER_ENDPOINT/);
+assert.match(detectiveCatalogServer, /await recordSharedHardcoverCooldown\\(limited.retryAt\\)/);
 console.log('Hardcover emulator-only shared quota policy and reservation boundary guards passed.');
