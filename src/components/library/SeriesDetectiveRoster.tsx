@@ -35,6 +35,7 @@ const RosterRow: React.FC<{ entry: SeriesRosterEntry; onOpenBook?: Props['onOpen
   const [reviewOpen, setReviewOpen] = useState(false);
   const missing = entry.kind === 'missing';
   const reviewOnly = missing && entry.candidate?.verification !== 'verified';
+  const ownershipReview = entry.candidate?.ownershipReview;
   const book = entry.book;
   // Only a provider-supplied Amazon identifier may form a direct product URL.
   // ISBNs identify editions but cannot safely be assumed to be Amazon ASINs.
@@ -54,7 +55,7 @@ const RosterRow: React.FC<{ entry: SeriesRosterEntry; onOpenBook?: Props['onOpen
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-[#e5c158]">{positionLabel(entry.position)}</span>
             <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${missing ? 'bg-[#c5a059]/20 text-[#f3dbad]' : 'bg-emerald-400/15 text-emerald-200'}`}>
-              {missing ? (reviewOnly ? 'Review series evidence' : 'Not in your library') : 'In your library'}
+              {missing ? (reviewOnly ? (ownershipReview ? 'Check library match' : 'Review series evidence') : 'Not in your library') : 'In your library'}
             </span>
           </div>
           <p className="mt-1 font-serif text-base text-[#f3dbad]">{entry.title}</p>
@@ -91,7 +92,7 @@ const RosterRow: React.FC<{ entry: SeriesRosterEntry; onOpenBook?: Props['onOpen
             <a href={directAmazonUrl ?? amazonSearchUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#e5c158] underline underline-offset-2 hover:text-[#f3dbad]">{directAmazonUrl ? 'View on Amazon ↗' : 'Find on Amazon ↗'}</a>
           </div>
           <p className="mt-2 text-[11px] text-stone-400">Opens the Amazon product page when the catalog supplies an ASIN; otherwise searches by ISBN or title and author. Amazon listings are research aids, not independent series verification.</p>
-          <p className="mt-3 text-amber-200">The catalog has not independently verified this membership. Check a trusted publisher or author source. Continue to the normal Add Book search to select and save the correct edition; this does not automatically approve series membership.</p>
+          <p className="mt-3 text-amber-200">{ownershipReview ? 'This record may match a book already in your library, or its identifiers conflict. Check your existing books before adding another copy. No library match or series change has been assumed.' : 'The catalog has not independently verified this membership. Check a trusted publisher or author source. Continue to the normal Add Book search to select and save the correct edition; this does not automatically approve series membership.'}</p>
           <div className="mt-4 flex flex-wrap gap-2">
             <button type="button" onClick={() => setReviewOpen(false)} className="rounded-xl border border-white/20 px-3 py-2 text-xs font-semibold">Close / Reject</button>
             <button type="button" onClick={() => {
@@ -123,7 +124,7 @@ export const SeriesDetectiveRoster: React.FC<Props> = ({ entries, onOpenBook }) 
         <p className="text-sm text-stone-300">
           {summary.total} candidate/owned record(s): {summary.inLibrary} in your library, {summary.missing} verified missing, {summary.review} need review{summary.libraryOnly ? `, including ${summary.libraryOnly} library-only` : ''}.
         </p>
-        {reviewCount > 0 && <p className="text-xs text-amber-200">{reviewCount} candidate(s) need independent series verification before adding.</p>}
+        {reviewCount > 0 && <p className="text-xs text-amber-200">{reviewCount} candidate(s) need series or library identity review before adding.</p>}
         {disconnectedEntries.length > 0 && <button type="button" onClick={() => {
           const books = disconnectedEntries.map((entry) => ({
             bookId: entry.book!.id,
