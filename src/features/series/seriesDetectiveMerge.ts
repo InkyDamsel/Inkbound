@@ -2,6 +2,7 @@ import type { DetectiveMembershipClaim } from './seriesDetectiveClaims';
 import type { SeriesDetectiveEdition, SeriesDetectiveWorkGroup } from './seriesDetectiveCatalogTypes';
 import {
   detectiveEditionIsbns,
+  detectiveObservedWorkKeys,
   detectiveIsbnsOverlap,
   detectiveKnownAuthorsCompatible,
   detectiveSeriesNamesCompatible,
@@ -207,6 +208,7 @@ const mergeWork = (
   editions: SeriesDetectiveEdition[],
 ): SeriesDetectiveWorkGroup => ({
   key: left.key || right.key,
+  observedWorkKeys: [...new Set([...detectiveObservedWorkKeys(left), ...detectiveObservedWorkKeys(right)])],
   title: nonEmpty(left.title) ?? right.title,
   subtitle: mergeString(left.subtitle, right.subtitle),
   authors: left.authors.length ? left.authors : right.authors,
