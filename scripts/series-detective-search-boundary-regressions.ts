@@ -263,3 +263,34 @@ assert.match(detectiveCatalogServer, /editionReasons.add\('owned-isbn-lookup-fai
 assert.match(detectiveEngineSource, /const relevantOwnedBooks = \[\.\.\.seriesBooks/);
 assert.match(detectiveEngineSource, /ownedIsbns,/);
 console.log('Detective Hardcover scoped exact ISBN evidence guards passed.');
+
+const { allowHardcoverSample, planHardcoverSampleWorks, collectHardcoverSample, HARDCOVER_SAMPLE_WORK_LIMIT } = await import('../functions/src/seriesDetectiveHardcoverSample.js');
+assert.equal(allowHardcoverSample(true, 'true', 'demo-inkbound'), true);
+assert.equal(allowHardcoverSample(true, undefined, 'demo-inkbound'), false);
+assert.equal(allowHardcoverSample(true, 'true', 'inkbound-app'), false);
+assert.equal(allowHardcoverSample(false, 'true', 'demo-inkbound'), false);
+assert.equal(allowHardcoverSample('true', 'true', 'demo-inkbound'), false);
+assert.deepEqual(planHardcoverSampleWorks([4, 2, 4], [1, 2, 3, -1, NaN]), { ids: [4, 2, 1, 3], truncated: false });
+const boundedSamplePlan = planHardcoverSampleWorks([999], Array.from({ length: 150 }, (_, i) => i + 1));
+assert.equal(boundedSamplePlan.ids.length, HARDCOVER_SAMPLE_WORK_LIMIT);
+assert.equal(boundedSamplePlan.ids[0], 999);
+assert.equal(boundedSamplePlan.truncated, true);
+const validSample = collectHardcoverSample([{ id: 4, editions: [{ id: 10, book_id: 4 }] }, { id: 2, editions: [] }], [4, 2]);
+assert.deepEqual(validSample.editions, [{ id: 10, book_id: 4 }]);
+assert.deepEqual(validSample.reasons, []);
+assert.equal(validSample.sampledWorkCount, 2);
+const invalidSample = collectHardcoverSample([
+  { id: 4, editions: [{ id: 10, book_id: 4 }, { id: 11, book_id: 8 }, { id: 10, book_id: 4 }, { id: 12, book_id: 4 }] },
+  { id: 7, editions: [{ id: 70, book_id: 7 }] },
+  { id: 4, editions: [] },
+], [4, 2]);
+assert.deepEqual(invalidSample.editions, [{ id: 10, book_id: 4 }]);
+assert.deepEqual(invalidSample.reasons, ['sample-edition-limit-exceeded', 'sample-unexpected-edition', 'sample-unexpected-work', 'sample-work-details-incomplete']);
+assert.deepEqual(collectHardcoverSample(null, [4]).reasons, ['sample-response-shape', 'sample-work-details-incomplete']);
+assert.match(detectiveCatalogServer, /if \(representativeMode\) \{/);
+assert.match(detectiveCatalogServer, /editionReasons.add\('representative-editions-only'\)/);
+assert.match(detectiveCatalogServer, /editions\(limit: \$editionLimit, order_by: \{ id: asc \}\)/);
+assert.match(detectiveCatalogServer, /if \(representativeEditionExperiment && \(!expandSeries \|\| !allowHardcoverSample/);
+assert.match(detectiveCatalogServer, /recoveredOwnedIsbnEditions \+= 1/);
+assert.doesNotMatch(detectiveEngineSource, /representativeEditionExperiment/);
+console.log('Detective Hardcover emulator-only representative edition experiment guards passed.');
