@@ -552,9 +552,9 @@ export async function findMissingSeriesBooks(
       || Boolean(resolved && detectiveSeriesNamesCompatible(resolved.name, seriesName));
   });
   // Keep the identifier lookup relevant to this investigation, not the entire library.
-  const relevantOwnedBooks = libraryBooks.filter((book) => seriesBooks.includes(book)
-    || detectiveKnownAuthorsCompatible(book.work.author, author)
-    || seriesBooks.some((anchor) => detectiveKnownAuthorsCompatible(book.work.author, anchor.work.author)));
+  const relevantOwnedBooks = [...seriesBooks, ...libraryBooks.filter((book) => !seriesBooks.includes(book)
+    && (detectiveKnownAuthorsCompatible(book.work.author, author)
+      || seriesBooks.some((anchor) => detectiveKnownAuthorsCompatible(book.work.author, anchor.work.author))))];
   const ownedIsbns = [...new Set(relevantOwnedBooks.flatMap((book) => buildSeriesDetectionQueries(book).identifiers))];
   const queries = planQuickDetectiveQueries({
     seriesName, author, knownPositions: [], anchorTitles: seriesBooks.map((book) => book.work.title),
