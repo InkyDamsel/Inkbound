@@ -7,6 +7,7 @@ interface SeriesDetectiveHardcoverPayload {
   totalItems?: number;
   providerStatus?: SeriesDetectiveCatalogResponse['providerStatus'];
   providerErrorCode?: string;
+  providerDiagnostics?: SeriesDetectiveCatalogResponse['providerDiagnostics'];
 }
 
 export async function searchSeriesDetectiveHardcover(
@@ -51,6 +52,7 @@ export async function searchSeriesDetectiveHardcover(
       groups,
       providerStatus: response.data.providerStatus ?? 'ok',
       providerErrorCode: response.data.providerErrorCode,
+      providerDiagnostics: response.data.providerDiagnostics,
       totalItems: typeof response.data.totalItems === 'number'
         ? response.data.totalItems
         : groups.length,
