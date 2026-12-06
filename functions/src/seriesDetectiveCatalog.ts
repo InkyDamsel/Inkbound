@@ -1,4 +1,5 @@
 import { defineSecret } from 'firebase-functions/params';
+import { createDetectiveServerScope, DETECTIVE_SERVER_CALLABLE_TIMEOUT_SECONDS, detectiveServerScopeErrorCode, mapDetectiveWithConcurrency, type DetectiveServerScope } from './seriesDetectiveServerScope.js';
 import { detectiveKnownPublicationYear } from './seriesDetectivePublicationYear.js';
 import { reserveHardcoverBudget, recordSharedHardcoverCooldown } from './hardcoverQuotaExperiment.js';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
@@ -143,12 +144,14 @@ const parseGoogleBooksBibliographicSeries = (
 async function fetchGoogleBooksBibliographicSeries(
   volumeId: string,
   authors: string[],
+  scope: DetectiveServerScope,
+  onFailure: (error: unknown) => void,
 ): Promise<GoogleBibliographicSeriesInfo | null> {
   const cached = readGoogleBibliographicSeriesCache(volumeId);
   if (cached !== undefined) return cached;
 
   try {
-    const response = await fetch(
+    const response = await scope.fetch(
       'https://books.google.com/books?id=' + encodeURIComponent(volumeId),
     );
     if (!response.ok) {
@@ -159,7 +162,8 @@ async function fetchGoogleBooksBibliographicSeries(
     writeGoogleBibliographicSeriesCache(volumeId, value);
     return value;
   } catch (error) {
-    console.warn('Series Detective Google bibliographic lookup unavailable.', error);
+    onFailure(error);
+    console.warn('Series Detective Google bibliographic lookup unavailable.', { code: detectiveServerScopeErrorCode(error) ?? 'upstream-failure' });
     return null;
   }
 }
@@ -283,13 +287,14 @@ const hardcoverBookAuthors = (book?: HardcoverBook, fallback: string[] = []): st
 };
 
 async function hardcoverGraphql<T>(
+  scope: DetectiveServerScope,
   token: string,
   query: string,
   variables: Record<string, unknown>,
 ): Promise<T> {
   hardcoverCooldown.assertAvailable();
   await reserveHardcoverBudget('detective', query);
-  const response = await fetch(HARDCOVER_ENDPOINT, {
+  const response = await scope.fetch(HARDCOVER_ENDPOINT, {
     method: 'POST',
     headers: {
       Authorization: token.startsWith('Bearer ') ? token : `Bearer ${token}`,
@@ -311,6 +316,7 @@ async function hardcoverGraphql<T>(
 
 async function detectiveHardcoverCatalog(
   query: string,
+  scope: DetectiveServerScope,
   expandSeries = false,
   options: {
     exactTitle?: string;
@@ -340,6 +346,7 @@ async function detectiveHardcoverCatalog(
   for (const q of queries) {
     try {
       const searchData = await hardcoverGraphql<{ search?: { results?: unknown } }>(
+        scope,
         token,
         `query SeriesDetectiveSearch($q: String!) {
           search(query: $q, query_type: "Book", per_page: 40, page: 1) { results }
@@ -379,6 +386,7 @@ async function detectiveHardcoverCatalog(
   let stopExpansion = false;
   if (ids.length > 0 && expandSeries) {
     const workData = await hardcoverGraphql<{ books?: HardcoverBook[] }>(
+      scope,
       token,
       `query SeriesDetectiveWorkDetails($ids: [Int!]!) {
         books(where: { id: { _in: $ids } }, limit: 160) {
@@ -394,6 +402,7 @@ async function detectiveHardcoverCatalog(
     if (ids.some((id) => !books.some((book) => Number(book.id) === id))) partialReasons.add('work-details-incomplete');
   } else if (ids.length > 0) {
     const detailData = await hardcoverGraphql<{ editions?: HardcoverEdition[]; books?: HardcoverBook[] }>(
+      scope,
       token,
       `query SeriesDetectiveDetails($ids: [Int!]!) {
         books(where: { id: { _in: $ids } }, limit: 160) {
@@ -430,6 +439,7 @@ async function detectiveHardcoverCatalog(
       for (let page = 0; page < HARDCOVER_ROSTER_PAGE_LIMIT; page++) {
         try {
           const data = await hardcoverGraphql<{ series?: HardcoverSeries[] }>(
+            scope,
             token, HARDCOVER_ROSTER_QUERY,
             { id, offset: page * HARDCOVER_ROSTER_PAGE_SIZE, limit: HARDCOVER_ROSTER_PAGE_SIZE },
           );
@@ -471,6 +481,7 @@ async function detectiveHardcoverCatalog(
       if (plan.ids.length && !stopExpansion) {
         try {
           const data = await hardcoverGraphql<{ books?: unknown }>(
+            scope,
             token,
             `query SeriesDetectiveRepresentativeEditions($ids: [Int!]!, $workLimit: Int!, $editionLimit: Int!) {
               books(where: { id: { _in: $ids } }, limit: $workLimit, order_by: { id: asc }) {
@@ -507,6 +518,7 @@ async function detectiveHardcoverCatalog(
       if (ids.length && !stopExpansion) {
         try {
           const initialEditionData = await hardcoverGraphql<{ editions?: HardcoverEdition[] }>(
+            scope,
             token,
             `query SeriesDetectiveInitialEditions($ids: [Int!]!) {
               editions(where: { book_id: { _in: $ids } }, limit: 240) {
@@ -537,6 +549,7 @@ async function detectiveHardcoverCatalog(
       if (unhydratedIds.length && !stopExpansion) {
         try {
           const expandedEditionData = await hardcoverGraphql<{ editions?: HardcoverEdition[] }>(
+            scope,
             token,
             `query SeriesDetectiveExpandedEditions($ids: [Int!]!) {
               editions(where: { book_id: { _in: $ids } }, limit: 600) {
@@ -574,6 +587,7 @@ async function detectiveHardcoverCatalog(
       } else {
         try {
           const data = await hardcoverGraphql<{ editions?: HardcoverEdition[] }>(
+            scope,
             token,
             `query SeriesDetectiveOwnedIsbnEditions($ids: [Int!]!, $isbns: [String!]!, $limit: Int!) {
               editions(where: { book_id: { _in: $ids }, _or: [{ isbn_10: { _in: $isbns } }, { isbn_13: { _in: $isbns } }] }, limit: $limit) {
@@ -795,7 +809,7 @@ async function detectiveHardcoverCatalog(
 }
 
 export const searchSeriesDetectiveHardcover = onCall(
-  { secrets: [HARDCOVER_SERIES_DETECTIVE_API_TOKEN], enforceAppCheck: ENFORCE_APP_CHECK },
+  { secrets: [HARDCOVER_SERIES_DETECTIVE_API_TOKEN], enforceAppCheck: ENFORCE_APP_CHECK, timeoutSeconds: DETECTIVE_SERVER_CALLABLE_TIMEOUT_SECONDS },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in to use Series Detective.');
     const query = typeof request.data?.query === 'string' ? request.data.query.trim() : '';
@@ -826,8 +840,9 @@ export const searchSeriesDetectiveHardcover = onCall(
       throw new HttpsError('failed-precondition', 'Representative edition experiment requires the local demo emulator and series expansion.');
     }
 
+    const scope = createDetectiveServerScope('hardcover');
     try {
-      return await detectiveHardcoverCatalog(query, expandSeries, {
+      return await detectiveHardcoverCatalog(query, scope, expandSeries, {
         exactTitle: exactTitle || undefined,
         seriesName: seriesName || undefined,
         anchorTitles,
@@ -840,10 +855,22 @@ export const searchSeriesDetectiveHardcover = onCall(
       const code = hardcoverFailureCode(error);
       console.warn('Series Detective Hardcover catalog unavailable.', { code });
       return { groups: [], totalItems: 0, providerStatus: hardcoverIsRateLimit(code) ? 'rate-limited' as const : 'unavailable' as const, providerErrorCode: code };
+    } finally {
+      logDetectiveServerScope(scope);
+      scope.dispose();
     }
   },
 );
 
+
+function logDetectiveServerScope(scope: DetectiveServerScope) {
+  console.info('Series Detective provider request summary.', {
+    provider: scope.provider,
+    requests: scope.requestCount,
+    elapsedMs: scope.elapsedMs,
+    stopReason: scope.stopReason ?? null,
+  });
+}
 
 interface DetectiveGoogleVolume {
   id?: string;
@@ -860,6 +887,7 @@ async function detectiveGoogleCatalog(
   query: string,
   startIndex: number,
   maxResults: number,
+  scope: DetectiveServerScope,
 ) {
   const apiKey = GOOGLE_BOOKS_API_KEY.value();
   if (!apiKey) throw new HttpsError('failed-precondition', 'Series Detective Google Books is not configured.');
@@ -877,10 +905,10 @@ async function detectiveGoogleCatalog(
   const runRequest = async (): Promise<Response> => {
     let response: Response | null = null;
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      response = await fetch(`${GOOGLE_BOOKS_ENDPOINT}?${params.toString()}`);
+      response = await scope.fetch(`${GOOGLE_BOOKS_ENDPOINT}?${params.toString()}`);
       if (response.status !== 429 && response.status !== 503) break;
       if (attempt < 2) {
-        await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
+        await scope.sleep(200 * (attempt + 1));
       }
     }
     return response!;
@@ -894,18 +922,19 @@ async function detectiveGoogleCatalog(
   if (!response.ok) throw new Error(`Google Books returned ${response.status} to Series Detective.`);
   const payload = await response.json() as { totalItems?: number; items?: DetectiveGoogleVolume[] };
   const rawItems = payload.items ?? [];
-  const items = await Promise.all(rawItems.map(async (volume, index) => {
+  let detailFailures = 0;
+  const items = await mapDetectiveWithConcurrency(rawItems, 4, async (volume, index) => {
     const id = volume.id?.trim();
     if (!id || index >= GOOGLE_DETECTIVE_DETAIL_LIMIT) return volume;
 
     const authors = Array.isArray(volume.volumeInfo?.authors)
       ? volume.volumeInfo.authors.filter((author): author is string => typeof author === 'string')
       : [];
-    const bibliographicSeries = await fetchGoogleBooksBibliographicSeries(id, authors);
+    const bibliographicSeries = await fetchGoogleBooksBibliographicSeries(id, authors, scope, () => { detailFailures += 1; });
     return bibliographicSeries
       ? { ...volume, inkboundBibliographicSeries: bibliographicSeries }
       : volume;
-  }));
+  });
 
   const seriesIds = [...new Set(items.flatMap((volume) =>
     volume.volumeInfo?.seriesInfo?.volumeSeries
@@ -914,11 +943,11 @@ async function detectiveGoogleCatalog(
   ))];
   const seriesMetadataById: Record<string, string> = {};
 
-  if (seriesIds.length > 0) {
+  if (seriesIds.length > 0 && !scope.stopReason) {
     try {
       const seriesParams = new URLSearchParams({ key: apiKey });
       seriesIds.forEach((id) => seriesParams.append('series_id', id));
-      const seriesResponse = await fetch(
+      const seriesResponse = await scope.fetch(
         `https://www.googleapis.com/books/v1/series/get?${seriesParams.toString()}`,
       );
       if (seriesResponse.ok) {
@@ -932,14 +961,18 @@ async function detectiveGoogleCatalog(
         });
       }
     } catch (error) {
-      console.warn('Series Detective Google series-title expansion unavailable.', error);
+      detailFailures += 1;
+      console.warn('Series Detective Google series-title expansion unavailable.', { code: detectiveServerScopeErrorCode(error) ?? 'upstream-failure' });
     }
   }
 
+  const providerErrorCode = scope.stopReason ?? (detailFailures ? 'detail-lookup-failed' : undefined);
   return {
     totalItems: typeof payload.totalItems === 'number' ? payload.totalItems : items.length,
     items,
     seriesMetadataById,
+    providerStatus: providerErrorCode ? 'partial' as const : 'ok' as const,
+    providerErrorCode,
   };
 }
 
@@ -993,7 +1026,7 @@ const prhRecordArrays = (value: unknown): Record<string, unknown>[] => {
   return found;
 };
 
-const prhFetchJson = async (path: string, params: Record<string, string | number | boolean | undefined> = {}) => {
+const prhFetchJson = async (scope: DetectiveServerScope, path: string, params: Record<string, string | number | boolean | undefined> = {}) => {
   const apiKey = PENGUIN_RANDOM_HOUSE_API_KEY.value();
   if (!apiKey) throw new HttpsError('failed-precondition', 'Series Detective Penguin Random House is not configured.');
   const url = new URL(`${PRH_ENDPOINT}${path}`);
@@ -1001,7 +1034,7 @@ const prhFetchJson = async (path: string, params: Record<string, string | number
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined) url.searchParams.set(key, String(value));
   }
-  const response = await fetch(url);
+  const response = await scope.fetch(url);
   if (!response.ok) throw new Error(`Penguin Random House returned ${response.status}.`);
   return response.json() as Promise<unknown>;
 };
@@ -1092,6 +1125,7 @@ const prhSeriesPosition = (value: unknown): number | undefined => {
 
 async function detectivePrhCatalog(
   query: string,
+  scope: DetectiveServerScope,
   expandSeries = false,
   options: {
     exactTitle?: string;
@@ -1103,7 +1137,7 @@ async function detectivePrhCatalog(
   const compactIsbn = query.replace(/[^0-9X]/gi, '').toUpperCase();
   if (/^(?:978|979)\d{10}$/.test(compactIsbn)) {
     try {
-      const titlePayload = await prhFetchJson(`/titles/${encodeURIComponent(compactIsbn)}`);
+      const titlePayload = await prhFetchJson(scope, `/titles/${encodeURIComponent(compactIsbn)}`);
       const exactTitles = [
         ...prhExtractTitles(titlePayload),
         ...prhExtractTitles([titlePayload]),
@@ -1158,7 +1192,7 @@ async function detectivePrhCatalog(
     }
   }
 
-  const searchPayload = await prhFetchJson('/search/views/search-display', {
+  const searchPayload = await prhFetchJson(scope, '/search/views/search-display', {
     q: query,
     docType: 'work',
     rows: 40,
@@ -1172,7 +1206,7 @@ async function detectivePrhCatalog(
 
   if (expandSeries && options.seriesName?.trim()) {
     try {
-      const seriesPayload = await prhFetchJson('/search/views/search-display', {
+      const seriesPayload = await prhFetchJson(scope, '/search/views/search-display', {
         q: options.seriesName.trim(),
         docType: 'series',
         rows: 20,
@@ -1183,7 +1217,7 @@ async function detectivePrhCatalog(
         .slice(0, 3);
 
       for (const series of seriesMatches) {
-        const worksPayload = await prhFetchJson(
+        const worksPayload = await prhFetchJson(scope, 
           `/series/${encodeURIComponent(series.seriesCode!)}/works`,
           { sort: 'seriesNumber', rows: 100 },
         );
@@ -1200,18 +1234,21 @@ async function detectivePrhCatalog(
     }
   }
 
-  const records = [...workRecords.values()].slice(0, 80);
-  const groups = await Promise.all(records.map(async (record, index) => {
+  const records = [...workRecords.values()].slice(0, 16);
+  if (workRecords.size > records.length) providerPartial = true;
+  const groups = await mapDetectiveWithConcurrency(records, 2, async (record, index) => {
     const workId = String(record.workId ?? '');
     let titles: PrhTitleRecord[] = [];
     let linkedSeries: PrhSeriesRecord[] = [];
     if (workId) {
       const [titlesResult, seriesResult] = await Promise.allSettled([
-        prhFetchJson(`/works/${encodeURIComponent(workId)}/titles`, { rows: 30 }),
-        prhFetchJson(`/works/${encodeURIComponent(workId)}/series`, { rows: 20 }),
+        prhFetchJson(scope, `/works/${encodeURIComponent(workId)}/titles`, { rows: 30 }),
+        prhFetchJson(scope, `/works/${encodeURIComponent(workId)}/series`, { rows: 20 }),
       ]);
       if (titlesResult.status === 'fulfilled') titles = prhExtractTitles(titlesResult.value);
+      else providerPartial = true;
       if (seriesResult.status === 'fulfilled') linkedSeries = prhExtractSeries(seriesResult.value);
+      else providerPartial = true;
     }
 
     const authors = prhAuthorList(record);
@@ -1264,9 +1301,10 @@ async function detectivePrhCatalog(
       genres: [] as string[],
       editions: normalizedEditions,
     };
-  }));
+  });
 
-  return { groups, totalItems: groups.length, providerStatus: providerPartial ? 'partial' as const : 'ok' as const, providerErrorCode: providerPartial ? 'expansion-failed' : undefined };
+  if (scope.stopReason) providerPartial = true;
+  return { groups, totalItems: groups.length, providerStatus: providerPartial ? 'partial' as const : 'ok' as const, providerErrorCode: scope.stopReason ?? (providerPartial ? 'expansion-failed' : undefined) };
 }
 
 
@@ -1279,8 +1317,8 @@ const prhExtractAuthorCandidates = (payload: unknown): Array<{ authorId: string;
     return [{ authorId: String(rawId), name: rawName.trim() }];
   });
 
-async function detectivePrhAuthorCatalog(authorName: string) {
-  const searchPayload = await prhFetchJson('/search', {
+async function detectivePrhAuthorCatalog(authorName: string, scope: DetectiveServerScope) {
+  const searchPayload = await prhFetchJson(scope, '/search', {
     q: authorName,
     docType: 'author',
     rows: 100,
@@ -1291,11 +1329,12 @@ async function detectivePrhAuthorCatalog(authorName: string) {
     .find((candidate) => prhNormalize(candidate.name) === wanted);
   if (!author) return { groups: [], totalItems: 0 };
 
-  const titlesPayload = await prhFetchJson(
+  const titlesPayload = await prhFetchJson(scope, 
     `/authors/${encodeURIComponent(author.authorId)}/titles`,
-    { rows: 0, returnEmptyLists: true },
+    { rows: 100, returnEmptyLists: true },
   );
   const titles = prhExtractTitles(titlesPayload);
+  const truncated = titles.length >= 100;
   const byWork = new Map<string, PrhTitleRecord[]>();
   titles.forEach((title, index) => {
     const key = String(title.workId ?? title.title ?? title.isbn ?? index);
@@ -1342,11 +1381,11 @@ async function detectivePrhAuthorCatalog(authorName: string) {
     }];
   });
 
-  return { groups, totalItems: groups.length };
+  return { groups, totalItems: groups.length, providerStatus: truncated ? 'partial' as const : 'ok' as const, providerErrorCode: truncated ? 'author-title-limit' : undefined };
 }
 
 export const searchSeriesDetectivePenguinRandomHouse = onCall(
-  { secrets: [PENGUIN_RANDOM_HOUSE_API_KEY], enforceAppCheck: ENFORCE_APP_CHECK },
+  { secrets: [PENGUIN_RANDOM_HOUSE_API_KEY], enforceAppCheck: ENFORCE_APP_CHECK, timeoutSeconds: DETECTIVE_SERVER_CALLABLE_TIMEOUT_SECONDS },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in to use Series Detective.');
     const query = typeof request.data?.query === 'string' ? request.data.query.trim() : '';
@@ -1363,23 +1402,27 @@ export const searchSeriesDetectivePenguinRandomHouse = onCall(
       : [];
     if (!query || query.length > 300) throw new HttpsError('invalid-argument', 'A valid Series Detective query is required.');
 
+    const scope = createDetectiveServerScope('penguin-random-house');
     try {
-      if (authorBibliography) return await detectivePrhAuthorCatalog(query);
-      return await detectivePrhCatalog(query, expandSeries, {
+      if (authorBibliography) return await detectivePrhAuthorCatalog(query, scope);
+      return await detectivePrhCatalog(query, scope, expandSeries, {
         exactTitle: exactTitle || undefined,
         seriesName: seriesName || undefined,
         anchorTitles,
       });
     } catch (error) {
-      console.warn('Series Detective Penguin Random House catalog unavailable.', error);
-      return { groups: [], totalItems: 0, providerStatus: 'unavailable' as const, providerErrorCode: 'upstream-failure' };
+      console.warn('Series Detective Penguin Random House catalog unavailable.', { code: detectiveServerScopeErrorCode(error) ?? 'upstream-failure' });
+      return { groups: [], totalItems: 0, providerStatus: 'unavailable' as const, providerErrorCode: detectiveServerScopeErrorCode(error) ?? 'upstream-failure' };
+    } finally {
+      logDetectiveServerScope(scope);
+      scope.dispose();
     }
   },
 );
 
 
 export const searchSeriesDetectiveGoogleBooks = onCall(
-  { secrets: [GOOGLE_BOOKS_API_KEY], enforceAppCheck: ENFORCE_APP_CHECK },
+  { secrets: [GOOGLE_BOOKS_API_KEY], enforceAppCheck: ENFORCE_APP_CHECK, timeoutSeconds: DETECTIVE_SERVER_CALLABLE_TIMEOUT_SECONDS },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in to use Series Detective.');
     const query = typeof request.data?.query === 'string' ? request.data.query.trim() : '';
@@ -1387,11 +1430,15 @@ export const searchSeriesDetectiveGoogleBooks = onCall(
     const maxResults = Number(request.data?.maxResults ?? 40);
     if (!query || query.length > 300) throw new HttpsError('invalid-argument', 'A valid Series Detective query is required.');
 
+    const scope = createDetectiveServerScope('google-books');
     try {
-      return await detectiveGoogleCatalog(query, startIndex, maxResults);
+      return await detectiveGoogleCatalog(query, startIndex, maxResults, scope);
     } catch (error) {
-      console.warn('Series Detective Google Books catalog unavailable.', error);
-      return { totalItems: 0, items: [], seriesMetadataById: {}, providerStatus: 'unavailable' as const, providerErrorCode: 'upstream-failure' };
+      console.warn('Series Detective Google Books catalog unavailable.', { code: detectiveServerScopeErrorCode(error) ?? 'upstream-failure' });
+      return { totalItems: 0, items: [], seriesMetadataById: {}, providerStatus: 'unavailable' as const, providerErrorCode: detectiveServerScopeErrorCode(error) ?? 'upstream-failure' };
+    } finally {
+      logDetectiveServerScope(scope);
+      scope.dispose();
     }
   },
 );
