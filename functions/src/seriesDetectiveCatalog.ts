@@ -1355,8 +1355,9 @@ async function detectivePrhAuthorCatalog(authorName: string, scope: DetectiveSer
     `/authors/${encodeURIComponent(author.authorId)}/titles`,
     { rows: 100, returnEmptyLists: true },
   );
-  const titles = prhExtractTitles(titlesPayload);
-  const truncated = titles.length >= 100;
+  const allTitles = prhExtractTitles(titlesPayload);
+  const truncated = allTitles.length >= 100;
+  const titles = allTitles.slice(0, 100);
   const byWork = new Map<string, PrhTitleRecord[]>();
   titles.forEach((title, index) => {
     const key = String(title.workId ?? title.title ?? title.isbn ?? index);
