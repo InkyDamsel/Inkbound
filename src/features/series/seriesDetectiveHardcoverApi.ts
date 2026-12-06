@@ -19,6 +19,7 @@ export async function searchSeriesDetectiveHardcover(
     anchorTitles?: string[];
     anchorAuthor?: string;
     anchorBooks?: Array<{ title: string; author: string }>;
+    ownedIsbns?: string[];
   } = {},
 ): Promise<SeriesDetectiveCatalogResponse> {
   const trimmed = query.trim();
@@ -34,6 +35,7 @@ export async function searchSeriesDetectiveHardcover(
       anchorTitles?: string[];
       anchorAuthor?: string;
       anchorBooks?: Array<{ title: string; author: string }>;
+    ownedIsbns?: string[];
     }, SeriesDetectiveHardcoverPayload>(
       functions,
       'searchSeriesDetectiveHardcover',
@@ -46,6 +48,7 @@ export async function searchSeriesDetectiveHardcover(
       anchorTitles: options.anchorTitles?.map((title) => title.trim()).filter(Boolean).slice(0, 12),
       anchorAuthor: options.anchorAuthor?.trim() || undefined,
       anchorBooks: options.anchorBooks?.filter((anchor) => anchor.title.trim() && anchor.author.trim()).slice(0, 3),
+      ownedIsbns: expandSeries ? options.ownedIsbns : undefined,
     });
     const groups = Array.isArray(response.data.groups) ? response.data.groups : [];
     return {
