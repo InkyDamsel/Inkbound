@@ -544,3 +544,29 @@ for (const source of ['hardcover', 'penguin-random-house'] as const) {
   }
 }
 console.log('Detective unknown publication year and canonical save-mapper regressions passed.');
+
+
+// Server-side provider calls must stop independently of the client callable
+// deadline. Every external request in the Detective backend uses the scope.
+const serverCatalogSource = fs.readFileSync(path.join(ROOT, 'functions/src/seriesDetectiveCatalog.ts'), 'utf8');
+const serverScopeSource = fs.readFileSync(path.join(ROOT, 'functions/src/seriesDetectiveServerScope.ts'), 'utf8');
+const clientScopeSource = fs.readFileSync(path.join(ROOT, 'src/features/series/seriesDetectiveRequestScope.ts'), 'utf8');
+assert.doesNotMatch(serverCatalogSource, /(?<![\\w.])fetch\\s*\\(/,
+  'Detective server catalog contains an upstream fetch outside the bounded request scope.');
+assert.equal((serverCatalogSource.match(/timeoutSeconds: DETECTIVE_SERVER_CALLABLE_TIMEOUT_SECONDS/g) ?? []).length, 3);
+assert.match(serverCatalogSource, /scope\\.fetch\\(HARDCOVER_ENDPOINT/);
+assert.match(serverCatalogSource, /scope\\.fetch\\(\\$\\{GOOGLE_BOOKS_ENDPOINT/);
+assert.match(serverCatalogSource, /scope\\.fetch\\(url\\)/);
+assert.match(serverCatalogSource, /mapDetectiveWithConcurrency\\(rawItems, 4/);
+assert.match(serverCatalogSource, /mapDetectiveWithConcurrency\\(records, 2/);
+assert.match(serverCatalogSource, /workRecords\\.values\\(\\)\\)\\.slice\\(0, 16\\)/);
+assert.match(serverCatalogSource, /rows: 100, returnEmptyLists: true/);
+assert.match(serverCatalogSource, /await scope\\.sleep\\(200 \\* \\(attempt \\+ 1\\)\\)/);
+assert.match(serverScopeSource, /DETECTIVE_SERVER_DEADLINE_MS = 9_000/);
+assert.match(serverScopeSource, /DETECTIVE_UPSTREAM_REQUEST_TIMEOUT_MS = 3_500/);
+assert.match(serverScopeSource, /DETECTIVE_SERVER_CALLABLE_TIMEOUT_SECONDS = 15/);
+assert.match(serverScopeSource, /request-limit-exceeded/);
+assert.match(serverScopeSource, /controller\\.abort\\(\\)/);
+assert.match(clientScopeSource, /DETECTIVE_DISCOVERY_DEADLINE_MS = 12000/);
+assert.match(clientScopeSource, /Firebase callable requests may continue remotely after the client stops waiting/);
+console.log('Detective server deadlines, upstream cancellation, request budgets and bounded fan-out boundary guards passed.');
