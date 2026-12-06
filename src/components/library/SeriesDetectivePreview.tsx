@@ -25,23 +25,43 @@ export const SeriesDetectivePreview: React.FC<Props> = ({ seriesName, author, bo
   const [result, setResult] = useState<SeriesDetectiveResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [run, setRun] = useState(0);
 
-  useEffect(() => {
-    setResult(null);
-    setError('');
-  }, [seriesName, author, seriesBookIds.join('|')]);
-
-  // Read the latest library/overrides through refs so the lookup effect only
-  // depends on the explicit run counter.
+  // A library refresh can change the anchor IDs after Add or Connect. Keep the
+  // current investigation and reclassify it; use fresh anchors on the next click.
+  const contextKey = JSON.stringify([seriesName, author]);
+  const contextRef = React.useRef(contextKey);
+  contextRef.current = contextKey;
+  const controllerRef = React.useRef<AbortController | null>(null);
+  const runCountRef = React.useRef(0);
   const booksRef = React.useRef(books);
   booksRef.current = books;
+  const seriesBookIdsRef = React.useRef(seriesBookIds);
+  seriesBookIdsRef.current = seriesBookIds;
   const overridesRef = React.useRef(overrides);
   overridesRef.current = overrides;
 
   useEffect(() => {
-    if (!run) return;
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    runCountRef.current = 0;
+    setResult(null);
+    setError('');
+    setLoading(false);
+    return () => {
+      controllerRef.current?.abort();
+      controllerRef.current = null;
+    };
+  }, [contextKey]);
+
+  const startLookup = () => {
+    // Retire old candidate references before beginning a fresh investigation.
+    controllerRef.current?.abort();
     const controller = new AbortController();
+    controllerRef.current = controller;
+    const requestContext = contextRef.current;
+    const run = ++runCountRef.current;
+    const isCurrentRequest = () => controllerRef.current === controller
+      && !controller.signal.aborted && contextRef.current === requestContext;
     setLoading(true);
     setError('');
     setResult(null);
@@ -50,19 +70,16 @@ export const SeriesDetectivePreview: React.FC<Props> = ({ seriesName, author, bo
       author === 'Various authors' ? '' : author,
       booksRef.current,
       controller.signal,
-      seriesBookIds,
+      seriesBookIdsRef.current,
       // Every explicit lookup refreshes discovery; no roster cache is active.
       { forceRefresh: run > 1, overrides: overridesRef.current },
     )
-      .then((next) => { if (!controller.signal.aborted) setResult(next); })
+      .then((next) => { if (isCurrentRequest()) setResult(next); })
       .catch((reason: unknown) => {
-        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Series lookup failed.');
+        if (isCurrentRequest()) setError(reason instanceof Error ? reason.message : 'Series lookup failed.');
       })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-    // Run only on explicit user request; a series selection must not trigger network lookups.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [run]);
+      .finally(() => { if (isCurrentRequest()) setLoading(false); });
+  };
 
   // Re-classify against the live library so a book added from this list leaves
   // "missing" immediately, with no new network call.
@@ -83,7 +100,7 @@ export const SeriesDetectivePreview: React.FC<Props> = ({ seriesName, author, bo
           <h4 className="font-semibold text-[var(--ink-ivory)]">Series Detective</h4>
           <p className="text-xs text-[var(--ink-muted)]">Read-only preview. Nothing will be added, deleted, or changed.</p>
         </div>
-        <button type="button" disabled={loading} onClick={() => setRun((value) => value + 1)} className="quiet-shelf-secondary-action">
+        <button type="button" disabled={loading} onClick={startLookup} className="quiet-shelf-secondary-action">
           {loading ? 'Investigating…' : result ? 'Search again' : 'Find missing books'}
         </button>
       </div>

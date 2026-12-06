@@ -40,7 +40,17 @@ import { mapWithConcurrency, planQuickDetectiveQueries } from './seriesDetective
 import { createDetectiveRequestScope, type DetectiveRequestFailure } from './seriesDetectiveRequestScope';
 import { hasExplicitDetectiveSeriesBrand } from './seriesDetectiveBranding';
 import { assembleDetectiveCandidates, classifySeriesCandidates } from './seriesDetectiveDiscovery';
+import { createDetectiveCandidateRegistry } from './seriesDetectiveCandidateRegistry';
 export { classifySeriesCandidates, findLibraryBookForCandidate, resolveDetectiveOwnership } from './seriesDetectiveDiscovery';
+
+// Only this engine can retain evidence in the live registry. UI events select
+// opaque references; they cannot supply or register replacement evidence.
+const detectiveCandidateRegistry = createDetectiveCandidateRegistry();
+export const resolveDetectiveAddReferences = (references: unknown) =>
+  detectiveCandidateRegistry.resolveAdds(references);
+export const resolveDetectiveUpdateReferences = (requests: unknown) =>
+  detectiveCandidateRegistry.resolveUpdates(requests);
+export const clearDetectiveCandidateReferences = () => detectiveCandidateRegistry.clear();
 
 const safeDetectiveTrim = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
 
@@ -78,11 +88,13 @@ export interface SeriesDetectiveMatch {
   name: string;
   position: number | null;
   discoveryAuthor?: string;
-  /** Evidence from verified seed detection; absent for provisional hints. */
+  /** Display evidence from verified seed detection; saving requires its issued reference. */
   writeCandidate?: SeriesDetectiveCandidate;
 }
 
 export interface SeriesDetectiveCandidate {
+  /** Issued by this engine for the current investigation; never persisted. */
+  candidateRef?: string;
   work: SeriesDetectiveWorkGroup;
   edition: SeriesDetectiveEdition;
   seriesName: string;
@@ -122,7 +134,7 @@ export interface SeriesDetectiveResult {
 }
 
 export interface FindMissingSeriesOptions {
-  /** Skip the short-lived in-memory catalog cache (used by explicit Retry). */
+  /** Explicit Retry marker; roster caching remains disabled. */
   forceRefresh?: boolean;
   /**
    * The reader's manual series corrections. The canonical resolver applies
@@ -231,6 +243,9 @@ export async function detectSeriesForBook(
   book: UserBookRecord,
   signal?: AbortSignal,
 ): Promise<SeriesDetectiveMatch | null> {
+  // Capture the registry generation before requests start, so an account
+  // change cannot authorize an older request that happens to finish later.
+  const retainedCandidates = detectiveCandidateRegistry.begin(signal);
   const { workQuery, identifiers } = buildSeriesDetectionQueries(book);
   const scope = createDetectiveRequestScope(signal);
   const emptyGoogle = (): DetectiveGoogleCatalog => ({ items: [], seriesTitlesById: {} });
@@ -278,7 +293,10 @@ export async function detectSeriesForBook(
     book.work.author,
   ));
 
-  return selectDetectiveBookMembership(providerCandidates, book);
+  const match = selectDetectiveBookMembership(providerCandidates, book);
+  return match?.writeCandidate
+    ? { ...match, writeCandidate: retainedCandidates.retain(match.writeCandidate, book.id) }
+    : match;
 }
 
 const detectiveCoverUrl = (volume: DetectiveGoogleVolume): string | undefined => {
@@ -420,6 +438,7 @@ export async function findMissingSeriesBooks(
   seriesBookIds?: string[],
   options: FindMissingSeriesOptions = {},
 ): Promise<SeriesDetectiveResult> {
+  const retainedCandidates = detectiveCandidateRegistry.begin(signal);
   const overrides = options.overrides ?? {};
   const scopedSeriesBookIds = new Set(seriesBookIds ?? []);
   // An entry point is a hint, not a limit on discovery. Include every owned
@@ -566,7 +585,8 @@ export async function findMissingSeriesBooks(
   // Do not cache discovery until every provider exposes reliable health and
   // pagination/completeness signals. Ownership is classified against the live
   // library for each request.
-  const candidates = await discoverCandidates().finally(() => scope.dispose());
+  const discovered = await discoverCandidates().finally(() => scope.dispose());
+  const candidates = discovered.map((candidate) => retainedCandidates.retain(candidate));
   const result = classifySeriesCandidates(seriesName, candidates, libraryBooks, overrides);
   result.providerReports = providerReports;
   result.completeness = providerReports.every((report) => report.status === 'unavailable' || report.status === 'timed-out' || report.status === 'rate-limited')

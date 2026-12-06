@@ -49,7 +49,13 @@ import { createBookFromSearchEdition } from './features/book-search/mapping/book
 import { canPersistDetectiveMembership, verifiedDetectiveWritePosition } from './features/series/seriesDetectiveClaims';
 import { readSeriesOverrides } from './features/series/seriesOverrides';
 import { planDetectiveSeriesUpdates } from './features/series/seriesDetectiveMutations';
-import { resolveDetectiveOwnership, type SeriesDetectiveCandidate } from './features/series/seriesDetective';
+import {
+  clearDetectiveCandidateReferences,
+  resolveDetectiveAddReferences,
+  resolveDetectiveUpdateReferences,
+  resolveDetectiveOwnership,
+  type SeriesDetectiveCandidate,
+} from './features/series/seriesDetective';
 import { ResponsiveShell } from './layout/shell/ResponsiveShell';
 import { ResponsiveContainer } from './layout/responsive/ResponsiveContainer';
 import { usePersistentState } from './hooks/usePersistentState';
@@ -215,6 +221,8 @@ export default function App() {
   const ownerUid = user?.uid ?? null;
   const ownerUidRef = useRef(ownerUid);
   ownerUidRef.current = ownerUid;
+  const detectiveAccountRef = useRef({ ownerUid, isAuthReady });
+  detectiveAccountRef.current = { ownerUid, isAuthReady };
   const [restoreBusy, setRestoreBusy] = useState(isBackupRestoreInProgress);
   const [restoreRecoveryError, setRestoreRecoveryError] = useState<string | null>(null);
   const [hasRestoreSafetyBackup, setHasRestoreSafetyBackup] = useState(() => hasBackupRestoreSafetyCopy(ownerUid));
@@ -246,9 +254,15 @@ export default function App() {
   const [isAddBookOpen, setIsAddBookOpen] = useState(false);
   const [detectiveAddQuery, setDetectiveAddQuery] = useState('');
   useEffect(() => {
+    // Retire prior-account evidence and in-flight issuance before installing
+    // this account's handlers. The cleanup also covers App unmount.
+    clearDetectiveCandidateReferences();
     // Detective's preview actions must never write library data from a native build.
     // Keep standard manual Series editing and normal Add Book flows untouched.
     if (!isSeriesDetectiveAvailable()) return;
+    if (!isAuthReady) return;
+    const currentDetectiveAccount = () => detectiveAccountRef.current.isAuthReady
+      && detectiveAccountRef.current.ownerUid === ownerUid;
     const openCandidate = (event: Event) => {
       const detail = (event as CustomEvent<{ title: string; author: string }>).detail;
       if (!detail?.title) return;
@@ -256,13 +270,15 @@ export default function App() {
       setIsAddBookOpen(true);
     };
     const addDetectiveBooks = (event: Event) => {
-      const candidates = (event as CustomEvent<{ candidates: SeriesDetectiveCandidate[] }>).detail?.candidates;
-      if (!Array.isArray(candidates) || !candidates.length) return;
+      if (!currentDetectiveAccount()) return;
+      const references = (event as CustomEvent<{ candidateRefs?: unknown }>).detail?.candidateRefs;
+      const candidates = resolveDetectiveAddReferences(references);
+      if (!candidates?.length) { showToast('These results are no longer available. Retry Series Detective before saving.'); return; }
       const current = booksRef.current;
       // Use the same work/edition ownership check as the Detective roster.
       // A display-title suffix must not bypass duplicate protection on save.
-      // Recheck the trust boundary at the mutation handler. UI verification
-      // controls are not authorization: custom events can be dispatched directly.
+      // Resolve retained engine evidence, then recheck it against the live
+      // library. Neither UI fields nor an issued reference replace these checks.
       const eligible: SeriesDetectiveCandidate[] = [];
       const pendingWorks: UserBookRecord[] = [];
       for (const candidate of candidates) {
@@ -308,7 +324,10 @@ export default function App() {
       if (commitCanonicalBooks(next) !== next) { showToast('Could not save books. Your library was not changed.'); return; }
       showToast(`Added ${additions.length} ${additions.length === 1 ? 'book' : 'books'} to Inkbound.`);
     };
-    const saveDetectiveConnections = (requests: unknown) => {
+    const saveDetectiveConnections = (referenceRequests: unknown) => {
+      if (!currentDetectiveAccount()) return;
+      const requests = resolveDetectiveUpdateReferences(referenceRequests);
+      if (!requests?.length) { showToast('These results are no longer available. Retry Series Detective before saving.'); return; }
       const plan = planDetectiveSeriesUpdates(booksRef.current, requests, readSeriesOverrides());
       if (!plan.updated) { showToast('No verified series updates available. Existing library metadata was preserved.'); return; }
       if (commitCanonicalBooks(plan.books) !== plan.books) { showToast('Could not save series metadata.'); return; }
@@ -324,8 +343,14 @@ export default function App() {
     window.addEventListener('inkbound:series-detective-apply', applyDetectiveSeries);
     window.addEventListener('inkbound:series-detective-save', addDetectiveBooks);
     window.addEventListener('inkbound:series-detective-add', openCandidate);
-    return () => { window.removeEventListener('inkbound:series-detective-add', openCandidate); window.removeEventListener('inkbound:series-detective-save', addDetectiveBooks); window.removeEventListener('inkbound:series-detective-apply', applyDetectiveSeries); window.removeEventListener('inkbound:series-detective-connect', connectDetectiveBooks); };
-  }, []);
+    return () => {
+      clearDetectiveCandidateReferences();
+      window.removeEventListener('inkbound:series-detective-add', openCandidate);
+      window.removeEventListener('inkbound:series-detective-save', addDetectiveBooks);
+      window.removeEventListener('inkbound:series-detective-apply', applyDetectiveSeries);
+      window.removeEventListener('inkbound:series-detective-connect', connectDetectiveBooks);
+    };
+  }, [ownerUid, isAuthReady]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [sessionMilestone, setSessionMilestone] = useState<SessionMilestoneNotice | null>(null);
   const [progressActivityPrompt, setProgressActivityPrompt] = useState<ProgressActivityPrompt | null>(null);

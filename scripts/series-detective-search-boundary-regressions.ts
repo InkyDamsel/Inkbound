@@ -12,6 +12,7 @@ const detectiveFiles = [
   'src/features/series/seriesDetectiveHardcoverCandidates.ts',
   'src/features/series/seriesDetectiveMerge.ts',
   'src/features/series/seriesDetectiveDiscovery.ts',
+  'src/features/series/seriesDetectiveCandidateRegistry.ts',
   'src/features/series/seriesDetectiveRequestScope.ts',
   'src/features/series/seriesDetectiveOpenLibraryApi.ts',
   'src/features/series/seriesDetectiveOpenLibraryCandidates.ts',
@@ -395,8 +396,19 @@ assert.match(detectiveMutationSource, /!canPersistDetectiveMembership\(candidate
 assert.match(detectiveMutationSource, /resolveDetectiveOwnership\(candidate, books, overrides\)/);
 assert.match(detectiveMutationSource, /existing\?\.source === 'manual'/);
 assert.match(detectiveMutationSource, /verifiedDetectiveWritePosition\(candidate\)/);
-assert.match(detectiveLookupSource, /detail: \{ bookId: book.id, candidate: match.writeCandidate \}/);
-assert.match(detectiveRosterSource, /candidate: entry.candidate!/);
+assert.match(detectiveLookupSource, /detail: \{ bookId: book.id, candidateRef: match.writeCandidate.candidateRef \}/);
+assert.match(detectiveRosterSource, /candidateRef: entry.candidate!.candidateRef!/);
+assert.match(detectiveRosterSource, /detail: \{ candidateRefs \}/);
+assert.doesNotMatch(detectiveLookupSource, /candidate: match.writeCandidate/);
+assert.doesNotMatch(detectiveRosterSource, /detail: \{ candidates \}|candidate: entry.candidate!/);
+assert.match(appSource, /const candidates = resolveDetectiveAddReferences\(references\)/);
+assert.match(appSource, /const requests = resolveDetectiveUpdateReferences\(referenceRequests\)/);
+assert.doesNotMatch(appSource, /CustomEvent<\{ candidates: SeriesDetectiveCandidate\[\] \}>/);
+assert.match(appSource, /clearDetectiveCandidateReferences\(\);[\s\S]*\}, \[ownerUid, isAuthReady\]\)/);
+assert.match(detectiveEngineSource, /const detectiveCandidateRegistry = createDetectiveCandidateRegistry\(\)/);
+assert.doesNotMatch(detectiveEngineSource, /export (?:const|let|var) detectiveCandidateRegistry/);
+assert.match(detectiveEngineSource, /retainedCandidates.retain\(match.writeCandidate, book.id\)/);
+assert.match(detectiveEngineSource, /discovered.map\(\(candidate\) => retainedCandidates.retain\(candidate\)\)/);
 console.log('Detective existing-book mutation boundary guards passed.');
 
 

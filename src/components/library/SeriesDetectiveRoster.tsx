@@ -13,12 +13,16 @@ interface Props {
 
 const positionLabel = (position: number | null) => (position === null ? 'Order unverified' : `Book ${position}`);
 
+const hasWriteReference = (entry: SeriesRosterEntry): boolean =>
+  entry.candidate?.verification === 'verified' && Boolean(entry.candidate.candidateRef);
+
 const addEvent = (entries: SeriesRosterEntry[]) => {
-  const candidates = entries.flatMap((entry) => (entry.candidate?.verification === 'verified' ? [entry.candidate] : []));
-  if (!candidates.length) return;
+  const candidateRefs = entries.flatMap(({ candidate }) =>
+    candidate?.verification === 'verified' && candidate.candidateRef ? [candidate.candidateRef] : []);
+  if (!candidateRefs.length) return;
   // Detective never writes to the library. The canonical add path in App.tsx
-  // receives this event and owns validation and persistence.
-  window.dispatchEvent(new CustomEvent('inkbound:series-detective-save', { detail: { candidates } }));
+  // resolves engine-retained candidates and owns validation and persistence.
+  window.dispatchEvent(new CustomEvent('inkbound:series-detective-save', { detail: { candidateRefs } }));
 };
 
 const Facts: React.FC<{ entry: SeriesRosterEntry }> = ({ entry }) => {
@@ -34,7 +38,7 @@ const Facts: React.FC<{ entry: SeriesRosterEntry }> = ({ entry }) => {
 const RosterRow: React.FC<{ entry: SeriesRosterEntry; onOpenBook?: Props['onOpenBook'] }> = ({ entry, onOpenBook }) => {
   const [reviewOpen, setReviewOpen] = useState(false);
   const missing = entry.kind === 'missing';
-  const reviewOnly = missing && entry.candidate?.verification !== 'verified';
+  const reviewOnly = missing && !hasWriteReference(entry);
   const ownershipReview = entry.candidate?.ownershipReview;
   const book = entry.book;
   // Only a provider-supplied Amazon identifier may form a direct product URL.
@@ -92,7 +96,7 @@ const RosterRow: React.FC<{ entry: SeriesRosterEntry; onOpenBook?: Props['onOpen
             <a href={directAmazonUrl ?? amazonSearchUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#e5c158] underline underline-offset-2 hover:text-[#f3dbad]">{directAmazonUrl ? 'View on Amazon ↗' : 'Find on Amazon ↗'}</a>
           </div>
           <p className="mt-2 text-[11px] text-stone-400">Opens the Amazon product page when the catalog supplies an ASIN; otherwise searches by ISBN or title and author. Amazon listings are research aids, not independent series verification.</p>
-          <p className="mt-3 text-amber-200">{ownershipReview ? 'This record may match a book already in your library, or its identifiers conflict. Check your existing books before adding another copy. No library match or series change has been assumed.' : 'The catalog has not independently verified this membership. Check a trusted publisher or author source. Continue to the normal Add Book search to select and save the correct edition; this does not automatically approve series membership.'}</p>
+          <p className="mt-3 text-amber-200">{ownershipReview ? 'This record may match a book already in your library, or its identifiers conflict. Check your existing books before adding another copy. No library match or series change has been assumed.' : entry.candidate.verification === 'verified' ? 'Search again to refresh this candidate before adding it, or continue to Add Book to select and save the correct edition.' : 'The catalog has not independently verified this membership. Check a trusted publisher or author source. Continue to the normal Add Book search to select and save the correct edition; this does not automatically approve series membership.'}</p>
           <div className="mt-4 flex flex-wrap gap-2">
             <button type="button" onClick={() => setReviewOpen(false)} className="rounded-xl border border-white/20 px-3 py-2 text-xs font-semibold">Close / Reject</button>
             <button type="button" onClick={() => {
@@ -110,9 +114,9 @@ const RosterRow: React.FC<{ entry: SeriesRosterEntry; onOpenBook?: Props['onOpen
 /** Read-only roster: every book in the series, owned or missing, with its details. */
 export const SeriesDetectiveRoster: React.FC<Props> = ({ entries, onOpenBook }) => {
   const summary = summarizeSeriesRoster(entries);
-  const missingEntries = entries.filter((entry) => entry.kind === 'missing' && entry.candidate?.verification === 'verified');
-  const reviewCount = summary.review;
-  const disconnectedEntries = entries.filter((entry) => entry.kind === 'owned' && entry.book && entry.candidate?.verification === 'verified' && !entry.book.work.seriesName?.trim());
+  const missingEntries = entries.filter((entry) => entry.kind === 'missing' && hasWriteReference(entry));
+  const reviewCount = entries.filter((entry) => entry.kind === 'missing' && !hasWriteReference(entry)).length;
+  const disconnectedEntries = entries.filter((entry) => entry.kind === 'owned' && entry.book && hasWriteReference(entry) && !entry.book.work.seriesName?.trim());
 
   if (!entries.length) {
     return <p className="mt-3 text-sm text-stone-300">No books verified by available catalog evidence.</p>;
@@ -122,13 +126,13 @@ export const SeriesDetectiveRoster: React.FC<Props> = ({ entries, onOpenBook }) 
     <div className="mt-3 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-stone-300">
-          {summary.total} candidate/owned record(s): {summary.inLibrary} in your library, {summary.missing} verified missing, {summary.review} need review{summary.libraryOnly ? `, including ${summary.libraryOnly} library-only` : ''}.
+          {summary.total} candidate/owned record(s): {summary.inLibrary} in your library, {missingEntries.length} verified missing, {reviewCount} need review{summary.libraryOnly ? `, including ${summary.libraryOnly} library-only` : ''}.
         </p>
         {reviewCount > 0 && <p className="text-xs text-amber-200">{reviewCount} candidate(s) need series or library identity review before adding.</p>}
         {disconnectedEntries.length > 0 && <button type="button" onClick={() => {
           const books = disconnectedEntries.map((entry) => ({
             bookId: entry.book!.id,
-            candidate: entry.candidate!,
+            candidateRef: entry.candidate!.candidateRef!,
           }));
           if (!window.confirm(`Connect ${books.length} existing book(s) to their verified series? Only empty series fields will be filled. No books will be added or removed.`)) return;
           window.dispatchEvent(new CustomEvent('inkbound:series-detective-connect', { detail: { books } }));

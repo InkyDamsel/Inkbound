@@ -24,16 +24,19 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
   const [match, setMatch] = useState<SeriesDetectiveMatch | null>(null);
   const [result, setResult] = useState<SeriesDetectiveResult | null>(null);
   const [attempted, setAttempted] = useState(false);
-  const [run, setRun] = useState(0);
   const [applied, setApplied] = useState(false);
 
   // Canonical resolver: manual corrections first, explicit metadata second.
   const overrides = useMemo(() => readSeriesOverrides(), [book.id, open]);
   const savedSeries = resolveEffectiveSeriesMetadata(book, overrides);
 
-  // The lookup must run once per explicit request. Reading the latest book and
-  // library through refs keeps a background sync (which swaps these objects)
-  // from aborting and restarting dozens of catalog calls mid-flight.
+  // A library refresh reclassifies the displayed candidates without revoking
+  // their investigation. A different book identity retires the prior request.
+  const contextKey = JSON.stringify([book.id, book.work.title, book.work.author]);
+  const contextRef = useRef(contextKey);
+  contextRef.current = contextKey;
+  const controllerRef = useRef<AbortController | null>(null);
+  const runCountRef = useRef(0);
   const bookRef = useRef(book);
   bookRef.current = book;
   const libraryRef = useRef(libraryBooks);
@@ -44,27 +47,41 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
   overridesRef.current = overrides;
 
   useEffect(() => {
-    setOpen(false); setMatch(null); setResult(null); setAttempted(false); setError(''); setRun(0); setApplied(false);
-  }, [book.id]);
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    runCountRef.current = 0;
+    setOpen(false); setMatch(null); setResult(null); setAttempted(false); setError(''); setApplied(false); setLoading(false);
+    return () => {
+      controllerRef.current?.abort();
+      controllerRef.current = null;
+    };
+  }, [contextKey]);
 
-  useEffect(() => {
-    if (!run) return;
+  const startLookup = () => {
+    // Retire both seed and roster references immediately on explicit retry.
+    controllerRef.current?.abort();
     const controller = new AbortController();
+    controllerRef.current = controller;
+    const requestContext = contextRef.current;
+    const run = ++runCountRef.current;
     const currentBook = bookRef.current;
-    setLoading(true); setError(''); setMatch(null); setResult(null); setAttempted(true);
+    const saved = savedSeriesRef.current;
+    const library = libraryRef.current;
+    const requestOverrides = overridesRef.current;
+    const isCurrentRequest = () => controllerRef.current === controller
+      && !controller.signal.aborted && contextRef.current === requestContext;
+    setLoading(true); setError(''); setMatch(null); setResult(null); setAttempted(true); setApplied(false);
     void (async () => {
       // The Series tab and Book Details must share the same series-first
       // discovery path. A catalog guess for an individual edition must never
       // override the reader's canonical series identity.
-      const saved = savedSeriesRef.current;
-      const library = libraryRef.current;
       const found = saved ? null : await detectSeriesForBook(currentBook, controller.signal);
-      if (controller.signal.aborted) return;
+      if (!isCurrentRequest()) return;
       setMatch(found);
       const seriesToInvestigate = saved ?? found;
       if (seriesToInvestigate && library) {
         const scopedBooks = library.filter((candidate) => {
-          const metadata = resolveEffectiveSeriesMetadata(candidate, overridesRef.current);
+          const metadata = resolveEffectiveSeriesMetadata(candidate, requestOverrides);
           return Boolean(metadata && detectiveSeriesNamesCompatible(metadata.name, seriesToInvestigate.name));
         });
         const seriesBookIds = scopedBooks.map((candidate) => candidate.id);
@@ -77,15 +94,14 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
           library,
           controller.signal,
           seriesBookIds,
-          { forceRefresh: run > 1, overrides: overridesRef.current },
+          { forceRefresh: run > 1, overrides: requestOverrides },
         );
-        if (!controller.signal.aborted) setResult(missing);
+        if (isCurrentRequest()) setResult(missing);
       }
     })().catch((reason: unknown) => {
-      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Series discovery failed.');
-    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [run]);
+      if (isCurrentRequest()) setError(reason instanceof Error ? reason.message : 'Series discovery failed.');
+    }).finally(() => { if (isCurrentRequest()) setLoading(false); });
+  };
 
   // Re-classify against the live library so "Add Book" moves a row to
   // "In your library" right away, without another network lookup.
@@ -102,7 +118,7 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
   if (!isSeriesDetectiveAvailable()) return null;
 
   return <div>
-    <button type="button" className="inline-flex min-h-11 items-center rounded-full border border-[var(--ink-gold)]/35 bg-[#17101b]/85 px-4 py-2.5 text-xs font-semibold text-[#e5c158] shadow-lg transition hover:border-[var(--ink-gold)]/60 hover:text-[#f3dbad] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#e5c158]" aria-expanded={open} onClick={() => { setOpen((value) => !value); if (!open && !attempted) setRun((value) => value + 1); }}>
+    <button type="button" className="inline-flex min-h-11 items-center rounded-full border border-[var(--ink-gold)]/35 bg-[#17101b]/85 px-4 py-2.5 text-xs font-semibold text-[#e5c158] shadow-lg transition hover:border-[var(--ink-gold)]/60 hover:text-[#f3dbad] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#e5c158]" aria-expanded={open} onClick={() => { setOpen((value) => !value); if (!open && !attempted) startLookup(); }}>
       Series Detective
     </button>
     {open && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
@@ -110,7 +126,7 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
       <div className="mb-5 flex items-start justify-between gap-4"><div><h2 className="font-serif text-2xl text-[#f3dbad]">Series Detective</h2><p className="mt-1 text-sm text-stone-300">{book.work.title} · {book.work.author}</p></div><button type="button" aria-label="Close Series Detective" onClick={() => setOpen(false)} className="rounded-lg border border-white/20 px-3 py-2 text-sm text-stone-200 hover:bg-white/10">Close</button></div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-stone-400">Catalog discovery · Preview only · Your library stays unchanged</p>
-        <button type="button" disabled={loading} onClick={() => setRun((value) => value + 1)} className="text-xs font-semibold text-[#e5c158] underline underline-offset-4 disabled:opacity-50">{loading ? 'Investigating…' : 'Retry discovery'}</button>
+        <button type="button" disabled={loading} onClick={startLookup} className="text-xs font-semibold text-[#e5c158] underline underline-offset-4 disabled:opacity-50">{loading ? 'Investigating…' : 'Retry discovery'}</button>
       </div>
       {loading && <p role="status" className="mt-3">Checking available catalog evidence…</p>}
       {error && <p role="alert" className="mt-3 text-rose-300">Discovery request failed: {error}</p>}
@@ -120,11 +136,11 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
       {result?.providerReports && <div role="status" className="mt-3 rounded-xl border border-amber-400/30 p-3 text-xs text-amber-100"><p className="font-semibold">Catalog coverage is incomplete.</p><p className="mt-1">{result.providerReports.map((report) => `${report.provider}: ${report.status}${report.errorCode ? ` (${report.errorCode})` : ''}${report.workCount !== undefined ? ` — ${report.workCount} work records, ${report.membershipWorkCount ?? 0} with explicit membership` : ''}`).join(' · ')}</p></div>}
       {match && !savedSeries && <div className="mt-3 space-y-2">
         <p>Catalog match: <strong className="text-[#e5c158]">{match.name}</strong> · {match.position === null ? 'Order unverified' : `Book ${match.position}`}</p>
-        {match.writeCandidate && (!savedSeries || (savedSeries.name === match.name && savedSeries.position === null && match.position !== null)) && !applied && <button type="button"
+        {match.writeCandidate?.candidateRef && (!savedSeries || (savedSeries.name === match.name && savedSeries.position === null && match.position !== null)) && !applied && <button type="button"
           className="rounded-lg border border-[#c5a059] bg-[#c5a059]/15 px-3 py-2 text-sm font-semibold text-[#f3dbad]"
           onClick={() => {
             if (!window.confirm(`Save “${match.name}”${match.position === null ? '' : ` (Book ${match.position})`} to this book? Existing series information will be preserved.`)) return;
-            window.dispatchEvent(new CustomEvent('inkbound:series-detective-apply', { detail: { bookId: book.id, candidate: match.writeCandidate } }));
+            window.dispatchEvent(new CustomEvent('inkbound:series-detective-apply', { detail: { bookId: book.id, candidateRef: match.writeCandidate.candidateRef } }));
             setApplied(true);
           }}>Use this series</button>}
         {applied && <p role="status" className="text-xs text-[#e5c158]">Series update requested. Check Book Details for the saved metadata.</p>}

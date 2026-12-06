@@ -1688,4 +1688,6 @@ console.log('Detective existing-book mutation evidence and manual correction saf
 
 await import('./series-detective-claim-semantics-regressions');
 await import('./series-detective-open-library-evidence-regressions');
+await import('./series-detective-candidate-reference-regressions');
+await import('./series-detective-event-boundary-regressions');
 console.log('Inkbound Series Detective recovery regressions passed.');

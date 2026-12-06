@@ -17,6 +17,7 @@ const detectiveFiles = [
   'src/features/series/seriesDetectiveDiscovery.ts',
   'src/features/series/seriesDetectiveRequestScope.ts',
   'src/features/series/seriesDetectiveClaims.ts',
+  'src/features/series/seriesDetectiveCandidateRegistry.ts',
   'src/features/series/seriesDetectiveToLibrary.ts',
 ];
 for (const file of detectiveFiles) {
