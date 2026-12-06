@@ -211,7 +211,28 @@ assert.deepEqual(hardcoverResultStatus(['rate-limited'], 0), { providerStatus: '
 assert.deepEqual(hardcoverResultStatus(['initial-edition-limit', 'rate-limited'], 2), { providerStatus: 'partial', providerErrorCode: 'rate-limited' });
 assert.match(detectiveCatalogServer, /hardcoverCooldown\.assertAvailable\(\)/);
 assert.match(detectiveCatalogServer, /recordRateLimit\(response\.headers\.get\('Retry-After'\)\)/);
-assert.match(detectiveCatalogServer, /partialReasons\.add\('initial-edition-limit'\)/);
-assert.match(detectiveCatalogServer, /partialReasons\.add\('expanded-edition-limit'\)/);
+assert.match(detectiveCatalogServer, /editionReasons\.add\('initial-edition-limit'\)/);
+assert.match(detectiveCatalogServer, /editionReasons\.add\('expanded-edition-limit'\)/);
 assert.match(detectiveCatalogServer, /hardcoverResultStatus\(reasons, groups\.length\)/);
 console.log('Detective Hardcover diagnostics and warm-instance cooldown guards passed.');
+
+// Expanded lookup must establish work/roster assertions before edition hydration.
+// Non-expanded Detective and ordinary Search retain their existing contracts.
+const workFirst = detectiveCatalogServer.indexOf('query SeriesDetectiveWorkDetails(');
+const anchorSelection = detectiveCatalogServer.indexOf('selectAnchoredHardcoverSeries(books, anchors, options.seriesName)');
+const rosterLookup = detectiveCatalogServer.indexOf('token, HARDCOVER_ROSTER_QUERY', anchorSelection);
+const initialHydration = detectiveCatalogServer.indexOf('query SeriesDetectiveInitialEditions(');
+const expandedHydration = detectiveCatalogServer.indexOf('query SeriesDetectiveExpandedEditions(');
+assert.ok(workFirst >= 0 && workFirst < anchorSelection && anchorSelection < rosterLookup
+  && rosterLookup < initialHydration && initialHydration < expandedHydration);
+const workQuery = detectiveCatalogServer.slice(workFirst, detectiveCatalogServer.indexOf('{ ids },', workFirst));
+assert.doesNotMatch(workQuery, /editions\s*\(/);
+assert.match(workQuery, /canonical_id/);
+assert.match(workQuery, /book_series/);
+assert.match(detectiveCatalogServer, /if \(ids.length && !stopExpansion\)/);
+assert.match(detectiveCatalogServer, /if \(unhydratedIds.length && !stopExpansion\)/);
+assert.match(detectiveCatalogServer, /editionReasons.add\('edition-hydration-skipped'\)/);
+assert.match(detectiveCatalogServer, /workStatus: partialReasons.size/);
+assert.match(detectiveCatalogServer, /editionStatus: editionReasons.size/);
+assert.match(detectiveCatalogServer, /new Set\(\[\.\.\.partialReasons, \.\.\.editionReasons\]\)/);
+console.log('Detective Hardcover work-first retrieval and independent phase guards passed.');
