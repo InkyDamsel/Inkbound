@@ -1,3 +1,5 @@
+import { HardcoverQuotaError } from './hardcoverQuotaPolicy.js';
+
 // Detective-only cooldown. Warm-instance state is NOT an account-wide limiter.
 export class HardcoverRateLimitError extends Error {
   constructor(public readonly retryAt: number) {
@@ -26,14 +28,22 @@ export function createHardcoverCooldown(clock: () => number = Date.now) {
 }
 export function hardcoverFailureCode(error: unknown): string {
   if (error instanceof HardcoverRateLimitError) return 'rate-limited';
+  if (error instanceof HardcoverQuotaError) return error.code;
   if (error instanceof Error && /returned (401|403)\b/.test(error.message)) return 'access-denied';
   return 'upstream-failure';
 }
+export const hardcoverIsRateLimit = (code: string): boolean =>
+  code === 'rate-limited' || code === 'local-quota-exhausted';
+export const hardcoverShouldStop = (code: string): boolean =>
+  hardcoverIsRateLimit(code) || code === 'access-denied' || code === 'quota-unavailable';
+
 export function hardcoverResultStatus(reasons: readonly string[], groupCount: number) {
-  const rateLimited = reasons.includes('rate-limited');
+  const rateLimited = reasons.find(hardcoverIsRateLimit);
+  const unavailable = reasons.includes('quota-unavailable');
   return {
     providerStatus: rateLimited && groupCount === 0 ? 'rate-limited' as const
+      : unavailable && groupCount === 0 ? 'unavailable' as const
       : reasons.length ? 'partial' as const : 'ok' as const,
-    providerErrorCode: rateLimited ? 'rate-limited' : reasons[0],
+    providerErrorCode: reasons.includes('rate-limited') ? 'rate-limited' : rateLimited ?? (unavailable ? 'quota-unavailable' : reasons[0]),
   };
 }
