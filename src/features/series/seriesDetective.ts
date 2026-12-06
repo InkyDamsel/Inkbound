@@ -11,6 +11,7 @@ import {
   selectDetectiveExplicitSeries,
   detectiveTitleSeriesHints,
   detectiveAuthorsCompatible,
+  detectiveKnownAuthorsCompatible,
   comparableDetectiveTitle,
   detectiveSeriesNamesCompatible,
   inferDetectiveSeriesFromDescription,
@@ -550,6 +551,11 @@ export async function findMissingSeriesBooks(
     return scopedSeriesBookIds.has(book.id)
       || Boolean(resolved && detectiveSeriesNamesCompatible(resolved.name, seriesName));
   });
+  // Keep the identifier lookup relevant to this investigation, not the entire library.
+  const relevantOwnedBooks = libraryBooks.filter((book) => seriesBooks.includes(book)
+    || detectiveKnownAuthorsCompatible(book.work.author, author)
+    || seriesBooks.some((anchor) => detectiveKnownAuthorsCompatible(book.work.author, anchor.work.author)));
+  const ownedIsbns = [...new Set(relevantOwnedBooks.flatMap((book) => buildSeriesDetectionQueries(book).identifiers))];
   const queries = planQuickDetectiveQueries({
     seriesName, author, knownPositions: [], anchorTitles: seriesBooks.map((book) => book.work.title),
   });
@@ -591,6 +597,7 @@ export async function findMissingSeriesBooks(
       scope.run(() => searchSeriesDetectiveHardcover(`${seriesName} ${author}`, true, {
         seriesName, anchorTitles: seriesBooks.map((book) => book.work.title), anchorAuthor: author,
         anchorBooks: seriesBooks.map((book) => ({ title: book.work.title, author: book.work.author })),
+        ownedIsbns,
       }), catalogFallback),
       scope.run(() => searchSeriesDetectiveHardcover(author), catalogFallback),
       scope.run(() => searchSeriesDetectivePenguinRandomHouse(`${seriesName} ${author}`, true, {
