@@ -4,7 +4,7 @@ import type { SeriesOverrides } from './seriesOverrides';
 import { resolveEffectiveSeriesMetadata } from './seriesLibrary';
 import { canonicalDetectiveAuthor, canonicalDetectiveSeries, detectiveEditionIsbns, detectiveObservedWorkKeys, detectiveIsbnsOverlap, comparableDetectiveTitle, detectiveKnownAuthorsCompatible, detectiveSeriesNamesCompatible, detectiveTitleSeriesHints } from './seriesDetectiveEvidence';
 import { mergeDetectiveCandidates, detectiveCandidatesAreSameWork, type DetectiveMergeCandidate } from './seriesDetectiveMerge';
-import { assessDetectiveClaims, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
+import { assessDetectiveClaims, hasExplicitDetectiveCoMembership, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
 import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, isDetectiveRosterNoise, isDetectiveSeriesTitleCandidate } from './seriesDetectiveBranding';
 
 const safeDetectiveTrim = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
@@ -301,7 +301,8 @@ export function assembleDetectiveCandidates(
     const membershipClaims = related.flatMap((other) => other.membershipClaims ?? []);
     const evidenceDisputed = related.some((other) => other.evidenceDisputed
       || (sharedEdition(other) && comparableDetectiveTitle(other.work.title, seriesName) !== comparableDetectiveTitle(candidate.work.title, seriesName))
-      || Boolean(other.seriesName && !detectiveSeriesNamesCompatible(other.seriesName, resolvedSeriesName)));
+      || Boolean(other.seriesName && !detectiveSeriesNamesCompatible(other.seriesName, resolvedSeriesName)
+        && !hasExplicitDetectiveCoMembership(resolvedSeriesName, other.seriesName, other.membershipClaims)));
     const confidence = assessDetectiveClaims(resolvedSeriesName, membershipClaims, evidenceDisputed);
     const independentlyCorroborated = confidence.membershipVerified;
     const anchoredSeriesIdentity = sharesAnchoredSeriesId(membershipClaims, resolvedSeriesName);
