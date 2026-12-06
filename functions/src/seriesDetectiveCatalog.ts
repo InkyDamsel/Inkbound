@@ -155,6 +155,7 @@ async function fetchGoogleBooksBibliographicSeries(
       'https://books.google.com/books?id=' + encodeURIComponent(volumeId),
     );
     if (!response.ok) {
+      onFailure(new Error(`Google Books bibliographic lookup returned ${response.status}.`));
       writeGoogleBibliographicSeriesCache(volumeId, null);
       return null;
     }
@@ -959,6 +960,8 @@ async function detectiveGoogleCatalog(
           const title = series.title?.trim();
           if (id && title) seriesMetadataById[id] = title;
         });
+      } else {
+        detailFailures += 1;
       }
     } catch (error) {
       detailFailures += 1;
@@ -1187,8 +1190,9 @@ async function detectivePrhCatalog(
         };
       }
     } catch (error) {
-      console.warn('Penguin Random House exact-ISBN lookup unavailable; falling back to work search.', error);
+      console.warn('Penguin Random House exact-ISBN lookup unavailable; falling back to work search.', { code: detectiveServerScopeErrorCode(error) ?? 'upstream-failure' });
       providerPartial = true;
+      if (scope.stopReason) return { groups: [], totalItems: 0, providerStatus: 'unavailable' as const, providerErrorCode: scope.stopReason };
     }
   }
 
@@ -1217,6 +1221,7 @@ async function detectivePrhCatalog(
         .slice(0, 3);
 
       for (const series of seriesMatches) {
+        if (scope.stopReason) break;
         const worksPayload = await prhFetchJson(scope, 
           `/series/${encodeURIComponent(series.seriesCode!)}/works`,
           { sort: 'seriesNumber', rows: 100 },
@@ -1240,7 +1245,7 @@ async function detectivePrhCatalog(
     const workId = String(record.workId ?? '');
     let titles: PrhTitleRecord[] = [];
     let linkedSeries: PrhSeriesRecord[] = [];
-    if (workId) {
+    if (workId && !scope.stopReason) {
       const [titlesResult, seriesResult] = await Promise.allSettled([
         prhFetchJson(scope, `/works/${encodeURIComponent(workId)}/titles`, { rows: 30 }),
         prhFetchJson(scope, `/works/${encodeURIComponent(workId)}/series`, { rows: 20 }),
