@@ -1,5 +1,5 @@
 import { defineSecret } from 'firebase-functions/params';
-import { createDetectiveServerScope, DETECTIVE_SERVER_CALLABLE_TIMEOUT_SECONDS, detectiveServerScopeErrorCode, mapDetectiveWithConcurrency, type DetectiveServerScope } from './seriesDetectiveServerScope.js';
+import { createDetectiveServerScope, DETECTIVE_SERVER_CALLABLE_TIMEOUT_SECONDS, DETECTIVE_SERVER_REQUEST_LIMITS, DetectiveServerScopeError, detectiveServerScopeErrorCode, mapDetectiveWithConcurrency, type DetectiveServerScope } from './seriesDetectiveServerScope.js';
 import { detectiveKnownPublicationYear } from './seriesDetectivePublicationYear.js';
 import { reserveHardcoverBudget, recordSharedHardcoverCooldown } from './hardcoverQuotaExperiment.js';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
@@ -294,7 +294,12 @@ async function hardcoverGraphql<T>(
   variables: Record<string, unknown>,
 ): Promise<T> {
   hardcoverCooldown.assertAvailable();
+  scope.assertOpen();
+  if (scope.requestCount >= DETECTIVE_SERVER_REQUEST_LIMITS.hardcover) {
+    throw new DetectiveServerScopeError('request-limit-exceeded');
+  }
   await reserveHardcoverBudget('detective', query);
+  scope.assertOpen();
   const response = await scope.fetch(HARDCOVER_ENDPOINT, {
     method: 'POST',
     headers: {
