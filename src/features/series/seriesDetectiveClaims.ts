@@ -23,7 +23,8 @@ export const membershipClaim = (provider: SeriesDetectiveSource, recordId: strin
  */
 const isExplicitCoMembership = (
   claim: DetectiveMembershipClaim, matching: readonly DetectiveMembershipClaim[],
-): boolean => matching.some((target) => target.provider === claim.provider && target.recordId === claim.recordId);
+): boolean => matching.some((target) => target.provider === claim.provider && target.recordId === claim.recordId
+  && !(claim.externalSeriesId && target.externalSeriesId && claim.externalSeriesId === target.externalSeriesId));
 
 export const hasExplicitDetectiveCoMembership = (
   requested: string, other: string, claims: readonly DetectiveMembershipClaim[] = [],
