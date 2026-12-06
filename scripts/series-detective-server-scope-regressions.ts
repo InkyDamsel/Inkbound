@@ -6,7 +6,9 @@ import {
   DETECTIVE_SERVER_REQUEST_LIMITS,
   DETECTIVE_UPSTREAM_REQUEST_TIMEOUT_MS,
   mapDetectiveWithConcurrency,
+  DetectiveServerScopeError,
 } from '../functions/src/seriesDetectiveServerScope.js';
+import { hardcoverFailureCode, hardcoverShouldStop, hardcoverResultStatus } from '../functions/src/seriesDetectiveHardcoverDiagnostics.js';
 
 const okFetch: typeof fetch = async () => new Response('ok', { status: 200 });
 const budget = createDetectiveServerScope('hardcover', {
@@ -92,4 +94,12 @@ assert.equal(DETECTIVE_SERVER_CALLABLE_TIMEOUT_SECONDS, 15);
 assert.deepEqual(DETECTIVE_SERVER_REQUEST_LIMITS, {
   hardcover: 48, 'google-books': 24, 'penguin-random-house': 40,
 });
+for (const code of ['deadline-exceeded', 'request-timeout', 'request-limit-exceeded'] as const) {
+  const error = new DetectiveServerScopeError(code);
+  assert.equal(hardcoverFailureCode(error), code);
+  assert.equal(hardcoverShouldStop(code), true);
+  assert.deepEqual(hardcoverResultStatus([code], 2), {
+    providerStatus: 'partial', providerErrorCode: code,
+  });
+}
 console.log('Detective server deadline, cancellation, request-budget and concurrency regressions passed.');
