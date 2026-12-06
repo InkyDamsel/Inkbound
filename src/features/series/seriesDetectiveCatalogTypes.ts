@@ -38,6 +38,8 @@ export interface SeriesDetectiveEdition {
 
 export interface SeriesDetectiveWorkGroup {
   key: string;
+  /** Transient observed provider keys retained through Detective reconciliation. */
+  observedWorkKeys?: string[];
   title: string;
   subtitle?: string;
   authors: string[];
