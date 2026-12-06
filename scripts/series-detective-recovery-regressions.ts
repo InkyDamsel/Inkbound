@@ -1461,3 +1461,42 @@ const manualIdentityOverride = { manual: { id: 'manual', name: 'Fixture Saga', a
 assert.deepEqual(resolveDetectiveOwnership(identityCandidate, [{ ...possibleAlternate, work: { ...possibleAlternate.work, seriesName: 'Different Saga' } }], manualIdentityOverride),
   { status: 'review', reason: 'possible-alternate-title' });
 console.log('Detective observed work identity and conservative ownership reconciliation regressions passed.');
+
+
+// A catalog can explicitly attest multiple memberships on one record.
+// Positions are verified only within the requested series, not across orders.
+const dualHardcover = { ...pipelineSibling, membershipClaims: [
+  ...membershipClaim('hardcover', pipelineSibling.edition.externalEditionId, 'Fixture Saga', 2, 'fixture-series'),
+  ...membershipClaim('hardcover', pipelineSibling.edition.externalEditionId, 'Combined Reading Order', 4, 'combined-series'),
+] };
+const dualOther = { ...pipelineCorroborated, membershipClaims: [
+  ...membershipClaim('open-library', pipelineCorroborated.edition.externalEditionId, 'Fixture Saga', 2, 'other-original-id'),
+  ...membershipClaim('open-library', pipelineCorroborated.edition.externalEditionId, 'Combined Reading Order', 4, 'other-combined-id'),
+] };
+const dualClaims = [...dualHardcover.membershipClaims, ...dualOther.membershipClaims];
+assert.equal(assessDetectiveClaims('Fixture Saga', dualClaims).membershipVerified, true);
+assert.equal(assessDetectiveClaims('Fixture Saga', dualClaims).position, 2);
+assert.equal(assessDetectiveClaims('Combined Reading Order', dualClaims).position, 4);
+assert.equal(assessDetectiveClaims('Fixture Saga', dualHardcover.membershipClaims).membershipVerified, false);
+assert.equal(assessDetectiveClaims('Fixture Saga', dualClaims, true).membershipVerified, false);
+const dualRoster = assembleDetectiveCandidates('Fixture Saga', 'A. Reader', [dualHardcover, dualOther], [pipelineOwned]).candidates;
+assert.equal(dualRoster.length, 1);
+assert.equal(dualRoster[0].verification, 'verified');
+assert.equal(dualRoster[0].position, 2);
+assert.equal(canPersistDetectiveMembership(dualRoster[0]), true);
+assert.equal(verifiedDetectiveWritePosition(dualRoster[0]), 2);
+const otherPrimary = { ...dualOther, seriesName: 'Combined Reading Order', position: 4 };
+const dualPrimaryRoster = assembleDetectiveCandidates('Fixture Saga', 'A. Reader', [dualHardcover, otherPrimary], [pipelineOwned]).candidates;
+assert.equal(dualPrimaryRoster[0].verification, 'verified');
+assert.equal(dualPrimaryRoster[0].position, 2);
+const differentRecord = [...dualClaims, ...membershipClaim('hardcover', 'unpaired-record', 'Combined Reading Order', 4, 'combined-series')];
+assert.equal(assessDetectiveClaims('Fixture Saga', differentRecord).membershipVerified, false);
+const conflictingIds = [...dualClaims, ...membershipClaim('hardcover', 'second-record', 'Fixture Saga', 2, 'different-id')];
+assert.equal(assessDetectiveClaims('Fixture Saga', conflictingIds).membershipVerified, false);
+const conflictingPosition = [...dualClaims, ...membershipClaim('hardcover', 'second-record', 'Fixture Saga', 3, 'fixture-series')];
+assert.equal(assessDetectiveClaims('Fixture Saga', conflictingPosition).positionConflict, true);
+assert.equal(canPersistDetectiveMembership({ ...dualRoster[0], membershipClaims: conflictingPosition }), false);
+// Unscoped seed detection must not choose one of several memberships for a reader.
+assert.equal(selectDetectiveBookMembership([dualHardcover, dualOther], { ...pipelineOwned,
+  work: { ...pipelineOwned.work, title: 'Second Novel' } }), null);
+console.log('Detective series-scoped co-membership and position evidence regressions passed.');
