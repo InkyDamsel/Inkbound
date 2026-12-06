@@ -1,5 +1,4 @@
 import { defineSecret } from 'firebase-functions/params';
-import { reserveHardcoverBudget, recordSharedHardcoverCooldown } from './hardcoverQuotaExperiment.js';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 
 const HARDCOVER_API_TOKEN = defineSecret('HARDCOVER_API_TOKEN');
@@ -134,7 +133,6 @@ const parseSearchResults = (value: unknown): SearchResult[] => {
 };
 
 async function hardcoverGraphql<T>(token: string, query: string, variables: Record<string, unknown>): Promise<T> {
-  await reserveHardcoverBudget('search', query);
   const response = await fetch(HARDCOVER_ENDPOINT, {
     method: 'POST',
     headers: {
@@ -144,14 +142,7 @@ async function hardcoverGraphql<T>(token: string, query: string, variables: Reco
     body: JSON.stringify({ query, variables }),
   });
   if (!response.ok) {
-    if (response.status === 429) {
-      hardcoverRateLimitUntil = Date.now() + HARDCOVER_RATE_LIMIT_COOLDOWN_MS;
-      const retryAfter = response.headers.get('Retry-After')?.trim();
-      const retryAt = retryAfter && /^\d+$/.test(retryAfter)
-        ? Date.now() + Number(retryAfter) * 1000 : Date.parse(retryAfter ?? '');
-      await recordSharedHardcoverCooldown(Math.max(hardcoverRateLimitUntil,
-        Number.isSafeInteger(retryAt) ? retryAt : hardcoverRateLimitUntil));
-    }
+    if (response.status === 429) hardcoverRateLimitUntil = Date.now() + HARDCOVER_RATE_LIMIT_COOLDOWN_MS;
     throw new Error(`Hardcover returned ${response.status}.`);
   }
   const payload = await response.json() as { data?: T; errors?: Array<{ message?: string }> };
