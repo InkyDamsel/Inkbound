@@ -59,7 +59,7 @@ export function createDetectiveServerScope(
   const stop = (reason: DetectiveServerStopReason) => {
     if (stopped) return;
     stopped = reason;
-    if (reason === 'deadline-exceeded' || reason === 'request-limit-exceeded') controller.abort();
+    controller.abort();
   };
   const deadlineTimer = setTimeout(() => stop('deadline-exceeded'), deadlineMs);
 
@@ -89,52 +89,22 @@ export function createDetectiveServerScope(
         stop('deadline-exceeded');
         throw new DetectiveServerScopeError('deadline-exceeded');
       }
-      const requestController = new AbortController();
       const callerSignal = init.signal;
-      let requestTimedOut = false;
-      const abortForScope = () => requestController.abort();
-      const abortForCaller = () => requestController.abort();
-      if (controller.signal.aborted) abortForScope();
-      else controller.signal.addEventListener('abort', abortForScope, { once: true });
-      if (callerSignal?.aborted) abortForCaller();
-      else callerSignal?.addEventListener('abort', abortForCaller, { once: true });
-      const requestTimer = setTimeout(() => {
-        requestTimedOut = true;
-        requestController.abort();
-      }, Math.max(1, Math.min(requestTimeoutMs, remaining)));
-
+      const signal = callerSignal ? AbortSignal.any([controller.signal, callerSignal]) : controller.signal;
+      const requestTimer = setTimeout(() => stop('request-timeout'),
+        Math.max(1, Math.min(requestTimeoutMs, remaining)));
       try {
-        if (requestController.signal.aborted) {
-          if (stopped) throw new DetectiveServerScopeError(stopped);
-          if (callerSignal?.aborted) throw new Error('Series Detective upstream request cancelled.');
-        }
-        const response = await fetchImpl(input, { ...init, signal: requestController.signal });
-        if (stopped) throw new DetectiveServerScopeError(stopped);
-        if (requestTimedOut) {
-          if (clock() >= deadlineAt) {
-            stop('deadline-exceeded');
-            throw new DetectiveServerScopeError('deadline-exceeded');
-          }
-          throw new DetectiveServerScopeError('request-timeout');
-        }
+        const response = await fetchImpl(input, { ...init, signal });
+        assertOpen();
         if (callerSignal?.aborted) throw new Error('Series Detective upstream request cancelled.');
         return response;
       } catch (error) {
         if (stopped) throw new DetectiveServerScopeError(stopped);
         if (callerSignal?.aborted) throw error;
-        if (requestTimedOut) {
-          if (clock() >= deadlineAt) {
-            stop('deadline-exceeded');
-            throw new DetectiveServerScopeError('deadline-exceeded');
-          }
-          throw new DetectiveServerScopeError('request-timeout');
-        }
         if (controller.signal.aborted) throw new DetectiveServerScopeError('deadline-exceeded');
         throw error;
       } finally {
         clearTimeout(requestTimer);
-        controller.signal.removeEventListener('abort', abortForScope);
-        callerSignal?.removeEventListener('abort', abortForCaller);
       }
     },
     async sleep(ms) {
