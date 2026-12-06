@@ -555,11 +555,11 @@ assert.doesNotMatch(serverCatalogSource, /(?<![\w.])fetch\s*\(/,
   'Detective server catalog contains an upstream fetch outside the bounded request scope.');
 assert.equal((serverCatalogSource.match(/timeoutSeconds: DETECTIVE_SERVER_CALLABLE_TIMEOUT_SECONDS/g) ?? []).length, 3);
 assert.match(serverCatalogSource, /scope\.fetch\(HARDCOVER_ENDPOINT/);
-assert.match(serverCatalogSource, /scope\.fetch\(\$\{GOOGLE_BOOKS_ENDPOINT/);
+assert.match(serverCatalogSource, /scope\.fetch\([^)]*GOOGLE_BOOKS_ENDPOINT/);
 assert.match(serverCatalogSource, /scope\.fetch\(url\)/);
 assert.match(serverCatalogSource, /mapDetectiveWithConcurrency\(rawItems, 4/);
 assert.match(serverCatalogSource, /mapDetectiveWithConcurrency\(records, 2/);
-assert.match(serverCatalogSource, /workRecords\.values\(\)\)\.slice\(0, 16\)/);
+assert.match(serverCatalogSource, /workRecords\.values\(\)\]\.slice\(0, 16\)/);
 assert.match(serverCatalogSource, /rows: 100, returnEmptyLists: true/);
 assert.match(serverCatalogSource, /await scope\.sleep\(200 \* \(attempt \+ 1\)\)/);
 assert.match(serverScopeSource, /DETECTIVE_SERVER_DEADLINE_MS = 9_000/);
