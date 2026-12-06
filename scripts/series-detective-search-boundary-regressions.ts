@@ -553,7 +553,11 @@ const serverScopeSource = fs.readFileSync(path.join(ROOT, 'functions/src/seriesD
 const clientScopeSource = fs.readFileSync(path.join(ROOT, 'src/features/series/seriesDetectiveRequestScope.ts'), 'utf8');
 assert.doesNotMatch(serverCatalogSource, /(?<![\w.])fetch\s*\(/,
   'Detective server catalog contains an upstream fetch outside the bounded request scope.');
+assert.equal((serverCatalogSource.match(/scope\.fetch\(/g) ?? []).length, 5);
+assert.doesNotMatch(serverCatalogSource, /Promise\.all\(records\.map/,
+  'PRH work detail enrichment must remain concurrency-bounded.');
 assert.equal((serverCatalogSource.match(/timeoutSeconds: DETECTIVE_SERVER_CALLABLE_TIMEOUT_SECONDS/g) ?? []).length, 3);
+assert.match(serverCatalogSource, /scope\.assertOpen\(\);\s*if \(scope\.requestCount >= DETECTIVE_SERVER_REQUEST_LIMITS\.hardcover\)/);
 assert.match(serverCatalogSource, /scope\.fetch\(HARDCOVER_ENDPOINT/);
 assert.match(serverCatalogSource, /scope\.fetch\([^)]*GOOGLE_BOOKS_ENDPOINT/);
 assert.match(serverCatalogSource, /scope\.fetch\(url\)/);
