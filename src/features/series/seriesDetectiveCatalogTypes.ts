@@ -58,5 +58,7 @@ export interface SeriesDetectiveCatalogResponse {
     editionStatus: 'ok' | 'partial';
     workReasons: string[];
     editionReasons: string[];
+    ownedIsbnCount?: number;
+    matchedOwnedIsbnEditions?: number;
   };
 }
