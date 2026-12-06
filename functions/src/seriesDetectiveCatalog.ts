@@ -1142,6 +1142,7 @@ async function detectivePrhCatalog(
   } = {},
 ) {
   let providerPartial = false;
+  let providerErrorCode: string | undefined;
   const compactIsbn = query.replace(/[^0-9X]/gi, '').toUpperCase();
   if (/^(?:978|979)\d{10}$/.test(compactIsbn)) {
     try {
@@ -1197,6 +1198,7 @@ async function detectivePrhCatalog(
     } catch (error) {
       console.warn('Penguin Random House exact-ISBN lookup unavailable; falling back to work search.', { code: detectiveServerScopeErrorCode(error) ?? 'upstream-failure' });
       providerPartial = true;
+      providerErrorCode ??= detectiveServerScopeErrorCode(error) ?? 'isbn-lookup-failed';
       if (scope.stopReason) return { groups: [], totalItems: 0, providerStatus: 'unavailable' as const, providerErrorCode: scope.stopReason };
     }
   }
@@ -1239,13 +1241,17 @@ async function detectivePrhCatalog(
         }
       }
     } catch (error) {
-      console.warn('Series Detective PRH series expansion unavailable.', error);
+      console.warn('Series Detective PRH series expansion unavailable.', { code: detectiveServerScopeErrorCode(error) ?? 'upstream-failure' });
       providerPartial = true;
+      providerErrorCode ??= detectiveServerScopeErrorCode(error) ?? 'series-expansion-failed';
     }
   }
 
   const records = [...workRecords.values()].slice(0, 16);
-  if (workRecords.size > records.length) providerPartial = true;
+  if (workRecords.size > records.length) {
+    providerPartial = true;
+    providerErrorCode ??= 'work-detail-limit';
+  }
   const groups = await mapDetectiveWithConcurrency(records, 2, async (record, index) => {
     const workId = String(record.workId ?? '');
     let titles: PrhTitleRecord[] = [];
@@ -1256,9 +1262,9 @@ async function detectivePrhCatalog(
         prhFetchJson(scope, `/works/${encodeURIComponent(workId)}/series`, { rows: 20 }),
       ]);
       if (titlesResult.status === 'fulfilled') titles = prhExtractTitles(titlesResult.value);
-      else providerPartial = true;
+      else { providerPartial = true; providerErrorCode ??= detectiveServerScopeErrorCode(titlesResult.reason) ?? 'work-title-lookup-failed'; }
       if (seriesResult.status === 'fulfilled') linkedSeries = prhExtractSeries(seriesResult.value);
-      else providerPartial = true;
+      else { providerPartial = true; providerErrorCode ??= detectiveServerScopeErrorCode(seriesResult.reason) ?? 'work-series-lookup-failed'; }
     }
 
     const authors = prhAuthorList(record);
@@ -1314,7 +1320,7 @@ async function detectivePrhCatalog(
   });
 
   if (scope.stopReason) providerPartial = true;
-  return { groups, totalItems: groups.length, providerStatus: providerPartial ? 'partial' as const : 'ok' as const, providerErrorCode: scope.stopReason ?? (providerPartial ? 'expansion-failed' : undefined) };
+  return { groups, totalItems: groups.length, providerStatus: providerPartial ? 'partial' as const : 'ok' as const, providerErrorCode: scope.stopReason ?? providerErrorCode ?? (providerPartial ? 'expansion-failed' : undefined) };
 }
 
 
