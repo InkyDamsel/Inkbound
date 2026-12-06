@@ -33,7 +33,7 @@ for (const name of ['searchSeriesDetectiveHardcover', 'searchSeriesDetectiveGoog
 // entire AddBookModal from an obsolete scanner snapshot.
 //
 // Re-pinned to the tested search-release baseline b856f18650816f973a9e42113ab19c24d3bd2ea4.
-// All six protected objects were compared against the baseline before updating.
+// All six client objects were compared against the baseline before updating. The protected Hardcover Search backend is also pinned.
 // Tree/blob hashes work in shallow CI checkouts and on Windows. Any later
 // protected Search/scanner edit must be reviewed and deliberately re-baselined.
 const approvedProtectedObjects = {
@@ -43,6 +43,7 @@ const approvedProtectedObjects = {
   'scripts/scanner-cover-regressions.ts': '2b81d5dc041dbd1b651124cdcf6856d24db03e63',
   'scripts/scanner-verification-regressions.ts': '20ff7601d15d57b54f78e69ed268cb8acc753b4d',
   'scripts/protected-search-contracts.ts': 'e62ff6e9d2f17bd7c6e659b111043ba59d911f78',
+  'functions/src/bookSearch.ts': '48a20a7c9a5c18ab72393076311ce4b9d6084490',
 };
 
 try {
