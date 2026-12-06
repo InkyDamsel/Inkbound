@@ -106,22 +106,19 @@ export function createDetectiveServerScope(
     async sleep(ms) {
       assertOpen();
       if (!Number.isFinite(ms) || ms < 0) throw new RangeError('Invalid Series Detective retry delay.');
-      const remaining = deadlineAt - clock();
-      if (remaining <= 0 || ms >= remaining) {
-        await new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, remaining)));
-        stop('deadline-exceeded');
-        throw new DetectiveServerScopeError('deadline-exceeded');
-      }
+      const remaining = Math.max(0, deadlineAt - clock());
+      const delay = Math.min(ms, remaining);
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => {
           controller.signal.removeEventListener('abort', onAbort);
           resolve();
-        }, ms);
+        }, delay);
         const onAbort = () => {
           clearTimeout(timer);
           reject(new DetectiveServerScopeError(stopped ?? 'deadline-exceeded'));
         };
-        controller.signal.addEventListener('abort', onAbort, { once: true });
+        if (controller.signal.aborted) onAbort();
+        else controller.signal.addEventListener('abort', onAbort, { once: true });
       });
       assertOpen();
     },
