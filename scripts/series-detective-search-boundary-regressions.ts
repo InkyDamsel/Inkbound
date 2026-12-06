@@ -566,6 +566,7 @@ assert.match(serverCatalogSource, /mapDetectiveWithConcurrency\(records, 2/);
 assert.match(serverCatalogSource, /prioritizedRecords\.values\(\)\]\.slice\(0, 16\)/);
 assert.match(serverCatalogSource, /seriesWorkRecords\.set\(key, record\)/);
 assert.match(serverCatalogSource, /rows: 100, returnEmptyLists: true/);
+assert.match(serverCatalogSource, /const titles = allTitles\.slice\(0, 100\)/);
 assert.match(serverCatalogSource, /await scope\.sleep\(200 \* \(attempt \+ 1\)\)/);
 assert.match(serverScopeSource, /DETECTIVE_SERVER_DEADLINE_MS = 9_000/);
 assert.match(serverScopeSource, /DETECTIVE_UPSTREAM_REQUEST_TIMEOUT_MS = 3_500/);
