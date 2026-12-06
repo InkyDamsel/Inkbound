@@ -120,11 +120,11 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
       {result?.providerReports && <div role="status" className="mt-3 rounded-xl border border-amber-400/30 p-3 text-xs text-amber-100"><p className="font-semibold">Catalog coverage is incomplete.</p><p className="mt-1">{result.providerReports.map((report) => `${report.provider}: ${report.status}${report.errorCode ? ` (${report.errorCode})` : ''}${report.workCount !== undefined ? ` — ${report.workCount} work records, ${report.membershipWorkCount ?? 0} with explicit membership` : ''}`).join(' · ')}</p></div>}
       {match && !savedSeries && <div className="mt-3 space-y-2">
         <p>Catalog match: <strong className="text-[#e5c158]">{match.name}</strong> · {match.position === null ? 'Order unverified' : `Book ${match.position}`}</p>
-        {(!savedSeries || (savedSeries.name === match.name && savedSeries.position === null && match.position !== null)) && !applied && <button type="button"
+        {match.writeCandidate && (!savedSeries || (savedSeries.name === match.name && savedSeries.position === null && match.position !== null)) && !applied && <button type="button"
           className="rounded-lg border border-[#c5a059] bg-[#c5a059]/15 px-3 py-2 text-sm font-semibold text-[#f3dbad]"
           onClick={() => {
             if (!window.confirm(`Save “${match.name}”${match.position === null ? '' : ` (Book ${match.position})`} to this book? Existing series information will be preserved.`)) return;
-            window.dispatchEvent(new CustomEvent('inkbound:series-detective-apply', { detail: { bookId: book.id, seriesName: match.name, position: match.position } }));
+            window.dispatchEvent(new CustomEvent('inkbound:series-detective-apply', { detail: { bookId: book.id, candidate: match.writeCandidate } }));
             setApplied(true);
           }}>Use this series</button>}
         {applied && <p role="status" className="text-xs text-[#e5c158]">Series update requested. Check Book Details for the saved metadata.</p>}
