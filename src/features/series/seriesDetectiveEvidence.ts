@@ -297,3 +297,8 @@ export const buildSeriesDetectionQueries = (book: UserBookRecord): { workQuery: 
     identifiers,
   };
 };
+
+/** Provider-scoped work identity only; never treat a bare ID or series number as a work key. */
+export const detectiveObservedWorkKeys = (work: { key: string; observedWorkKeys?: string[] }): string[] =>
+  [...new Set([work.key, ...(work.observedWorkKeys ?? [])].filter((key) =>
+    typeof key === 'string' && /^(?:google-books|open-library|hardcover|penguin-random-house):\S/.test(key)))];
