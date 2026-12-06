@@ -179,6 +179,8 @@ export interface SeriesDetectiveMatch {
   name: string;
   position: number | null;
   discoveryAuthor?: string;
+  /** Evidence from verified seed detection; absent for provisional hints. */
+  writeCandidate?: SeriesDetectiveCandidate;
 }
 
 export interface SeriesDetectiveCandidate {
