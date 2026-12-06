@@ -505,7 +505,7 @@ assert.doesNotMatch(quotaAdapter, /\bfetch\(/);
 assert.doesNotMatch(ordinaryHardcoverServer, /hardcoverQuotaExperiment|reserveHardcoverBudget|recordSharedHardcoverCooldown/,
   'Protected ordinary Search must not import or invoke Detective quota infrastructure.');
 assert.match(ordinaryHardcoverServer, /if \(response\.status === 429\) hardcoverRateLimitUntil = Date\.now\(\) \+ HARDCOVER_RATE_LIMIT_COOLDOWN_MS/);
-assert.match(detectiveCatalogServer, /await reserveHardcoverBudget\('detective', query\);\s*const response = await fetch\(HARDCOVER_ENDPOINT/);
+assert.match(detectiveCatalogServer, /scope\.assertOpen\(\);\s*if \(scope\.requestCount >= DETECTIVE_SERVER_REQUEST_LIMITS\.hardcover\) \{\s*throw new DetectiveServerScopeError\('request-limit-exceeded'\);\s*\}\s*await reserveHardcoverBudget\('detective', query\);\s*scope\.assertOpen\(\);\s*const response = await scope\.fetch\(HARDCOVER_ENDPOINT/);
 assert.match(detectiveCatalogServer, /await recordSharedHardcoverCooldown\(limited.retryAt\)/);
 console.log('Hardcover emulator-only shared quota policy and reservation boundary guards passed.');
 
