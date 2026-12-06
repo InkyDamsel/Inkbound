@@ -272,7 +272,16 @@ export function assembleDetectiveCandidates(
     const contextual = !candidate.seriesName
       && (hasMergedKnownSeriesContext(candidate, seriesName)
         || explicitBrand || exactSeriesTitle);
-    const resolvedSeriesName = candidate.seriesName ?? (contextual ? seriesName : undefined);
+    const primarySeriesName = candidate.seriesName ?? (contextual ? seriesName : undefined);
+    const primaryIsRelevant = Boolean(primarySeriesName
+      && (detectiveSeriesNamesCompatible(primarySeriesName, seriesName)
+        || anchoredSeriesAliases.has(canonicalDetectiveSeries(primarySeriesName))));
+    // Catalog membership order is not evidence priority. A retained claim
+    // can connect this work to an owned anchor even when an unrelated
+    // reading order is listed first. Keep every original claim unchanged.
+    const resolvedSeriesName = primaryIsRelevant ? primarySeriesName
+      : (candidate.membershipClaims ?? []).find((claim) =>
+        anchoredSeriesAliases.has(canonicalDetectiveSeries(claim.seriesName)))?.seriesName ?? primarySeriesName;
     const titleHints = detectiveTitleSeriesHints(candidate.work.title, candidate.edition.title, candidate.work.subtitle, candidate.edition.subtitle);
     const anchoredMembership = Boolean(resolvedSeriesName
       && ((candidate.membershipClaims ?? []).some((claim) => detectiveSeriesNamesCompatible(claim.seriesName, resolvedSeriesName))

@@ -9,6 +9,7 @@ const detectiveFiles = [
   'src/features/series/seriesDetectiveEvidence.ts',
   'src/features/series/seriesDetectiveGoogleApi.ts',
   'src/features/series/seriesDetectiveHardcoverApi.ts',
+  'src/features/series/seriesDetectiveHardcoverCandidates.ts',
   'src/features/series/seriesDetectiveMerge.ts',
   'src/features/series/seriesDetectiveDiscovery.ts',
   'src/features/series/seriesDetectiveRequestScope.ts',
@@ -177,6 +178,95 @@ assert.deepEqual(selectAnchoredHardcoverSeries([anchorBook], [], 'Fixture Saga')
 const unicodeAnchor = { title: 'Книга', author: 'Автор' };
 const unicodeBook = { ...anchorBook, title: unicodeAnchor.title, contributions: [{ author: { name: unicodeAnchor.author } }] };
 assert.deepEqual(selectAnchoredHardcoverSeries([unicodeBook], [unicodeAnchor], 'Fixture Saga'), { ids: [11], partial: false });
+
+// A reader's label is not a catalog identity. Resolve real owned anchors first,
+// then retain their distinct catalog series as bounded, partial review evidence.
+const renamedLabel = 'My Shelf Reading Order';
+const secondRetrievalAnchor = { title: 'Other Anchor Novel', author: 'B. Reader' };
+const secondRetrievalBook = {
+  id: 201, canonical_id: null, title: secondRetrievalAnchor.title,
+  contributions: [{ author: { name: secondRetrievalAnchor.author } }],
+  book_series: [{ position: 8, series: { id: 21, name: 'Other Catalog Series' } }],
+};
+const retrievalInputsBefore = JSON.stringify([anchorBook, secondRetrievalBook, anchor, secondRetrievalAnchor]);
+assert.deepEqual(selectAnchoredHardcoverSeries([anchorBook], [anchor], renamedLabel), {
+  ids: [11, 12], partial: true,
+});
+for (const label of ['📚', '---']) {
+  assert.deepEqual(selectAnchoredHardcoverSeries([anchorBook], [anchor], label), {
+    ids: [11, 12], partial: true,
+  });
+}
+assert.deepEqual(selectAnchoredHardcoverSeries([anchorBook], [anchor], '   '), {
+  ids: [11, 12], partial: false,
+});
+assert.deepEqual(selectAnchoredHardcoverSeries([anchorBook, secondRetrievalBook],
+  [anchor, secondRetrievalAnchor], renamedLabel), { ids: [11, 21, 12], partial: true });
+assert.deepEqual(selectAnchoredHardcoverSeries([anchorBook, secondRetrievalBook],
+  [anchor, secondRetrievalAnchor]), { ids: [11, 21, 12], partial: false });
+assert.equal(JSON.stringify([anchorBook, secondRetrievalBook, anchor, secondRetrievalAnchor]), retrievalInputsBefore,
+  'Retrieval must not rewrite provider series names, positions, or reader anchor inputs.');
+assert.equal([anchorBook, secondRetrievalBook].some((book) =>
+  book.book_series.some((membership) => membership.series.name === renamedLabel)), false);
+
+// A genuine requested catalog label takes precedence globally. An unrelated
+// resolved anchor must not cause its other series to be expanded in that mode.
+assert.deepEqual(selectAnchoredHardcoverSeries([anchorBook, secondRetrievalBook],
+  [secondRetrievalAnchor, anchor], 'Fixture Saga'), { ids: [11], partial: true });
+
+// Share the three-series budget across anchors rather than spending every slot
+// on the first book's memberships. Duplicates do not consume a slot or a turn.
+const thirdRetrievalAnchor = { title: 'Third Anchor Novel', author: 'C. Reader' };
+const thirdRetrievalBook = {
+  id: 301, canonical_id: null, title: thirdRetrievalAnchor.title,
+  contributions: [{ author: { name: thirdRetrievalAnchor.author } }],
+  book_series: [{ position: 5, series: { id: 31, name: 'Third Catalog Series' } }],
+};
+for (const label of [renamedLabel, undefined]) {
+  assert.deepEqual(selectAnchoredHardcoverSeries([anchorBook, secondRetrievalBook, thirdRetrievalBook],
+    [anchor, secondRetrievalAnchor, thirdRetrievalAnchor], label), { ids: [11, 21, 31], partial: true });
+}
+const sharedMembershipBook = { ...secondRetrievalBook,
+  book_series: [anchorBook.book_series[0], ...secondRetrievalBook.book_series],
+};
+assert.deepEqual(selectAnchoredHardcoverSeries([anchorBook, sharedMembershipBook],
+  [anchor, secondRetrievalAnchor]), { ids: [11, 21, 12], partial: false });
+assert.deepEqual(selectAnchoredHardcoverSeries([anchorBook, { ...secondRetrievalBook,
+  book_series: [anchorBook.book_series[0], anchorBook.book_series[0]],
+}], [anchor, secondRetrievalAnchor], 'Fixture Saga'), { ids: [11], partial: false });
+
+// Invalid series evidence cannot activate direct-name mode or authorize an
+// unrelated name search. Valid memberships survive alongside malformed ones.
+const invalidRetrievalMemberships = [
+  ...[0, -1, 2.5, NaN, Infinity, '', 'not-an-id'].map((id) => ({ series: { id, name: renamedLabel } })),
+  { series: { id: 40, name: '   ' } },
+];
+assert.deepEqual(selectAnchoredHardcoverSeries([{ ...anchorBook,
+  book_series: [...invalidRetrievalMemberships, anchorBook.book_series[0]],
+}], [anchor], renamedLabel), { ids: [11], partial: true });
+assert.deepEqual(selectAnchoredHardcoverSeries([{ ...anchorBook,
+  book_series: invalidRetrievalMemberships,
+}], [anchor], renamedLabel), { ids: [], partial: true });
+
+// A renamed label does not relax canonical work identity or author checks.
+for (const rejectedBooks of [
+  [anchorBook, { ...anchorBook, id: 103 }],
+  [{ ...anchorBook, canonical_id: 200 }],
+  [{ ...anchorBook, canonical_id: undefined }],
+  [unrelated],
+]) {
+  assert.deepEqual(selectAnchoredHardcoverSeries(rejectedBooks, [anchor], renamedLabel), { ids: [], partial: true });
+}
+for (const rejectedAnchors of [
+  [], [{ ...anchor, title: '' }], [{ ...anchor, author: '' }],
+  [{ ...anchor, title: 'Different Novel' }], [{ ...anchor, author: 'Wrong Author' }],
+]) {
+  assert.deepEqual(selectAnchoredHardcoverSeries([anchorBook], rejectedAnchors, renamedLabel), { ids: [], partial: true });
+}
+assert.deepEqual(selectAnchoredHardcoverSeries([anchorBook, unrelated],
+  [anchor, secondRetrievalAnchor], renamedLabel), { ids: [11, 12], partial: true });
+console.log('Detective renamed and combined anchor roster selection regressions passed.');
+
 assert.match(HARDCOVER_ROSTER_QUERY, /id:\s*\{_eq:\s*\$id\}/);
 assert.match(HARDCOVER_ROSTER_QUERY, /offset:\s*\$offset/);
 assert.doesNotMatch(detectiveCatalogServer, /_ilike\b/);

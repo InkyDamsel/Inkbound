@@ -47,8 +47,9 @@ export function decodeHardcoverSearch(value: unknown): { documents: Record<strin
 }
 
 export function selectAnchoredHardcoverSeries(books: readonly HardcoverAnchorBook[], anchors: readonly HardcoverAnchor[], requestedSeries?: string) {
-  const ids = new Set<number>();
   const requested = normalizeHardcoverSeries(requestedSeries);
+  const hasRequestedLabel = Boolean(requestedSeries?.trim());
+  const membershipsByAnchor: Array<Array<{ id: number; name: string }>> = [];
   let unresolved = false;
   for (const anchor of anchors) {
     const title = identityText(anchor.title);
@@ -61,16 +62,43 @@ export function selectAnchoredHardcoverSeries(books: readonly HardcoverAnchorBoo
     const unique = new Map(matches.map((book) => [String(book.id ?? ''), book]));
     if (unique.size !== 1 || unique.has('')) { unresolved = true; continue; }
     const book = [...unique.values()][0];
-    const memberships = (book.book_series ?? []).filter((membership) =>
-      !requested || normalizeHardcoverSeries(membership.series?.name) === requested);
-    let found = false;
-    for (const membership of memberships) {
+    const memberships = (book.book_series ?? []).flatMap((membership) => {
       const id = Number(membership.series?.id);
-      if (Number.isSafeInteger(id) && id > 0 && membership.series?.name?.trim()) { ids.add(id); found = true; }
-    }
-    if (!found) unresolved = true;
+      const name = membership.series?.name?.trim();
+      return Number.isSafeInteger(id) && id > 0 && name ? [{ id, name }] : [];
+    });
+    membershipsByAnchor.push(memberships);
   }
-  return { ids: [...ids].slice(0, HARDCOVER_SERIES_LIMIT), partial: unresolved || !ids.size || ids.size > HARDCOVER_SERIES_LIMIT };
+  // A direct catalog label keeps an ordinary series request precise. When
+  // the reader has renamed or combined collections, retrieve the anchors'
+  // actual memberships instead; this does not establish label equivalence.
+  const hasRequestedMembership = Boolean(requested) && membershipsByAnchor.some((memberships) =>
+    memberships.some((membership) => normalizeHardcoverSeries(membership.name) === requested));
+  const eligible = membershipsByAnchor.map((memberships) => memberships.filter((membership) =>
+    !hasRequestedMembership || normalizeHardcoverSeries(membership.name) === requested).map((membership) => membership.id));
+  const allIds = new Set(eligible.flat());
+  const ids = new Set<number>();
+  // Give each resolved anchor a turn before spending the bounded roster
+  // budget on another membership of the same anchor. Skip shared IDs so a
+  // duplicate membership does not consume another anchor's turn.
+  const remaining = eligible.map((memberships) => [...memberships]);
+  while (ids.size < HARDCOVER_SERIES_LIMIT) {
+    let added = false;
+    for (const memberships of remaining) {
+      while (memberships.length && ids.has(memberships[0])) memberships.shift();
+      const id = memberships.shift();
+      if (id === undefined) continue;
+      ids.add(id);
+      added = true;
+      if (ids.size === HARDCOVER_SERIES_LIMIT) break;
+    }
+    if (!added) break;
+  }
+  return {
+    ids: [...ids],
+    partial: unresolved || eligible.some((memberships) => !memberships.length) || !ids.size
+      || allIds.size > HARDCOVER_SERIES_LIMIT || (hasRequestedLabel && !hasRequestedMembership),
+  };
 }
 
 // Same supported ID-based roster shape exercised in the live Phase 0 probe.

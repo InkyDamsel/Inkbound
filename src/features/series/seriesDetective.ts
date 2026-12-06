@@ -1,6 +1,7 @@
 import type { Format, UserBookRecord } from '../../types';
 import type { SeriesDetectiveEdition, SeriesDetectiveWorkGroup, SeriesDetectiveCatalogResponse } from './seriesDetectiveCatalogTypes';
 import { searchSeriesDetectiveHardcover } from './seriesDetectiveHardcoverApi';
+import { hardcoverContextCandidates } from './seriesDetectiveHardcoverCandidates';
 import { searchSeriesDetectivePenguinRandomHouse, searchDetectivePrhAuthor } from './seriesDetectivePenguinRandomHouseApi';
 import { resolveEffectiveSeriesMetadata } from './seriesLibrary';
 import type { SeriesOverrides } from './seriesOverrides';
@@ -43,87 +44,7 @@ import { hasExplicitDetectiveSeriesBrand } from './seriesDetectiveBranding';
 import { assembleDetectiveCandidates, classifySeriesCandidates } from './seriesDetectiveDiscovery';
 export { classifySeriesCandidates, findLibraryBookForCandidate, resolveDetectiveOwnership } from './seriesDetectiveDiscovery';
 
-type DetectiveSeriesAwareEdition = SeriesDetectiveEdition & {
-  seriesName?: string;
-  seriesOrder?: number;
-};
-
-
-const knownSeriesMetadataFromCatalogWork = (
-  work: SeriesDetectiveWorkGroup,
-  edition: SeriesDetectiveEdition,
-  wantedSeriesName: string,
-): SeriesDetectiveMatch | null => {
-  const seriesAware = edition as DetectiveSeriesAwareEdition;
-  const explicit = (edition.seriesMemberships ?? []).flatMap((membership) =>
-    membership.name?.trim() ? [{ name: membership.name, position: membership.position ?? null }] : []);
-  if (seriesAware.seriesName?.trim()) explicit.push({
-    name: seriesAware.seriesName, position: typeof seriesAware.seriesOrder === 'number' ? seriesAware.seriesOrder : null,
-  });
-  const catalogMembership = selectDetectiveExplicitSeries(explicit, wantedSeriesName);
-  if (catalogMembership) return catalogMembership;
-  const titleMembership = selectDetectiveExplicitSeries(
-    detectiveTitleSeriesHints(edition.title, work.title, edition.subtitle, work.subtitle), wantedSeriesName);
-  if (titleMembership) return titleMembership;
-  // Marketing descriptions can mention other works. Only a direct numbered
-  // bibliographic phrase is a useful review hint, not a token co-occurrence.
-  for (const description of [edition.publisherSummary, work.publisherSummary]) {
-    const inferred = inferDetectiveSeriesFromDescription(description);
-    if (inferred && detectiveSeriesNamesCompatible(inferred.name, wantedSeriesName)) return inferred;
-  }
-  for (const subtitle of [edition.subtitle, work.subtitle]) {
-    const candidate = plausibleDetectiveSeriesSubtitle(subtitle);
-    if (candidate && detectiveSeriesNamesCompatible(candidate, wantedSeriesName)) return { name: candidate, position: null };
-  }
-  return null;
-};
-
-
-
 const safeDetectiveTrim = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
-
-const hardcoverContextCandidates = (
-  groups: SeriesDetectiveWorkGroup[],
-  wantedSeriesName: string,
-  wantedAuthor: string,
-): DetectiveMergeCandidate[] => {
-  const wanted = canonicalDetectiveAuthor(wantedAuthor);
-  return groups.flatMap((work) => {
-    const exactAuthor = !wanted || work.authors.some((author) => detectiveAuthorsCompatible(wantedAuthor, author));
-
-    return work.editions.flatMap((edition) => {
-      const seriesAware = edition as DetectiveSeriesAwareEdition;
-      const metadata = wantedSeriesName
-        ? knownSeriesMetadataFromCatalogWork(work, edition, wantedSeriesName)
-        : safeDetectiveTrim(seriesAware.seriesName)
-          ? {
-              name: safeDetectiveTrim(seriesAware.seriesName),
-              position: typeof seriesAware.seriesOrder === 'number' && Number.isFinite(seriesAware.seriesOrder)
-                ? seriesAware.seriesOrder
-                : null,
-            }
-          : null;
-      const structuredSeriesMatch = Boolean(
-        wantedSeriesName && (edition.seriesMemberships?.some((membership) =>
-          detectiveSeriesNamesCompatible(membership.name, wantedSeriesName))
-          || (seriesAware.seriesName && detectiveSeriesNamesCompatible(seriesAware.seriesName, wantedSeriesName))),
-      );
-      if (!exactAuthor && !structuredSeriesMatch) return [];
-      return [{
-        work,
-        edition,
-        seriesName: metadata?.name,
-        position: metadata?.position ?? null,
-        provider: 'hardcover' as const,
-        seriesProvider: metadata ? 'hardcover' as const : undefined,
-        membershipClaims: edition.seriesMemberships?.length
-          ? edition.seriesMemberships.flatMap((claim) => membershipClaim('hardcover', edition.externalEditionId, claim.name, claim.position, claim.externalSeriesId))
-          : membershipClaim('hardcover', edition.externalEditionId, seriesAware.seriesName, seriesAware.seriesOrder),
-        seriesStructured: structuredSeriesMatch || Boolean(!wantedSeriesName && (seriesAware.seriesName || edition.seriesMemberships?.length)),
-      }];
-    });
-  });
-};
 
 const prhContextCandidates = (
   groups: SeriesDetectiveWorkGroup[],
@@ -395,7 +316,6 @@ export async function detectSeriesForBook(
   providerCandidates.push(...hardcoverContextCandidates(
     [...hardcoverExact.groups, ...hardcoverAuthor.groups],
     '',
-    book.work.author,
   ));
   providerCandidates.push(...prhContextCandidates(
     [...prhExact.groups, ...prhAuthor.groups],
@@ -687,7 +607,6 @@ export async function findMissingSeriesBooks(
         ...hardcoverAuthor.groups,
       ],
       seriesName,
-      author,
     ));
     providerCandidates.push(...prhContextCandidates(
       [

@@ -28,6 +28,8 @@ import { mapDetectiveOpenLibraryCandidate, parseDetectiveOpenLibrarySeries } fro
 import { detectiveIsbnIdentity, detectiveEditionIsbns, detectiveKnownAuthorsCompatible, selectDetectiveExplicitSeries, detectiveTitleSeriesHints } from '../src/features/series/seriesDetectiveEvidence';
 import { selectDetectiveBookMembership, assessDetectiveClaims, membershipClaim, canPersistDetectiveMembership, verifiedDetectiveWritePosition } from '../src/features/series/seriesDetectiveClaims';
 import { assembleDetectiveCandidates, classifySeriesCandidates, findLibraryBookForCandidate } from '../src/features/series/seriesDetectiveDiscovery';
+import { hardcoverContextCandidates } from '../src/features/series/seriesDetectiveHardcoverCandidates';
+import type { SeriesDetectiveWorkGroup } from '../src/features/series/seriesDetectiveCatalogTypes';
 import { createBookFromSeriesDetectiveCandidate } from '../src/features/series/seriesDetectiveToLibrary';
 import type { DetectiveMergeCandidate } from '../src/features/series/seriesDetectiveMerge';
 import { mergeDetectiveCandidates } from '../src/features/series/seriesDetectiveMerge';
@@ -1349,6 +1351,138 @@ const directAnchorWins = assembleDetectiveCandidates('Fixture Saga', 'A. Reader'
   pipelineAnchor, customAnchor, customSibling,
 ], [pipelineOwned]).candidates;
 assert.equal(directAnchorWins.some((candidate) => candidate.work.title === 'Sibling Novel'), false);
+
+// Exercise the production Hardcover adapter before roster assembly. A reader's
+// renamed or combined shelf must not lose another owned anchor's author, and
+// the provider's catalog orders must remain separate from the reader's order.
+const hardcoverAliasGroup = (
+  id: string, title: string, author: string,
+  memberships: Array<{ name: string; position: number; externalSeriesId: string }>,
+): SeriesDetectiveWorkGroup => {
+  const edition: SeriesDetectiveWorkGroup['editions'][number] = {
+    source: 'hardcover', externalEditionId: `${id}-edition`, title, authors: [author],
+    genres: [], publicationYear: 0, format: 'hardcover', specialFeatures: [],
+    seriesName: memberships[0]?.name, seriesOrder: memberships[0]?.position,
+    seriesMemberships: memberships.map((membership) => ({ ...membership, provider: 'hardcover' as const })),
+  };
+  return { key: `hardcover:${id}`, title, authors: [author], genres: [], editions: [edition] };
+};
+const hardcoverAliasOwnedBook = (group: SeriesDetectiveWorkGroup, label: string, position: number): UserBookRecord => ({
+  ...pipelineOwned, id: `owned-${group.key}`,
+  work: { ...pipelineOwned.work, title: group.title, author: group.authors[0],
+    externalWorkId: group.key, seriesName: label, seriesOrder: position },
+});
+const hardcoverNorthAnchor = hardcoverAliasGroup('8101', 'First Anchor Novel', 'A. Reader', [
+  { name: 'Northern Saga', position: 1, externalSeriesId: '101' },
+]);
+const hardcoverNorthSibling = hardcoverAliasGroup('8102', 'Northern Sibling Novel', 'A. Reader', [
+  { name: 'Northern Saga', position: 2, externalSeriesId: '101' },
+]);
+const renamedHardcoverOwned = hardcoverAliasOwnedBook(hardcoverNorthAnchor, 'My Reading Order', 7);
+const renamedHardcoverBefore = JSON.stringify(renamedHardcoverOwned);
+const renamedHardcoverResult = classifySeriesCandidates('My Reading Order',
+  assembleDetectiveCandidates('My Reading Order', 'A. Reader',
+    hardcoverContextCandidates([hardcoverNorthAnchor, hardcoverNorthSibling], 'My Reading Order'),
+    [renamedHardcoverOwned]).candidates, [renamedHardcoverOwned]);
+assert.equal(renamedHardcoverResult.owned.length, 1);
+assert.equal(renamedHardcoverResult.missing.length, 1);
+assert.equal(renamedHardcoverResult.missing[0].work.title, 'Northern Sibling Novel');
+assert.equal(renamedHardcoverResult.missing[0].seriesName, 'My Reading Order');
+assert.equal(renamedHardcoverResult.missing[0].verification, 'review');
+assert.equal(renamedHardcoverResult.missing[0].position, null);
+assert.equal(canPersistDetectiveMembership(renamedHardcoverResult.missing[0]), false);
+assert.deepEqual(renamedHardcoverResult.missing[0].membershipClaims, [{
+  provider: 'hardcover', recordId: '8102-edition', seriesName: 'Northern Saga', position: 2, externalSeriesId: '101',
+}]);
+assert.equal(JSON.stringify(renamedHardcoverOwned), renamedHardcoverBefore);
+
+const hardcoverSouthAnchor = hardcoverAliasGroup('8201', 'Second Anchor Novel', 'B. Writer', [
+  { name: 'Southern Cycle', position: 1, externalSeriesId: '102' },
+]);
+const hardcoverSouthSibling = hardcoverAliasGroup('8202', 'Southern Sibling Novel', 'B. Writer', [
+  { name: 'Southern Cycle', position: 2, externalSeriesId: '102' },
+]);
+const hardcoverSecondaryMembership = hardcoverAliasGroup('8103', 'Later Membership Novel', 'A. Reader', [
+  { name: 'Other Chronology', position: 9, externalSeriesId: '909' },
+  { name: 'Northern Saga', position: 3, externalSeriesId: '101' },
+]);
+const hardcoverForeignAuthor = hardcoverAliasGroup('8104', 'Shared Catalog Novel', 'C. Author', [
+  { name: 'Northern Saga', position: 4, externalSeriesId: '101' },
+]);
+const hardcoverWrongId = hardcoverAliasGroup('8301', 'Same Label Different Identity', 'D. Author', [
+  { name: 'Northern Saga', position: 5, externalSeriesId: '901' },
+]);
+const hardcoverUnanchored = hardcoverAliasGroup('8302', 'Unanchored Author Bibliography', 'A. Reader', [
+  { name: 'Unrelated Saga', position: 2, externalSeriesId: '902' },
+]);
+const combinedReaderLabel = 'My Combined Shelf';
+const combinedHardcoverBooks = [
+  hardcoverAliasOwnedBook(hardcoverNorthAnchor, combinedReaderLabel, 7),
+  hardcoverAliasOwnedBook(hardcoverSouthAnchor, combinedReaderLabel, 15),
+];
+const combinedHardcoverBefore = JSON.stringify(combinedHardcoverBooks);
+const combinedHardcoverGroups = [hardcoverNorthAnchor, hardcoverSouthAnchor,
+  hardcoverNorthSibling, hardcoverSouthSibling, hardcoverSecondaryMembership,
+  hardcoverForeignAuthor, hardcoverWrongId, hardcoverUnanchored];
+const combinedHardcoverGroupsBefore = JSON.stringify(combinedHardcoverGroups);
+const combinedHardcoverRecords = hardcoverContextCandidates(combinedHardcoverGroups, combinedReaderLabel);
+const wrongProviderAlias = pipelineRecord('google-books', 'Same ID Different Provider', 'E. Author', 'Northern Saga', 6, '101');
+const corroboratedNorthAlias = pipelineRecord('penguin-random-house', 'Northern Sibling Novel', 'A. Reader', 'Northern Saga', 2);
+const combinedHardcoverResult = classifySeriesCandidates(combinedReaderLabel,
+  assembleDetectiveCandidates(combinedReaderLabel, 'A. Reader',
+    [...combinedHardcoverRecords, wrongProviderAlias, corroboratedNorthAlias], combinedHardcoverBooks).candidates, combinedHardcoverBooks);
+assert.equal(combinedHardcoverResult.owned.length, 2);
+assert.deepEqual(combinedHardcoverResult.missing.map((candidate) => candidate.work.title).sort(), [
+  'Later Membership Novel', 'Northern Sibling Novel', 'Shared Catalog Novel', 'Southern Sibling Novel',
+]);
+for (const candidate of combinedHardcoverResult.candidates) {
+  assert.equal(candidate.seriesName, combinedReaderLabel);
+  assert.equal(candidate.verification, 'review');
+  assert.equal(candidate.position, null);
+  assert.equal(canPersistDetectiveMembership(candidate), false);
+  assert.equal(verifiedDetectiveWritePosition(candidate), undefined);
+  assert.equal(candidate.membershipClaims?.some((claim) => claim.seriesName === combinedReaderLabel), false);
+}
+const corroboratedNorthReview = combinedHardcoverResult.missing.find((candidate) => candidate.work.title === 'Northern Sibling Novel');
+assert.equal(assessDetectiveClaims('Northern Saga', corroboratedNorthReview?.membershipClaims).membershipVerified, true);
+const laterMembershipReview = combinedHardcoverResult.missing.find((candidate) => candidate.work.title === 'Later Membership Novel');
+assert.deepEqual(laterMembershipReview?.membershipClaims, [
+  { provider: 'hardcover', recordId: '8103-edition', seriesName: 'Other Chronology', position: 9, externalSeriesId: '909' },
+  { provider: 'hardcover', recordId: '8103-edition', seriesName: 'Northern Saga', position: 3, externalSeriesId: '101' },
+]);
+assert.equal(JSON.stringify(combinedHardcoverBooks), combinedHardcoverBefore);
+assert.equal(JSON.stringify(combinedHardcoverGroups), combinedHardcoverGroupsBefore);
+const combinedPresentation = buildSeriesRoster(combinedHardcoverResult, combinedHardcoverBooks,
+  (book) => ({ name: book.work.seriesName!, position: book.work.seriesOrder ?? null }));
+assert.deepEqual(combinedPresentation.filter((entry) => entry.kind === 'owned').map((entry) => entry.position).sort((a, b) => (a ?? 0) - (b ?? 0)), [7, 15]);
+
+// A direct requested-series anchor still excludes unrelated co-memberships.
+const directHardcoverOwned = hardcoverAliasOwnedBook(hardcoverNorthAnchor, 'Northern Saga', 1);
+const directHardcoverRecords = hardcoverContextCandidates([
+  { ...hardcoverNorthAnchor, editions: [{ ...hardcoverNorthAnchor.editions[0], seriesMemberships: [
+    ...hardcoverNorthAnchor.editions[0].seriesMemberships!,
+    { name: 'Other Chronology', position: 8, externalSeriesId: '909', provider: 'hardcover' },
+  ] }] },
+  hardcoverAliasGroup('8401', 'Other Order Only Novel', 'A. Reader', [
+    { name: 'Other Chronology', position: 10, externalSeriesId: '909' },
+  ]),
+], 'Northern Saga');
+assert.equal(assembleDetectiveCandidates('Northern Saga', 'A. Reader', directHardcoverRecords,
+  [directHardcoverOwned]).candidates.some((candidate) => candidate.work.title === 'Other Order Only Novel'), false);
+
+// Deferring admission must not allow another author's same-title catalog work
+// to verify a seed, even with independent agreement about that foreign work.
+const foreignSeedRecords = hardcoverContextCandidates([
+  hardcoverAliasGroup('8501', 'First Anchor Novel', 'Different Author', [
+    { name: 'Northern Saga', position: 1, externalSeriesId: '101' },
+  ]),
+], '');
+const foreignSeedOther = pipelineRecord('penguin-random-house', 'First Anchor Novel', 'Different Author', 'Northern Saga', 1);
+assert.equal(assessDetectiveClaims('Northern Saga', [
+  ...foreignSeedRecords[0].membershipClaims!, ...foreignSeedOther.membershipClaims!,
+]).membershipVerified, true);
+assert.equal(selectDetectiveBookMembership([...foreignSeedRecords, foreignSeedOther], renamedHardcoverOwned), null);
+console.log('Detective Hardcover renamed and combined collection adapter regressions passed.');
 
 // The default request plan is bounded independently of the length of a series.
 const quickPlan = planQuickDetectiveQueries({ seriesName: 'Fixture Saga', author: 'A. Reader', knownPositions: [1000000000], anchorTitles: ['Anchor Novel', 'Other Novel'] });

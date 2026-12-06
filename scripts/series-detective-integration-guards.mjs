@@ -9,6 +9,7 @@ const detectiveFiles = [
   'src/features/series/seriesDetectiveEvidence.ts',
   'src/features/series/seriesDetectiveGoogleApi.ts',
   'src/features/series/seriesDetectiveHardcoverApi.ts',
+  'src/features/series/seriesDetectiveHardcoverCandidates.ts',
   'src/features/series/seriesDetectiveOpenLibraryApi.ts',
   'src/features/series/seriesDetectivePenguinRandomHouseApi.ts',
   'src/features/series/seriesDetectiveMerge.ts',
