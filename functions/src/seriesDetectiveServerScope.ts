@@ -108,7 +108,17 @@ export function createDetectiveServerScope(
           if (stopped) throw new DetectiveServerScopeError(stopped);
           if (callerSignal?.aborted) throw new Error('Series Detective upstream request cancelled.');
         }
-        return await fetchImpl(input, { ...init, signal: requestController.signal });
+        const response = await fetchImpl(input, { ...init, signal: requestController.signal });
+        if (stopped) throw new DetectiveServerScopeError(stopped);
+        if (requestTimedOut) {
+          if (clock() >= deadlineAt) {
+            stop('deadline-exceeded');
+            throw new DetectiveServerScopeError('deadline-exceeded');
+          }
+          throw new DetectiveServerScopeError('request-timeout');
+        }
+        if (callerSignal?.aborted) throw new Error('Series Detective upstream request cancelled.');
+        return response;
       } catch (error) {
         if (stopped) throw new DetectiveServerScopeError(stopped);
         if (callerSignal?.aborted) throw error;
