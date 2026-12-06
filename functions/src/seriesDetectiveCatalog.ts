@@ -1210,6 +1210,7 @@ async function detectivePrhCatalog(
   });
   const searchRecords = prhExtractSearchRecords(searchPayload);
   const workRecords = new Map<string, PrhSearchRecord>();
+  const seriesWorkRecords = new Map<string, PrhSearchRecord>();
   for (const record of searchRecords) {
     const key = String(record.workId ?? record.isbn ?? record.title ?? '');
     if (key) workRecords.set(key, record);
@@ -1237,7 +1238,10 @@ async function detectivePrhCatalog(
           if (!record.seriesName) record.seriesName = series.seriesName;
           if (!record.seriesCode) record.seriesCode = series.seriesCode;
           const key = String(record.workId ?? record.isbn ?? record.title ?? '');
-          if (key) workRecords.set(key, record);
+          if (key) {
+            seriesWorkRecords.set(key, record);
+            workRecords.set(key, record);
+          }
         }
       }
     } catch (error) {
@@ -1247,8 +1251,10 @@ async function detectivePrhCatalog(
     }
   }
 
-  const records = [...workRecords.values()].slice(0, 16);
-  if (workRecords.size > records.length) {
+  const prioritizedRecords = new Map<string, PrhSearchRecord>(seriesWorkRecords);
+  for (const [key, record] of workRecords) if (!prioritizedRecords.has(key)) prioritizedRecords.set(key, record);
+  const records = [...prioritizedRecords.values()].slice(0, 16);
+  if (prioritizedRecords.size > records.length) {
     providerPartial = true;
     providerErrorCode ??= 'work-detail-limit';
   }
