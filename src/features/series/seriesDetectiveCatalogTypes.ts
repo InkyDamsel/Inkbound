@@ -52,4 +52,11 @@ export interface SeriesDetectiveCatalogResponse {
   /** Empty results are not proof of an empty bibliography when a provider failed. */
   providerStatus?: 'ok' | 'partial' | 'unavailable' | 'rate-limited' | 'timed-out';
   providerErrorCode?: string;
+  /** Retrieval phases, not proof that a series or its editions are complete. */
+  providerDiagnostics?: {
+    workStatus: 'ok' | 'partial';
+    editionStatus: 'ok' | 'partial';
+    workReasons: string[];
+    editionReasons: string[];
+  };
 }
