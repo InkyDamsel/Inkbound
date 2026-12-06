@@ -405,3 +405,39 @@ assert.match(ordinaryHardcoverServer, /if \(response\.status === 429\) hardcover
 assert.match(detectiveCatalogServer, /await reserveHardcoverBudget\('detective', query\);\s*const response = await fetch\(HARDCOVER_ENDPOINT/);
 assert.match(detectiveCatalogServer, /await recordSharedHardcoverCooldown\(limited.retryAt\)/);
 console.log('Hardcover emulator-only shared quota policy and reservation boundary guards passed.');
+
+
+// Publication years must come from provider evidence, never the current date.
+// Keep the established numeric unknown sentinel rather than changing the
+// protected catalog or persisted library schema.
+const { detectiveKnownPublicationYear } = await import('../functions/src/seriesDetectivePublicationYear.js');
+assert.equal(detectiveKnownPublicationYear(), 0);
+assert.equal(detectiveKnownPublicationYear(undefined, null, NaN, 0), 0);
+assert.equal(detectiveKnownPublicationYear(-1, Infinity, 2020.5, 10000, '2020'), 0);
+assert.equal(detectiveKnownPublicationYear(NaN, 1998, 2002), 1998);
+assert.equal(detectiveKnownPublicationYear(2024, 1998), 2024);
+assert.equal(detectiveKnownPublicationYear(Number('2018-04-12'.slice(0, 4))), 2018);
+assert.equal((detectiveCatalogServer.match(/publicationYear: detectiveKnownPublicationYear\(/g) ?? []).length, 7);
+assert.doesNotMatch(detectiveCatalogServer, /new Date\(\)\.getFullYear\(\)/);
+assert.match(appSource, /const created = createBookFromSearchEdition\(/);
+
+// Exercise the same canonical book-creation mapper used by App's bulk-add
+// handler, rather than relying on the unused Detective-specific mapper.
+const { createBookFromSearchEdition } = await import('../src/features/book-search/mapping/bookSearchMapper.js');
+for (const source of ['hardcover', 'penguin-random-house'] as const) {
+  for (const providerYear of [undefined, 1998]) {
+    const edition = {
+      source, externalEditionId: 'date-fixture', title: 'Fixture Novel',
+      authors: ['Fixture Author'], genres: [], format: 'paperback' as const,
+      specialFeatures: [], publicationYear: detectiveKnownPublicationYear(providerYear),
+      publicationDate: providerYear === undefined ? undefined : '1998-05-10',
+    };
+    const work = { key: source + ':date-fixture', title: edition.title,
+      authors: edition.authors, genres: [], editions: [edition] };
+    const saved = createBookFromSearchEdition({ work, edition, status: 'tbr' });
+    assert.equal(saved.work.publicationYear, providerYear ?? 0);
+    assert.equal(saved.editions[0].publicationDate, edition.publicationDate);
+    assert.equal(JSON.parse(JSON.stringify(saved)).work.publicationYear, providerYear ?? 0);
+  }
+}
+console.log('Detective unknown publication year and canonical save-mapper regressions passed.');
