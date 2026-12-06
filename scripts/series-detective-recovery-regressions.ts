@@ -1503,3 +1503,50 @@ console.log('Detective series-scoped co-membership and position evidence regress
 
 const sameExternalSeries = [...dualClaims, ...membershipClaim('hardcover', pipelineSibling.edition.externalEditionId, 'Different Label', 2, 'fixture-series')];
 assert.equal(assessDetectiveClaims('Fixture Saga', sameExternalSeries).membershipVerified, false);
+
+
+// Existing-book Detective mutations use the same ownership and membership
+// rules as discovery, and preserve manual corrections and recorded order.
+const { planDetectiveSeriesUpdates } = await import('../src/features/series/seriesDetectiveMutations');
+const emptySeriesBook: UserBookRecord = { ...pipelineOwned, work: { ...pipelineOwned.work,
+  seriesName: undefined, seriesOrder: undefined } };
+const seedMatch = selectDetectiveBookMembership([seedClaimsAnchor, seedClaimsOther], emptySeriesBook);
+assert.ok(seedMatch?.writeCandidate);
+const seedWrite = seedMatch.writeCandidate;
+const applyRequest = { bookId: emptySeriesBook.id, candidate: seedWrite };
+const emptySeriesBefore = JSON.stringify(emptySeriesBook);
+const appliedPlan = planDetectiveSeriesUpdates([emptySeriesBook], [applyRequest]);
+assert.equal(appliedPlan.updated, 1);
+assert.equal(appliedPlan.books[0].work.seriesName, 'Fixture Saga');
+assert.equal(appliedPlan.books[0].work.seriesOrder, 1);
+assert.equal(appliedPlan.books[0].editions, emptySeriesBook.editions);
+assert.equal(JSON.stringify(emptySeriesBook), emptySeriesBefore);
+const noEvidence = [emptySeriesBook];
+assert.equal(planDetectiveSeriesUpdates(noEvidence, [{ bookId: emptySeriesBook.id, seriesName: 'Fixture Saga', position: 1 }]).books, noEvidence);
+assert.equal(planDetectiveSeriesUpdates(noEvidence, [{ ...applyRequest, candidate: { ...seedWrite, membershipClaims: [] } }]).updated, 0);
+assert.equal(planDetectiveSeriesUpdates(noEvidence, [{ ...applyRequest, candidate: { ...seedWrite, verification: 'review' } }]).updated, 0);
+assert.equal(planDetectiveSeriesUpdates(noEvidence, [{ ...applyRequest, candidate: { ...seedWrite, evidenceDisputed: true } }]).updated, 0);
+assert.equal(planDetectiveSeriesUpdates(noEvidence, [{ ...applyRequest, candidate: { ...seedWrite, work: null } }]).updated, 0);
+assert.equal(planDetectiveSeriesUpdates(noEvidence, [applyRequest, applyRequest]).updated, 0);
+const wrongTarget = { ...emptySeriesBook, work: { ...emptySeriesBook.work, title: 'Unrelated Book', externalWorkId: undefined, author: 'Different Author' } };
+assert.equal(planDetectiveSeriesUpdates([wrongTarget], [applyRequest]).updated, 0);
+assert.equal(planDetectiveSeriesUpdates([emptySeriesBook, { ...emptySeriesBook, id: 'duplicate-library-book' }], [applyRequest]).updated, 0);
+const manualSeedOverride = { manual: { id: 'manual', name: 'Reader Order', author: 'A. Reader',
+  books: [{ bookId: emptySeriesBook.id, position: 7 }], createdAt: '2025-01-01', updatedAt: '2025-01-01' } };
+assert.equal(planDetectiveSeriesUpdates(noEvidence, [applyRequest], manualSeedOverride).books, noEvidence);
+const existingDifferentSeries = { ...emptySeriesBook, work: { ...emptySeriesBook.work, seriesName: 'Reader Order', seriesOrder: 7 } };
+assert.equal(planDetectiveSeriesUpdates([existingDifferentSeries], [applyRequest]).updated, 0);
+const existingOrder = { ...emptySeriesBook, work: { ...emptySeriesBook.work, seriesName: 'Fixture Saga', seriesOrder: 7 } };
+assert.equal(planDetectiveSeriesUpdates([existingOrder], [applyRequest]).updated, 0);
+const orphanOrder = { ...emptySeriesBook, work: { ...emptySeriesBook.work, seriesOrder: 7 } };
+assert.equal(planDetectiveSeriesUpdates([orphanOrder], [applyRequest]).updated, 0);
+const unnumberedSeed = { ...seedWrite, position: 1, membershipClaims: [
+  ...membershipClaim('hardcover', 'seed-one', 'Fixture Saga', 1),
+  ...membershipClaim('open-library', 'seed-two', 'Fixture Saga'),
+] };
+const unnumberedPlan = planDetectiveSeriesUpdates(noEvidence, [{ ...applyRequest, candidate: unnumberedSeed }]);
+assert.equal(unnumberedPlan.updated, 1);
+assert.equal(unnumberedPlan.books[0].work.seriesOrder, undefined);
+const existingNameOnly = { ...emptySeriesBook, work: { ...emptySeriesBook.work, seriesName: 'Fixture Saga' } };
+assert.equal(planDetectiveSeriesUpdates([existingNameOnly], [applyRequest]).books[0].work.seriesOrder, 1);
+console.log('Detective existing-book mutation evidence and manual correction safeguards passed.');
