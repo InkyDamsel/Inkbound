@@ -20,14 +20,14 @@ function quotaDocument() {
   return getFirestore(app).doc(DOCUMENT);
 }
 
-export async function reserveHardcoverBudget(lane: HardcoverLane, query: string): Promise<void> {
+export async function reserveHardcoverBudget(lane: HardcoverLane, query: string, clock: () => number = Date.now): Promise<void> {
   if (!hardcoverQuotaExperimentEnabled(process.env)) return;
   const cost = hardcoverOperationCost(lane, query);
   try {
     const ref = quotaDocument();
     await ref.firestore.runTransaction(async (transaction) => {
       const snapshot = await transaction.get(ref);
-      const next = reserveHardcoverQuotaState(snapshot.data(), Date.now(), lane, cost);
+      const next = reserveHardcoverQuotaState(snapshot.data(), clock(), lane, cost);
       transaction.set(ref, next);
     });
   } catch (error) {
