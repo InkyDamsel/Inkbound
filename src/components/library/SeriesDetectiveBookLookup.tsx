@@ -91,7 +91,7 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
   // "In your library" right away, without another network lookup.
   const roster = useMemo(() => {
     if (!result || !libraryBooks) return null;
-    const live = classifySeriesCandidates(result.seriesName, result.candidates, libraryBooks);
+    const live = classifySeriesCandidates(result.seriesName, result.candidates, libraryBooks, overrides);
     const seriesBooks = libraryBooks.filter((candidate) => {
       const resolved = resolveEffectiveSeriesMetadata(candidate, overrides);
       return Boolean(resolved && detectiveSeriesNamesCompatible(resolved.name, result.seriesName));
