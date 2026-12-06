@@ -6,6 +6,8 @@ import { createHardcoverCooldown, hardcoverFailureCode, hardcoverResultStatus } 
 
 import { planHardcoverOwnedIsbns, isRequestedHardcoverEdition, HARDCOVER_OWNED_ISBN_RESULT_LIMIT } from './seriesDetectiveHardcoverIsbns.js';
 
+import { allowHardcoverSample, planHardcoverSampleWorks, collectHardcoverSample, HARDCOVER_SAMPLE_EDITION_LIMIT, HARDCOVER_SAMPLE_WORK_LIMIT } from './seriesDetectiveHardcoverSample.js';
+
 const hardcoverCooldown = createHardcoverCooldown();
 const HARDCOVER_API_TOKEN = defineSecret('HARDCOVER_API_TOKEN');
 const GOOGLE_BOOKS_API_KEY = defineSecret('GOOGLE_BOOKS_API_KEY');
@@ -310,6 +312,7 @@ async function detectiveHardcoverCatalog(
     anchorAuthor?: string;
     anchorBooks?: HardcoverAnchor[];
     ownedIsbns?: unknown;
+    representativeEditionExperiment?: boolean;
   } = {},
 ) {
   const token = HARDCOVER_API_TOKEN.value();
@@ -359,6 +362,11 @@ async function detectiveHardcoverCatalog(
   const editionReasons = new Set<string>();
   const ownedIsbnPlan = planHardcoverOwnedIsbns(expandSeries ? options.ownedIsbns : undefined);
   let matchedOwnedIsbnEditions = 0;
+  let recoveredOwnedIsbnEditions = 0;
+  let sampledWorkCount = 0;
+  let sampledEditionCount = 0;
+  const representativeMode = expandSeries && allowHardcoverSample(options.representativeEditionExperiment,
+    process.env.FUNCTIONS_EMULATOR, process.env.GCLOUD_PROJECT ?? process.env.GOOGLE_CLOUD_PROJECT);
   if (ownedIsbnPlan.truncated) editionReasons.add('owned-isbn-input-limit');
   const expandedIds = new Set<number>();
   let stopExpansion = false;
@@ -447,72 +455,111 @@ async function detectiveHardcoverCatalog(
         }
       }
     }
-    // Roster discovery is independent of edition retrieval. Keep the existing
-    // ISBN coverage and caps until targeted identity lookups are verified.
-    // Do not discard work/roster assertions if an edition query fails.
-    if (stopExpansion && (ids.length || expandedIds.size)) editionReasons.add('edition-hydration-skipped');
-    if (ids.length && !stopExpansion) {
-      try {
-        const initialEditionData = await hardcoverGraphql<{ editions?: HardcoverEdition[] }>(
-          token,
-          `query SeriesDetectiveInitialEditions($ids: [Int!]!) {
-            editions(where: { book_id: { _in: $ids } }, limit: 240) {
-              id book_id title pages isbn_10 isbn_13 release_date edition_format
-              image { url }
-              publisher { name }
-              book {
-                id title subtitle description release_year image { url }
-                contributions { author { name } }
-                book_series { position series { id name } }
+    // Only the local demo experiment may replace broad edition hydration.
+    // Mark intentional sampling partial even when every requested work responds.
+    if (representativeMode) {
+      editionReasons.add('representative-editions-only');
+      const plan = planHardcoverSampleWorks(expandedIds, books.map((book) => Number(book.id)));
+      if (plan.truncated) editionReasons.add('sample-work-limit');
+      if (plan.ids.length && !stopExpansion) {
+        try {
+          const data = await hardcoverGraphql<{ books?: unknown }>(
+            token,
+            `query SeriesDetectiveRepresentativeEditions($ids: [Int!]!, $workLimit: Int!, $editionLimit: Int!) {
+              books(where: { id: { _in: $ids } }, limit: $workLimit, order_by: { id: asc }) {
+                id
+                editions(limit: $editionLimit, order_by: { id: asc }) {
+                  id book_id title pages isbn_10 isbn_13 release_date edition_format
+                  image { url }
+                  publisher { name }
+                }
               }
-            }
-          }`,
-          { ids },
-        );
-        editions = Array.isArray(initialEditionData.editions) ? initialEditionData.editions : [];
-        if (!Array.isArray(initialEditionData.editions)) editionReasons.add('initial-edition-response-shape');
-        if (editions.length >= 240) editionReasons.add('initial-edition-limit');
-      } catch (error) {
-        const code = hardcoverFailureCode(error);
-        console.warn('Series Detective Hardcover initial edition hydration unavailable.', { code });
-        editionReasons.add(code);
-        if (code === 'rate-limited' || code === 'access-denied') stopExpansion = true;
-      }
-    }
-    // Retain roster assertions even if optional edition enrichment fails.
-    const unhydratedIds = [...expandedIds].filter((id) => !editions.some((edition) => Number(edition.book_id ?? edition.book?.id) === id));
-    if (unhydratedIds.length && !stopExpansion) {
-      try {
-        const expandedEditionData = await hardcoverGraphql<{ editions?: HardcoverEdition[] }>(
-          token,
-          `query SeriesDetectiveExpandedEditions($ids: [Int!]!) {
-            editions(where: { book_id: { _in: $ids } }, limit: 600) {
-              id book_id title pages isbn_10 isbn_13 release_date edition_format
-              image { url }
-              publisher { name }
-              book { id title subtitle description release_year image { url } contributions { author { name } } }
-            }
-          }`,
-          { ids: unhydratedIds },
-        );
-        const knownEditionIds = new Set(editions.map((edition) => String(edition.id ?? '')).filter(Boolean));
-        for (const edition of Array.isArray(expandedEditionData.editions) ? expandedEditionData.editions : []) {
-          const id = String(edition.id ?? '');
-          if (id && knownEditionIds.has(id)) continue;
-          editions.push(edition);
-          if (id) knownEditionIds.add(id);
+            }`,
+            { ids: plan.ids, workLimit: HARDCOVER_SAMPLE_WORK_LIMIT, editionLimit: HARDCOVER_SAMPLE_EDITION_LIMIT },
+          );
+          const sampled = collectHardcoverSample<HardcoverEdition>(data.books, plan.ids);
+          editions = sampled.editions;
+          sampledWorkCount = sampled.sampledWorkCount;
+          sampledEditionCount = editions.length;
+          sampled.reasons.forEach((reason) => editionReasons.add(reason));
+        } catch (error) {
+          const code = hardcoverFailureCode(error);
+          console.warn('Series Detective Hardcover representative edition experiment unavailable.', { code });
+          editionReasons.add(code);
+          editionReasons.add('sample-lookup-failed');
+          if (code === 'rate-limited' || code === 'access-denied') stopExpansion = true;
         }
-        if (!Array.isArray(expandedEditionData.editions)) editionReasons.add('expanded-edition-response-shape');
-        if ((expandedEditionData.editions?.length ?? 0) >= 600) editionReasons.add('expanded-edition-limit');
-      } catch (error) {
-        const code = hardcoverFailureCode(error);
-        console.warn('Series Detective Hardcover roster edition enrichment unavailable.', { code });
-        editionReasons.add(code);
-        if (code === 'rate-limited' || code === 'access-denied') stopExpansion = true;
+      } else if (stopExpansion && plan.ids.length) {
+        editionReasons.add('edition-hydration-skipped');
+      }
+    } else {
+      // Roster discovery is independent of edition retrieval. Keep the existing
+      // ISBN coverage and caps until targeted identity lookups are verified.
+      // Do not discard work/roster assertions if an edition query fails.
+      if (stopExpansion && (ids.length || expandedIds.size)) editionReasons.add('edition-hydration-skipped');
+      if (ids.length && !stopExpansion) {
+        try {
+          const initialEditionData = await hardcoverGraphql<{ editions?: HardcoverEdition[] }>(
+            token,
+            `query SeriesDetectiveInitialEditions($ids: [Int!]!) {
+              editions(where: { book_id: { _in: $ids } }, limit: 240) {
+                id book_id title pages isbn_10 isbn_13 release_date edition_format
+                image { url }
+                publisher { name }
+                book {
+                  id title subtitle description release_year image { url }
+                  contributions { author { name } }
+                  book_series { position series { id name } }
+                }
+              }
+            }`,
+            { ids },
+          );
+          editions = Array.isArray(initialEditionData.editions) ? initialEditionData.editions : [];
+          if (!Array.isArray(initialEditionData.editions)) editionReasons.add('initial-edition-response-shape');
+          if (editions.length >= 240) editionReasons.add('initial-edition-limit');
+        } catch (error) {
+          const code = hardcoverFailureCode(error);
+          console.warn('Series Detective Hardcover initial edition hydration unavailable.', { code });
+          editionReasons.add(code);
+          if (code === 'rate-limited' || code === 'access-denied') stopExpansion = true;
+        }
+      }
+      // Retain roster assertions even if optional edition enrichment fails.
+      const unhydratedIds = [...expandedIds].filter((id) => !editions.some((edition) => Number(edition.book_id ?? edition.book?.id) === id));
+      if (unhydratedIds.length && !stopExpansion) {
+        try {
+          const expandedEditionData = await hardcoverGraphql<{ editions?: HardcoverEdition[] }>(
+            token,
+            `query SeriesDetectiveExpandedEditions($ids: [Int!]!) {
+              editions(where: { book_id: { _in: $ids } }, limit: 600) {
+                id book_id title pages isbn_10 isbn_13 release_date edition_format
+                image { url }
+                publisher { name }
+                book { id title subtitle description release_year image { url } contributions { author { name } } }
+              }
+            }`,
+            { ids: unhydratedIds },
+          );
+          const knownEditionIds = new Set(editions.map((edition) => String(edition.id ?? '')).filter(Boolean));
+          for (const edition of Array.isArray(expandedEditionData.editions) ? expandedEditionData.editions : []) {
+            const id = String(edition.id ?? '');
+            if (id && knownEditionIds.has(id)) continue;
+            editions.push(edition);
+            if (id) knownEditionIds.add(id);
+          }
+          if (!Array.isArray(expandedEditionData.editions)) editionReasons.add('expanded-edition-response-shape');
+          if ((expandedEditionData.editions?.length ?? 0) >= 600) editionReasons.add('expanded-edition-limit');
+        } catch (error) {
+          const code = hardcoverFailureCode(error);
+          console.warn('Series Detective Hardcover roster edition enrichment unavailable.', { code });
+          editionReasons.add(code);
+          if (code === 'rate-limited' || code === 'access-denied') stopExpansion = true;
+        }
       }
     }
-    // Add exact owned-edition evidence without reducing the existing hydration.
-    // Only query identifiers within already discovered work records.
+    // Add exact owned-edition evidence independently of representative or broad
+    // hydration. Only query identifiers within already discovered work records.
     const workIds = new Set(books.map((book) => Number(book.id)).filter((id) => Number.isSafeInteger(id) && id > 0));
     if (ownedIsbnPlan.isbns.length && workIds.size) {
       if (stopExpansion) {
@@ -546,6 +593,7 @@ async function detectiveHardcoverCatalog(
             if (knownEditionIds.has(id)) continue;
             editions.push(edition);
             knownEditionIds.add(id);
+            recoveredOwnedIsbnEditions += 1;
           }
         } catch (error) {
           const code = hardcoverFailureCode(error);
@@ -729,6 +777,9 @@ async function detectiveHardcoverCatalog(
     editionReasons: [...editionReasons],
     ownedIsbnCount: ownedIsbnPlan.isbns.length,
     matchedOwnedIsbnEditions,
+    recoveredOwnedIsbnEditions,
+    editionMode: representativeMode ? 'representative-experiment' as const : 'broad' as const,
+    ...(representativeMode ? { sampledWorkCount, sampledEditionCount } : {}),
   };
   if (reasons.length) console.warn('Series Detective Hardcover partial retrieval.', {
     reasons, ...providerDiagnostics, searchHits: searchResults.length, books: books.length, editions: editions.length, groups: groups.length,
@@ -762,6 +813,11 @@ export const searchSeriesDetectiveHardcover = onCall(
         .slice(0, 12)
       : [];
     if (!query || query.length > 300) throw new HttpsError('invalid-argument', 'A valid Series Detective query is required.');
+    const representativeEditionExperiment = request.data?.representativeEditionExperiment === true;
+    if (representativeEditionExperiment && (!expandSeries || !allowHardcoverSample(true,
+      process.env.FUNCTIONS_EMULATOR, process.env.GCLOUD_PROJECT ?? process.env.GOOGLE_CLOUD_PROJECT))) {
+      throw new HttpsError('failed-precondition', 'Representative edition experiment requires the local demo emulator and series expansion.');
+    }
 
     try {
       return await detectiveHardcoverCatalog(query, expandSeries, {
@@ -771,6 +827,7 @@ export const searchSeriesDetectiveHardcover = onCall(
         anchorAuthor: anchorAuthor || undefined,
         anchorBooks,
         ownedIsbns: request.data?.ownedIsbns,
+        representativeEditionExperiment,
       });
     } catch (error) {
       const code = hardcoverFailureCode(error);
