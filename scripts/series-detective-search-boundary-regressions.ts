@@ -344,8 +344,9 @@ assert.throws(() => reserveHardcoverQuotaState(quota, quotaNow, 'detective', 1),
 quota = reserveHardcoverQuotaState(quota, quotaNow, 'search', 2);
 assert.equal(quota.events.reduce((total, event) => total + event.cost, 0), 6);
 assert.throws(() => reserveHardcoverQuotaState(quota, quotaNow, 'search', 1), budgetDenied);
-assert.equal(reserveHardcoverQuotaState(quota, quotaNow + 1000, 'search', 1).events.length, 4);
-const minuteFixture = { version: 1, cooldownUntil: 0, events: Array.from({ length: 10 }, (_, i) => ({ at: quotaNow - (i + 1) * 2000, lane: 'detective', cost: 2 })) };
+assert.throws(() => reserveHardcoverQuotaState(quota, quotaNow + 1000, 'search', 1), budgetDenied);
+assert.equal(reserveHardcoverQuotaState(quota, quotaNow + 2000, 'search', 1).events.length, 4);
+const minuteFixture = { ...readHardcoverQuotaState(undefined, quotaNow), events: Array.from({ length: 10 }, (_, i) => ({ at: quotaNow - (i + 1) * 2000, lane: 'detective', cost: 2 })) };
 assert.throws(() => reserveHardcoverQuotaState(minuteFixture, quotaNow, 'detective', 1), budgetDenied);
 assert.equal(reserveHardcoverQuotaState(minuteFixture, quotaNow, 'search', 2).events.length, 11);
 const totalMinuteFixture = { ...minuteFixture, events: Array.from({ length: 45 }, () => ({ at: quotaNow - 2000, lane: 'search', cost: 1 })) };
