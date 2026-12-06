@@ -2,7 +2,7 @@ import type { UserBookRecord } from '../../types';
 import type { SeriesDetectiveCandidate, SeriesDetectiveOwnedEntry, SeriesDetectiveResult } from './seriesDetective';
 import type { SeriesOverrides } from './seriesOverrides';
 import { resolveEffectiveSeriesMetadata } from './seriesLibrary';
-import { canonicalDetectiveAuthor, canonicalDetectiveSeries, detectiveEditionIsbns, detectiveIsbnsOverlap, comparableDetectiveTitle, detectiveKnownAuthorsCompatible, detectiveSeriesNamesCompatible, detectiveTitleSeriesHints } from './seriesDetectiveEvidence';
+import { canonicalDetectiveAuthor, canonicalDetectiveSeries, detectiveEditionIsbns, detectiveObservedWorkKeys, detectiveIsbnsOverlap, comparableDetectiveTitle, detectiveKnownAuthorsCompatible, detectiveSeriesNamesCompatible, detectiveTitleSeriesHints } from './seriesDetectiveEvidence';
 import { mergeDetectiveCandidates, detectiveCandidatesAreSameWork, type DetectiveMergeCandidate } from './seriesDetectiveMerge';
 import { assessDetectiveClaims, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
 import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, isDetectiveRosterNoise, isDetectiveSeriesTitleCandidate } from './seriesDetectiveBranding';
@@ -58,29 +58,61 @@ const hasMergedKnownSeriesContext = (
  * Used for both `missing` and `owned` so the two can never disagree.
  * Matching is by exact comparable title, stored external work key, or ISBN.
  */
+export type DetectiveOwnership =
+  | { status: 'owned'; book: UserBookRecord }
+  | { status: 'review'; reason: NonNullable<SeriesDetectiveCandidate['ownershipReview']> }
+  | { status: 'unmatched' };
+
+export const resolveDetectiveOwnership = (
+  candidate: SeriesDetectiveCandidate,
+  libraryBooks: UserBookRecord[],
+  overrides: SeriesOverrides = {},
+): DetectiveOwnership => {
+  const title = comparableDetectiveTitle(candidate.work.title, candidate.seriesName);
+  const keys = detectiveObservedWorkKeys(candidate.work);
+  const isbns = detectiveEditionIsbns([candidate.edition, ...candidate.work.editions]);
+  const matches = new Map<string, UserBookRecord>();
+  let conflictingIdentifiers = false;
+  let possibleAlternateTitle = false;
+  const positions = new Set([candidate.position, ...(candidate.membershipClaims ?? [])
+    .filter((claim) => detectiveSeriesNamesCompatible(claim.seriesName, candidate.seriesName))
+    .map((claim) => claim.position)].filter((position): position is number =>
+      typeof position === 'number' && Number.isFinite(position) && position >= 0));
+
+  for (const book of libraryBooks) {
+    const authorMatches = candidate.work.authors.some((author) =>
+      detectiveKnownAuthorsCompatible(author, book.work.author));
+    const keyMatches = keys.includes(safeDetectiveTrim(book.work.externalWorkId));
+    const isbnMatches = detectiveIsbnsOverlap(isbns, detectiveEditionIsbns(book.editions));
+    const titleMatches = Boolean(title && comparableDetectiveTitle(book.work.title, candidate.seriesName) === title);
+    if ((keyMatches || isbnMatches) && !authorMatches) {
+      conflictingIdentifiers = true;
+      continue;
+    }
+    if (authorMatches && (keyMatches || isbnMatches || titleMatches)) {
+      matches.set(book.id, book);
+      continue;
+    }
+    // Matching numbered slots are only a reason to investigate, never identity.
+    const metadata = resolveEffectiveSeriesMetadata(book, overrides);
+    if (authorMatches && metadata && metadata.position !== null
+      && detectiveSeriesNamesCompatible(metadata.name, candidate.seriesName)
+      && positions.has(metadata.position)) possibleAlternateTitle = true;
+  }
+  if (conflictingIdentifiers) return { status: 'review', reason: 'conflicting-identifiers' };
+  if (matches.size > 1) return { status: 'review', reason: 'multiple-library-matches' };
+  if (matches.size === 1) return { status: 'owned', book: [...matches.values()][0] };
+  if (possibleAlternateTitle) return { status: 'review', reason: 'possible-alternate-title' };
+  return { status: 'unmatched' };
+};
+
 export const findLibraryBookForCandidate = (
   candidate: SeriesDetectiveCandidate,
   libraryBooks: UserBookRecord[],
+  overrides: SeriesOverrides = {},
 ): UserBookRecord | null => {
-  const candidateTitle = comparableDetectiveTitle(candidate.work.title, candidate.seriesName);
-  const candidateIsbns = detectiveEditionIsbns([candidate.edition, ...candidate.work.editions]);
-
-  return libraryBooks.find((book) => {
-    // A shared title is not a work identity: different authors can publish
-    // books with the same title. Preserve exact external identifiers, and
-    // require compatible authors for title-based ownership reconciliation.
-    if (candidate.work.key && safeDetectiveTrim(book.work.externalWorkId) === candidate.work.key) return true;
-    if (
-      candidateTitle
-      && comparableDetectiveTitle(book.work.title, candidate.seriesName) === candidateTitle
-      && candidate.work.authors.some((author) =>
-        detectiveKnownAuthorsCompatible(author, book.work.author))
-    ) return true;
-    if (!candidateIsbns.length) return false;
-    // A recycled ISBN must not hide a different author's work.
-    return candidate.work.authors.some((author) => detectiveKnownAuthorsCompatible(author, book.work.author))
-      && detectiveIsbnsOverlap(candidateIsbns, detectiveEditionIsbns(book.editions));
-  }) ?? null;
+  const match = resolveDetectiveOwnership(candidate, libraryBooks, overrides);
+  return match.status === 'owned' ? match.book : null;
 };
 
 /**
@@ -93,12 +125,14 @@ export const classifySeriesCandidates = (
   seriesName: string,
   candidates: SeriesDetectiveCandidate[],
   libraryBooks: UserBookRecord[],
+  overrides: SeriesOverrides = {},
 ): SeriesDetectiveResult => {
   const owned: SeriesDetectiveOwnedEntry[] = [];
   const missing: SeriesDetectiveCandidate[] = [];
   candidates.forEach((candidate) => {
-    const book = findLibraryBookForCandidate(candidate, libraryBooks);
-    if (book) owned.push({ candidate, book });
+    const match = resolveDetectiveOwnership(candidate, libraryBooks, overrides);
+    if (match.status === 'owned') owned.push({ candidate, book: match.book });
+    else if (match.status === 'review') missing.push({ ...candidate, verification: 'review', ownershipReview: match.reason });
     else missing.push(candidate);
   });
   // No provider in this pipeline supplies a trusted complete-series total.
@@ -160,6 +194,11 @@ export function assembleDetectiveCandidates(
     if (!current || (current.verification !== 'verified' && proposed.verification === 'verified')
       || (current.verification === proposed.verification && !current.edition.coverUrl && proposed.edition.coverUrl)) {
       seen.set(targetKey, proposed);
+    }
+    if (current) {
+      const selected = seen.get(targetKey);
+      if (selected) seen.set(targetKey, { ...selected, work: { ...selected.work,
+        observedWorkKeys: [...new Set([...detectiveObservedWorkKeys(current.work), ...detectiveObservedWorkKeys(candidate.work)])] } });
     }
     // Disagreement about the title of an identical ISBN must never be
     // silently promoted to verified bulk-add eligibility.
@@ -326,7 +365,7 @@ export function assembleDetectiveCandidates(
   const candidates = [...seen.values()].map((candidate) =>
     candidate.position !== null && (conflictedPositions.has(candidate.position)
       || seriesBooks.some((book) => resolveEffectiveSeriesMetadata(book, overrides)?.position === candidate.position
-        && !findLibraryBookForCandidate(candidate, [book])))
+        && !findLibraryBookForCandidate(candidate, [book], overrides)))
       ? { ...candidate, verification: 'review' as const, position: null, evidenceDisputed: true }
       : candidate).sort((a, b) => {
     if (a.position !== null && b.position !== null) return a.position - b.position;
