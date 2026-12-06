@@ -574,5 +574,5 @@ assert.match(serverScopeSource, /DETECTIVE_SERVER_CALLABLE_TIMEOUT_SECONDS = 15/
 assert.match(serverScopeSource, /request-limit-exceeded/);
 assert.match(serverScopeSource, /controller\.abort\(\)/);
 assert.match(clientScopeSource, /DETECTIVE_DISCOVERY_DEADLINE_MS = 12000/);
-assert.match(clientScopeSource, /Firebase callable requests may continue remotely after the client stops waiting/);
+assert.match(clientScopeSource, /Firebase callable requests may continue remotely after the client\s*(?:\*\s*)?stops waiting/);
 console.log('Detective server deadlines, upstream cancellation, request budgets and bounded fan-out boundary guards passed.');
