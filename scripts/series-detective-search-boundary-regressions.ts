@@ -307,3 +307,14 @@ assert.match(detectiveMutationSource, /verifiedDetectiveWritePosition\(candidate
 assert.match(detectiveLookupSource, /detail: \{ bookId: book.id, candidate: match.writeCandidate \}/);
 assert.match(detectiveRosterSource, /candidate: entry.candidate!/);
 console.log('Detective existing-book mutation boundary guards passed.');
+
+
+// Separate credentials for operational isolation, not additional account quota.
+const ordinaryHardcoverServer = fs.readFileSync(path.join(ROOT, 'functions/src/bookSearch.ts'), 'utf8');
+assert.match(detectiveCatalogServer, /defineSecret\('HARDCOVER_SERIES_DETECTIVE_API_TOKEN'\)/);
+assert.match(detectiveCatalogServer, /const token = HARDCOVER_SERIES_DETECTIVE_API_TOKEN\.value\(\);/);
+assert.match(detectiveCatalogServer, /secrets: \[HARDCOVER_SERIES_DETECTIVE_API_TOKEN\]/);
+assert.doesNotMatch(detectiveCatalogServer, /\bHARDCOVER_API_TOKEN\b/);
+assert.match(ordinaryHardcoverServer, /defineSecret\('HARDCOVER_API_TOKEN'\)/);
+assert.doesNotMatch(ordinaryHardcoverServer, /HARDCOVER_SERIES_DETECTIVE_API_TOKEN/);
+console.log('Detective dedicated Hardcover credential isolation guards passed.');
