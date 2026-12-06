@@ -1,3 +1,4 @@
+import type { SeriesDetectiveMatch } from './seriesDetective';
 import type { UserBookRecord } from '../../types';
 import type { DetectiveMergeCandidate } from './seriesDetectiveMerge';
 import type { SeriesDetectiveSource } from './seriesDetectiveCatalogTypes';
@@ -86,7 +87,7 @@ export const verifiedDetectiveWritePosition = (candidate: DetectiveWriteEvidence
 /** Canonical read-only seed identification. Neither scraped labels nor
  * repeated work hits create membership assertions. Positions use exactly
  * the same independent claim assessment as the missing-book roster. */
-export function selectDetectiveBookMembership(candidates: readonly DetectiveMergeCandidate[], book: UserBookRecord) {
+export function selectDetectiveBookMembership(candidates: readonly DetectiveMergeCandidate[], book: UserBookRecord): SeriesDetectiveMatch | null {
   const title = comparableDetectiveTitle(book.work.title);
   const isbns = detectiveEditionIsbns(book.editions);
   const exact = candidates.filter((candidate) =>
@@ -104,5 +105,9 @@ export function selectDetectiveBookMembership(candidates: readonly DetectiveMerg
   const name = [...names.values()][0];
   const confidence = assessDetectiveClaims(name, claims, exact.some((candidate) => candidate.evidenceDisputed));
   if (!confidence.membershipVerified || confidence.positionConflict) return null;
-  return { name, position: confidence.position, discoveryAuthor: book.work.author };
+  // Retain actual catalog identity and assertions for the mutation boundary.
+  // A naked name/position from a UI event is not sufficient write evidence.
+  return { name, position: confidence.position, discoveryAuthor: book.work.author,
+    writeCandidate: { work: exact[0].work, edition: exact[0].edition, seriesName: name,
+      position: confidence.position, verification: 'verified', membershipClaims: claims } };
 }
