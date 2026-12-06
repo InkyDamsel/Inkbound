@@ -1,4 +1,5 @@
 import { defineSecret } from 'firebase-functions/params';
+import { detectiveKnownPublicationYear } from './seriesDetectivePublicationYear.js';
 import { reserveHardcoverBudget, recordSharedHardcoverCooldown } from './hardcoverQuotaExperiment.js';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { decodeHardcoverSearch, normalizeHardcoverSeries, selectAnchoredHardcoverSeries, HARDCOVER_ANCHOR_LIMIT, HARDCOVER_ROSTER_PAGE_SIZE, HARDCOVER_ROSTER_PAGE_LIMIT, HARDCOVER_ROSTER_QUERY, type HardcoverAnchor } from './seriesDetectiveHardcoverRetrieval.js';
@@ -658,7 +659,7 @@ async function detectiveHardcoverCatalog(
             genres: [] as string[],
             publisher: edition.publisher?.name,
             publicationDate: edition.release_date,
-            publicationYear: Number(edition.release_date?.slice(0, 4)) || edition.book?.release_year || matchedBook?.release_year || result.release_year || new Date().getFullYear(),
+            publicationYear: detectiveKnownPublicationYear(Number(edition.release_date?.slice(0, 4)), edition.book?.release_year, matchedBook?.release_year, result.release_year),
             format: normalizeFormat(edition.edition_format),
             isbn10: edition.isbn_10,
             isbn13: edition.isbn_13,
@@ -680,7 +681,7 @@ async function detectiveHardcoverCatalog(
           authors,
           publisherSummary,
           genres: [] as string[],
-          publicationYear: matchedBook?.release_year || result.release_year || new Date().getFullYear(),
+          publicationYear: detectiveKnownPublicationYear(matchedBook?.release_year, result.release_year),
           format: 'hardcover' as const,
           pageCount: result.pages,
           coverUrl: matchedBook?.image?.url ?? result.image_url ?? imageUrl(result.image),
@@ -724,7 +725,7 @@ async function detectiveHardcoverCatalog(
           genres: [] as string[],
           publisher: edition.publisher?.name,
           publicationDate: edition.release_date,
-          publicationYear: Number(edition.release_date?.slice(0, 4)) || edition.book?.release_year || book.release_year || new Date().getFullYear(),
+          publicationYear: detectiveKnownPublicationYear(Number(edition.release_date?.slice(0, 4)), edition.book?.release_year, book.release_year),
           format: normalizeFormat(edition.edition_format),
           isbn10: edition.isbn_10,
           isbn13: edition.isbn_13,
@@ -750,7 +751,7 @@ async function detectiveHardcoverCatalog(
           authors,
           publisherSummary: book.description,
           genres: [] as string[],
-          publicationYear: book.release_year || new Date().getFullYear(),
+          publicationYear: detectiveKnownPublicationYear(book.release_year),
           format: 'hardcover' as const,
           coverUrl: book.image?.url,
           specialFeatures: [] as string[],
@@ -1134,9 +1135,7 @@ async function detectivePrhCatalog(
               genres: [] as string[],
               publisher: title.publisher ?? imprint,
               publicationDate: title.onsale,
-              publicationYear: Number.isFinite(publicationYear) && publicationYear > 0
-                ? publicationYear
-                : new Date().getFullYear(),
+              publicationYear: detectiveKnownPublicationYear(publicationYear),
               language: title.language,
               format: prhFormat(title.format?.description ?? title.format?.code),
               isbn13: isbn.length === 13 ? isbn : undefined,
@@ -1242,9 +1241,7 @@ async function detectivePrhCatalog(
         genres: [] as string[],
         publisher: title.publisher ?? imprint,
         publicationDate: title.onsale,
-        publicationYear: Number.isFinite(publicationYear) && publicationYear > 0
-          ? publicationYear
-          : new Date().getFullYear(),
+        publicationYear: detectiveKnownPublicationYear(publicationYear),
         language: title.language,
         format: prhFormat(title.format?.description ?? title.format?.code),
         isbn10: isbn.length === 10 ? isbn : undefined,
@@ -1321,7 +1318,7 @@ async function detectivePrhAuthorCatalog(authorName: string) {
         genres: [] as string[],
         publisher: title.publisher ?? imprint,
         publicationDate: title.onsale,
-        publicationYear: Number.isFinite(publicationYear) && publicationYear > 0 ? publicationYear : new Date().getFullYear(),
+        publicationYear: detectiveKnownPublicationYear(publicationYear),
         language: title.language,
         format: prhFormat(title.format?.description ?? title.format?.code),
         isbn10: isbn.length === 10 ? isbn : undefined,
