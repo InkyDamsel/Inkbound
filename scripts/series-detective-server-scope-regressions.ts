@@ -31,11 +31,31 @@ const pendingFetch: typeof fetch = (_input, init) => new Promise((_resolve, reje
 const requestTimeout = createDetectiveServerScope('google-books', {
   deadlineMs: 1000, requestTimeoutMs: 20, maxRequests: 2, fetchImpl: pendingFetch,
 });
-await assert.rejects(requestTimeout.fetch('https://fixture.invalid/slow'), { code: 'request-timeout' });
+const concurrentTimeouts = await Promise.allSettled([
+  requestTimeout.fetch('https://fixture.invalid/slow-one'),
+  requestTimeout.fetch('https://fixture.invalid/slow-two'),
+]);
+assert.equal(concurrentTimeouts.filter((result) => result.status === 'rejected').length, 2);
+for (const result of concurrentTimeouts) {
+  if (result.status === 'rejected') assert.equal(result.reason?.code, 'request-timeout');
+}
 assert.equal(requestTimeout.stopReason, 'request-timeout');
-assert.equal(requestTimeout.requestCount, 1);
+assert.equal(requestTimeout.requestCount, 2);
 await assert.rejects(requestTimeout.fetch('https://fixture.invalid/after-timeout'), { code: 'request-timeout' });
 requestTimeout.dispose();
+
+const bodyFetch: typeof fetch = async (_input, init) => new Response(new ReadableStream({
+  start(controller) {
+    init?.signal?.addEventListener('abort', () => controller.error(new DOMException('Body aborted', 'AbortError')), { once: true });
+  },
+}));
+const bodyDeadline = createDetectiveServerScope('google-books', {
+  deadlineMs: 25, requestTimeoutMs: 500, maxRequests: 1, fetchImpl: bodyFetch,
+});
+const pendingBody = await bodyDeadline.fetch('https://fixture.invalid/body');
+await assert.rejects(pendingBody.text());
+assert.equal(bodyDeadline.stopReason, 'deadline-exceeded');
+bodyDeadline.dispose();
 
 const deadline = createDetectiveServerScope('penguin-random-house', {
   deadlineMs: 25, requestTimeoutMs: 500, maxRequests: 2, fetchImpl: pendingFetch,
