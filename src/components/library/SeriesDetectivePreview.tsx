@@ -68,7 +68,7 @@ export const SeriesDetectivePreview: React.FC<Props> = ({ seriesName, author, bo
   // "missing" immediately, with no new network call.
   const roster = useMemo(() => {
     if (!result) return null;
-    const live = classifySeriesCandidates(result.seriesName, result.candidates, books);
+    const live = classifySeriesCandidates(result.seriesName, result.candidates, books, overrides ?? {});
     const scoped = new Set(seriesBookIds);
     const seriesBooks = books.filter((book) => scoped.has(book.id));
     return buildSeriesRoster(live, seriesBooks, (book) => resolveEffectiveSeriesMetadata(book, overrides ?? {}));
