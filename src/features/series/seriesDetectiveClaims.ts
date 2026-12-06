@@ -38,10 +38,11 @@ export interface DetectiveWriteEvidence {
   verification?: 'verified' | 'review';
   membershipClaims?: DetectiveMembershipClaim[];
   evidenceDisputed?: boolean;
+  ownershipReview?: string;
 }
 
 export const canPersistDetectiveMembership = (candidate: DetectiveWriteEvidence): boolean => {
-  if (candidate?.verification !== 'verified' || typeof candidate.seriesName !== 'string' || !candidate.seriesName.trim()) return false;
+  if (candidate?.verification !== 'verified' || candidate.ownershipReview || typeof candidate.seriesName !== 'string' || !candidate.seriesName.trim()) return false;
   const evidence = assessDetectiveClaims(candidate.seriesName, candidate.membershipClaims, candidate.evidenceDisputed);
   return evidence.membershipVerified && !evidence.positionConflict;
 };
