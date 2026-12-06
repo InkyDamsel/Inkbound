@@ -1500,3 +1500,6 @@ assert.equal(canPersistDetectiveMembership({ ...dualRoster[0], membershipClaims:
 assert.equal(selectDetectiveBookMembership([dualHardcover, dualOther], { ...pipelineOwned,
   work: { ...pipelineOwned.work, title: 'Second Novel' } }), null);
 console.log('Detective series-scoped co-membership and position evidence regressions passed.');
+
+const sameExternalSeries = [...dualClaims, ...membershipClaim('hardcover', pipelineSibling.edition.externalEditionId, 'Different Label', 2, 'fixture-series')];
+assert.equal(assessDetectiveClaims('Fixture Saga', sameExternalSeries).membershipVerified, false);
