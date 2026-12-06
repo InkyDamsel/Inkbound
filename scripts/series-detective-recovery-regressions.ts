@@ -1423,3 +1423,41 @@ assert.equal(unicodeRoster.missing[0].work.title, '月の物語');
 assert.equal(unicodeRoster.missing[0].verification, 'review');
 
 void verifyDetectiveRequestBudget().then(() => console.log('Inkbound Series Detective recovery regressions passed.')).catch((error) => { console.error(error); process.exitCode = 1; });
+
+
+// Preserve provider identity across merges even if the reader saved a different
+// provider key and an alternate display title. Do not invent title equivalence.
+const identityLeft = pipelineRecord('hardcover', 'Second Novel', 'A. Reader', 'Fixture Saga', 2);
+const identityRight = pipelineRecord('open-library', 'Second Novel', 'A. Reader', 'Fixture Saga', 2);
+const identityMerged = mergeDetectiveCandidates([identityLeft, identityRight])[0];
+assert.deepEqual(identityMerged.work.observedWorkKeys, [identityLeft.work.key, identityRight.work.key]);
+const identityCandidate = { ...pipelineVerified.missing[0], work: identityMerged.work, edition: identityMerged.edition };
+const alternateSaved: UserBookRecord = { ...pipelineOwned, id: 'alternate-saved',
+  work: { ...pipelineOwned.work, title: 'Regional Title', externalWorkId: identityRight.work.key, seriesOrder: 2 },
+  editions: [{ ...pipelineOwned.editions[0], isbn: undefined, isbn10: undefined, isbn13: undefined }] };
+assert.equal(findLibraryBookForCandidate(identityCandidate, [alternateSaved])?.id, alternateSaved.id);
+const reverseIdentity = mergeDetectiveCandidates([identityRight, identityLeft])[0];
+assert.equal(findLibraryBookForCandidate({ ...identityCandidate, work: reverseIdentity.work }, [alternateSaved])?.id, alternateSaved.id);
+const { resolveDetectiveOwnership } = await import('../src/features/series/seriesDetectiveDiscovery');
+assert.deepEqual(resolveDetectiveOwnership(identityCandidate, [{ ...alternateSaved, work: { ...alternateSaved.work, author: 'B. Writer' } }]),
+  { status: 'review', reason: 'conflicting-identifiers' });
+assert.deepEqual(resolveDetectiveOwnership(identityCandidate, [alternateSaved, { ...alternateSaved, id: 'another-copy' }]),
+  { status: 'review', reason: 'multiple-library-matches' });
+const possibleAlternate = { ...alternateSaved, work: { ...alternateSaved.work, externalWorkId: undefined } };
+assert.deepEqual(resolveDetectiveOwnership(identityCandidate, [possibleAlternate]),
+  { status: 'review', reason: 'possible-alternate-title' });
+assert.equal(findLibraryBookForCandidate(identityCandidate, [possibleAlternate]), null);
+const ownershipReviewResult = classifySeriesCandidates('Fixture Saga', [identityCandidate], [possibleAlternate]);
+assert.equal(ownershipReviewResult.owned.length, 0);
+assert.equal(ownershipReviewResult.missing[0].verification, 'review');
+assert.equal(ownershipReviewResult.missing[0].ownershipReview, 'possible-alternate-title');
+assert.equal(canPersistDetectiveMembership(ownershipReviewResult.missing[0]), false);
+assert.equal(canPersistDetectiveMembership({ ...ownershipReviewResult.missing[0], verification: 'verified' }), false);
+assert.equal(summarizeSeriesRoster(buildSeriesRoster(ownershipReviewResult, [possibleAlternate], () => ({ name: 'Fixture Saga', position: 2 }))).missing, 0);
+assert.equal(classifySeriesCandidates('Fixture Saga', ownershipReviewResult.candidates, []).missing[0].verification, 'verified');
+assert.deepEqual(resolveDetectiveOwnership(identityCandidate, [{ ...possibleAlternate, work: { ...possibleAlternate.work, seriesName: 'Different Saga' } }]), { status: 'unmatched' });
+const manualIdentityOverride = { manual: { id: 'manual', name: 'Fixture Saga', author: 'A. Reader',
+  books: [{ bookId: possibleAlternate.id, position: 2 }], createdAt: '2025-01-01', updatedAt: '2025-01-01' } };
+assert.deepEqual(resolveDetectiveOwnership(identityCandidate, [{ ...possibleAlternate, work: { ...possibleAlternate.work, seriesName: 'Different Saga' } }], manualIdentityOverride),
+  { status: 'review', reason: 'possible-alternate-title' });
+console.log('Detective observed work identity and conservative ownership reconciliation regressions passed.');
