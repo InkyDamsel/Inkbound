@@ -17,7 +17,6 @@ import {
   detectiveSeriesNamesCompatible,
   inferDetectiveSeriesFromDescription,
   inferDetectiveSeriesFromTitle,
-  inferKnownDetectiveSeriesFromText,
   normalizeDetectiveText,
   plausibleDetectiveSeriesSubtitle,
 } from './seriesDetectiveEvidence';
@@ -31,9 +30,8 @@ import {
   searchDetectiveOpenLibraryBook,
   searchDetectiveOpenLibraryContext,
   searchDetectiveOpenLibrarySeries,
-  type DetectiveOpenLibraryCandidate,
-  type DetectiveOpenLibraryContextCandidate,
 } from './seriesDetectiveOpenLibraryApi';
+import { openLibraryContextCandidates } from './seriesDetectiveOpenLibraryCandidates';
 import {
   type DetectiveMergeCandidate,
 } from './seriesDetectiveMerge';
@@ -75,26 +73,6 @@ const prhContextCandidates = (
     }];
   }),
 );
-
-const openLibrarySeriesHasBibliographicContext = (
-  candidate: DetectiveOpenLibraryCandidate | DetectiveOpenLibraryContextCandidate,
-): boolean => {
-  const seriesName = candidate.seriesName?.trim();
-  if (!seriesName) return false;
-
-  return [
-    candidate.work.title,
-    candidate.work.subtitle,
-    candidate.edition.title,
-    candidate.edition.subtitle,
-  ]
-    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-    .some((value) => {
-      const inferred = inferKnownDetectiveSeriesFromText(value, seriesName)
-        ?? inferDetectiveSeriesFromTitle(value);
-      return Boolean(inferred && detectiveSeriesNamesCompatible(inferred.name, seriesName));
-    });
-};
 
 export interface SeriesDetectiveMatch {
   name: string;
@@ -287,31 +265,8 @@ export async function detectSeriesForBook(
     });
   });
 
-  openLibraryCandidates.forEach((candidate) => {
-    providerCandidates.push({
-      work: candidate.work,
-      edition: candidate.edition,
-      seriesName: candidate.seriesName,
-      position: candidate.position,
-      provider: 'open-library',
-      seriesProvider: 'open-library',
-      membershipClaims: membershipClaim('open-library', candidate.edition.externalEditionId, candidate.seriesName, candidate.position),
-      seriesStructured: candidate.seriesStructured === true,
-    });
-  });
-
-  openLibraryContext.forEach((candidate) => {
-    providerCandidates.push({
-      work: candidate.work,
-      edition: candidate.edition,
-      seriesName: candidate.seriesName,
-      position: candidate.position,
-      provider: 'open-library',
-      seriesProvider: candidate.seriesName ? 'open-library' : undefined,
-      membershipClaims: membershipClaim('open-library', candidate.edition.externalEditionId, candidate.seriesName, candidate.position),
-      seriesStructured: openLibrarySeriesHasBibliographicContext(candidate),
-    });
-  });
+  providerCandidates.push(...openLibraryContextCandidates(openLibraryCandidates));
+  providerCandidates.push(...openLibraryContextCandidates(openLibraryContext));
 
   providerCandidates.push(...hardcoverContextCandidates(
     [...hardcoverExact.groups, ...hardcoverAuthor.groups],
@@ -573,33 +528,8 @@ export async function findMissingSeriesBooks(
       });
     });
 
-    openLibraryCandidates.forEach((candidate: DetectiveOpenLibraryCandidate) => {
-      providerCandidates.push({
-        work: candidate.work,
-        edition: candidate.edition,
-        seriesName: candidate.seriesName,
-        position: candidate.position,
-        provider: 'open-library',
-        seriesProvider: candidate.seriesName ? 'open-library' : undefined,
-        membershipClaims: membershipClaim('open-library', candidate.edition.externalEditionId, candidate.seriesName, candidate.position),
-        // Search hits are not structured series evidence unless the provider
-        // supplied actual membership, rather than a query-text association.
-        seriesStructured: candidate.seriesStructured === true,
-      });
-    });
-
-    openLibraryCrossAuthorContext.forEach((candidate) => {
-      providerCandidates.push({
-        work: candidate.work,
-        edition: candidate.edition,
-        seriesName: candidate.seriesName,
-        position: candidate.position,
-        provider: 'open-library',
-        seriesProvider: candidate.seriesName ? 'open-library' : undefined,
-        membershipClaims: membershipClaim('open-library', candidate.edition.externalEditionId, candidate.seriesName, candidate.position),
-        seriesStructured: candidate.seriesStructured === true,
-      });
-    });
+    providerCandidates.push(...openLibraryContextCandidates(openLibraryCandidates));
+    providerCandidates.push(...openLibraryContextCandidates(openLibraryCrossAuthorContext));
 
     providerCandidates.push(...hardcoverContextCandidates(
       [

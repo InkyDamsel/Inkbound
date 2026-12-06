@@ -55,7 +55,7 @@ export interface DetectiveOpenLibraryCandidate {
   seriesName?: string;
   position: number | null;
   recordId: string;
-  /** Parsed from explicit Open Library series fields or Series: subject tags, never inferred from title. */
+  /** An explicit numbered assertion from an edition/work series field, never a plain label or subject tag. */
   seriesStructured: boolean;
 }
 
@@ -131,48 +131,73 @@ const safeSeriesValues = (input: unknown): string[] => {
   });
 };
 
-const chooseSeriesValues = (
-  editionSeries?: string[],
-  workSeries?: string[],
-  subjectSeries?: string[],
-): string[] | undefined => {
-  const editionValues = safeSeriesValues(editionSeries);
-  if (editionValues.length > 0) return editionValues;
-  const workValues = safeSeriesValues(workSeries);
-  if (workValues.length > 0) return workValues;
-  const subjectValues = safeSeriesValues(subjectSeries);
-  return subjectValues.length > 0 ? subjectValues : undefined;
+const OPEN_LIBRARY_POSITION_WORDS = [
+  'one','two','three','four','five','six','seven','eight','nine','ten',
+  'eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty',
+  'first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth',
+  'eleventh','twelfth','thirteenth','fourteenth','fifteenth','sixteenth','seventeenth','eighteenth','nineteenth','twentieth',
+].join('|');
+const OPEN_LIBRARY_ORDINAL_ONLY = new RegExp(
+  `^\\(?\\s*(?:#\\s*|book\\s*#?\\s*|vol(?:ume)?\\.?\\s*#?\\s*|part\\s*#?\\s*)(\\d+(?:\\.\\d+)?|${OPEN_LIBRARY_POSITION_WORDS})\\s*\\)?$`, 'i',
+);
+const OPEN_LIBRARY_POSITION_MARKER_ONLY = /^(?:#|books?\s*#?|vol(?:ume)?s?\.?\s*#?|parts?\s*#?)$/i;
+
+interface OpenLibrarySeriesEvidence {
+  name: string;
+  position: number | null;
+  explicitNumbered: boolean;
+}
+
+const parseOpenLibrarySeriesValue = (raw: string): OpenLibrarySeriesEvidence | null => {
+  const primary = raw.split(';').map((value) => value.trim()).find(Boolean) ?? raw;
+  if (!primary || OPEN_LIBRARY_ORDINAL_ONLY.test(primary)) return null;
+  const numbered = (rawName: string, token: string): OpenLibrarySeriesEvidence | null => {
+    const name = rawName.replace(/[,:;\-]+$/g, '').trim();
+    if (!name || OPEN_LIBRARY_ORDINAL_ONLY.test(name) || OPEN_LIBRARY_POSITION_MARKER_ONLY.test(name)) return null;
+    const position = parseDetectivePositionToken(token);
+    return { name, position, explicitNumbered: position !== null };
+  };
+  // Open Library editions may express an ordinal as "Grant County (#1)".
+  // Normalize only an explicit parenthesized position, retaining the series name.
+  const parenthesized = primary.match(/^(.+?)\s*\(\s*#\s*(\d+(?:\.\d+)?)\s*\)\s*$/i);
+  if (parenthesized) return numbered(parenthesized[1], parenthesized[2]);
+  const match = primary.match(new RegExp(
+    `^(.*?)(?:\\s*,?\\s*)(?:#\\s*|\\bbook\\s*#?\\s*|\\bvol(?:ume)?\\.?\\s*#?\\s*|\\bpart\\s*#?\\s*|,\\s*)(\\d+(?:\\.\\d+)?|${OPEN_LIBRARY_POSITION_WORDS})\\s*$`,
+    'i',
+  ));
+  return match ? numbered(match[1], match[2]) : { name: primary, position: null, explicitNumbered: false };
 };
 
 export const parseDetectiveOpenLibrarySeries = (
   values?: string[],
 ): { name: string; position: number | null } | null => {
   const raw = safeSeriesValues(values)[0];
-  if (!raw) return null;
-  const primary = raw.split(';').map((value) => value.trim()).find(Boolean) ?? raw;
-  // Open Library editions may express an ordinal as "Grant County (#1)".
-  // Normalize only an explicit parenthesized position, retaining the series name.
-  const parenthesized = primary.match(/^(.+?)\s*\(\s*#\s*(\d+(?:\.\d+)?)\s*\)\s*$/i);
-  if (parenthesized) return {
-    name: parenthesized[1].trim(),
-    position: parseDetectivePositionToken(parenthesized[2]),
-  };
-  const positionWords = [
-    'one','two','three','four','five','six','seven','eight','nine','ten',
-    'eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen','twenty',
-    'first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth',
-    'eleventh','twelfth','thirteenth','fourteenth','fifteenth','sixteenth','seventeenth','eighteenth','nineteenth','twentieth',
-  ].join('|');
-  const match = primary.match(new RegExp(
-    `^(.*?)(?:\\s*,?\\s*)(?:#\\s*|book\\s*#?\\s*|vol(?:ume)?\\.?\\s*#?\\s*|part\\s*#?\\s*|,\\s*)(\\d+(?:\\.\\d+)?|${positionWords})\\s*$`,
-    'i',
-  ));
-  if (!match) return { name: primary, position: null };
-  return {
-    name: match[1].replace(/[,:;\-]+$/g, '').trim() || primary,
-    position: parseDetectivePositionToken(match[2]),
-  };
+  const parsed = raw ? parseOpenLibrarySeriesValue(raw) : null;
+  return parsed ? { name: parsed.name, position: parsed.position } : null;
 };
+
+const collectOpenLibrarySeriesEvidence = (work: OpenLibraryWork, edition: OpenLibraryEdition): OpenLibrarySeriesEvidence[] => [
+  { values: safeSeriesValues(edition.series), catalogField: true },
+  { values: safeSeriesValues(work.series), catalogField: true },
+  { values: safeSeriesValues(seriesSubjects(work.subject)), catalogField: false },
+].flatMap(({ values, catalogField }) => values.flatMap((value) =>
+  value.split(';').map((part) => part.trim()).filter(Boolean).flatMap((part) => {
+    const parsed = parseOpenLibrarySeriesValue(part);
+    // Plain fields may contain imprints, and subject tags are classifications.
+    // Retain their labels for review without making them provider assertions.
+    return parsed ? [{ ...parsed, explicitNumbered: catalogField && parsed.explicitNumbered }] : [];
+  })));
+
+const selectOpenLibrarySeriesEvidence = (evidence: readonly OpenLibrarySeriesEvidence[], wantedSeriesName?: string) => {
+  const relevant = wantedSeriesName
+    ? evidence.filter((value) => detectiveSeriesNamesCompatible(value.name, wantedSeriesName))
+    : evidence;
+  return relevant.find((value) => value.explicitNumbered) ?? relevant[0];
+};
+
+const openLibraryMemberships = (evidence: readonly OpenLibrarySeriesEvidence[]): NonNullable<SeriesDetectiveEdition['seriesMemberships']> =>
+  evidence.flatMap((value) => value.explicitNumbered && value.position !== null
+    ? [{ name: value.name, position: value.position, provider: 'open-library' as const }] : []);
 
 export const mapDetectiveOpenLibraryCandidate = (
   work: OpenLibraryWork,
@@ -186,17 +211,8 @@ export const mapDetectiveOpenLibraryCandidate = (
   // Editions may list a different series first (or a related-world series).
   // Evaluate every explicit membership before rejecting the requested one.
   // Do not merge the memberships: the requested series determines the roster.
-  const seriesValues = [
-    ...safeSeriesValues(edition.series),
-    ...safeSeriesValues(work.series),
-    ...safeSeriesValues(seriesSubjects(work.subject)),
-  ].flatMap((value) => value.split(';').map((part) => part.trim()).filter(Boolean));
-  const memberships = seriesValues
-    .map((value) => parseDetectiveOpenLibrarySeries([value]))
-    .filter((value): value is NonNullable<typeof value> => value !== null);
-  const metadata = wantedSeriesName
-    ? memberships.find((value) => detectiveSeriesNamesCompatible(value.name, wantedSeriesName))
-    : memberships[0];
+  const evidence = collectOpenLibrarySeriesEvidence(work, edition);
+  const metadata = selectOpenLibrarySeriesEvidence(evidence, wantedSeriesName);
   if (wantedSeriesName && !metadata) return null;
 
   const authors = work.author_name?.length ? work.author_name : ['Unknown author'];
@@ -231,6 +247,7 @@ export const mapDetectiveOpenLibraryCandidate = (
     coverUrl: coverUrl(work, edition),
     binding: edition.physical_format,
     specialFeatures: [],
+    seriesMemberships: openLibraryMemberships(evidence),
   };
 
   const mappedWork: SeriesDetectiveWorkGroup = {
@@ -248,7 +265,7 @@ export const mapDetectiveOpenLibraryCandidate = (
     seriesName: metadata?.name,
     position: metadata?.position ?? null,
     recordId: mappedEdition.externalEditionId,
-    seriesStructured: Boolean(metadata),
+    seriesStructured: metadata?.explicitNumbered === true,
   };
 };
 
@@ -378,50 +395,14 @@ export async function searchDetectiveOpenLibraryContext(
       ) return [];
 
       const docs = work.editions?.docs?.length ? work.editions.docs : [{}];
-      const preferred = docs.find((edition) => parseDetectiveOpenLibrarySeries(chooseSeriesValues(edition.series, work.series, seriesSubjects(work.subject))))
-        ?? docs[0];
-      const title = (preferred.title ?? work.title)?.trim();
-      if (!title) return [];
-
-      const metadata = parseDetectiveOpenLibrarySeries(chooseSeriesValues(preferred.series, work.series, seriesSubjects(work.subject)));
-      const isbn13 = preferred.isbn_13?.[0]
-        ?? preferred.isbn?.find((value) => compactIsbn(value).length === 13);
-      const isbn10 = preferred.isbn_10?.[0]
-        ?? preferred.isbn?.find((value) => compactIsbn(value).length === 10);
-      const edition: SeriesDetectiveEdition = {
-        source: 'open-library',
-        externalEditionId: preferred.key ?? `${work.key ?? normalizeDetectiveText(title)}:context`,
-        title,
-        subtitle: preferred.subtitle ?? work.subtitle,
-        authors,
-        genres: (work.subject ?? []).slice(0, 12),
-        publisher: first(preferred.publisher ?? work.publisher),
-        publicationDate: preferred.publish_date,
-        publicationYear: year(preferred.publish_date, preferred.publish_year ?? work.first_publish_year),
-        language: preferred.language?.[0] ?? work.language?.[0],
-        format: formatFor(preferred),
-        isbn10,
-        isbn13,
-        pageCount: preferred.number_of_pages ?? preferred.number_of_pages_median,
-        coverUrl: coverUrl(work, preferred),
-        binding: preferred.physical_format,
-        specialFeatures: [],
-      };
-      const mappedWork: SeriesDetectiveWorkGroup = {
-        key: `open-library:${work.key ?? `${normalizeDetectiveText(title)}:${canonicalDetectiveAuthor(authors[0])}`}`,
-        title: work.title ?? title,
-        subtitle: work.subtitle,
-        authors,
-        genres: (work.subject ?? []).slice(0, 12),
-        editions: [edition],
-      };
-      return [{
-        work: mappedWork,
-        edition,
-        seriesName: metadata?.name,
-        seriesStructured: Boolean(metadata),
-        position: metadata?.position ?? null,
-      }];
+      // Keep each returned edition's assertions attached to its own record;
+      // selecting one preferred edition can hide conflicting catalog positions.
+      // Seed detection passes a book title as this query, so it is never used
+      // as a requested-series filter or as membership evidence.
+      return docs.flatMap((edition, index) => {
+        const candidate = mapDetectiveOpenLibraryCandidate(work, edition, index);
+        return candidate ? [candidate] : [];
+      });
     });
   } catch (error) {
     if (signal?.aborted) throw error;

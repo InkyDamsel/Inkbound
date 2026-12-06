@@ -14,6 +14,7 @@ const detectiveFiles = [
   'src/features/series/seriesDetectiveDiscovery.ts',
   'src/features/series/seriesDetectiveRequestScope.ts',
   'src/features/series/seriesDetectiveOpenLibraryApi.ts',
+  'src/features/series/seriesDetectiveOpenLibraryCandidates.ts',
   'src/features/series/seriesDetectiveCatalogTypes.ts',
   'src/features/series/seriesDetectiveToLibrary.ts',
   'src/components/library/SeriesLibraryPanel.tsx',

@@ -1,0 +1,217 @@
+import assert from 'node:assert/strict';
+import type { UserBookRecord } from '../src/types';
+import type { DetectiveMergeCandidate } from '../src/features/series/seriesDetectiveMerge';
+import {
+  assessDetectiveClaims, canPersistDetectiveMembership, membershipClaim,
+  selectDetectiveBookMembership, verifiedDetectiveWritePosition,
+  type DetectiveMembershipClaim,
+} from '../src/features/series/seriesDetectiveClaims';
+import { assembleDetectiveCandidates } from '../src/features/series/seriesDetectiveDiscovery';
+
+const requestedSeries = 'Fixture Saga';
+const fixtureAuthor = 'A. Reader';
+const fixtureRecord = (
+  provider: DetectiveMergeCandidate['provider'],
+  options: {
+    title?: string; subtitle?: string; workId?: string; editionId?: string;
+    seriesName?: string; position?: number | null; seriesId?: string;
+    isbn13?: string; claims?: DetectiveMembershipClaim[]; structured?: boolean;
+  } = {},
+): DetectiveMergeCandidate => {
+  const { title = 'Second Novel', subtitle, workId = 'second', position = 2,
+    seriesName = requestedSeries, seriesId = provider + '-series' } = options;
+  const edition = {
+    source: provider, externalEditionId: options.editionId ?? provider + ':' + workId + '-edition',
+    title, subtitle, authors: [fixtureAuthor], genres: [], publicationYear: 0,
+    format: 'hardcover' as const, specialFeatures: [], isbn13: options.isbn13,
+  };
+  return {
+    work: { key: provider + ':' + workId, title, subtitle, authors: [fixtureAuthor], genres: [], editions: [edition] },
+    edition, provider, seriesName, position, seriesStructured: options.structured ?? true,
+    membershipClaims: options.claims ?? membershipClaim(provider, edition.externalEditionId, seriesName, position, seriesId),
+  };
+};
+
+const ownedAnchor: UserBookRecord = {
+  id: 'owned-anchor',
+  work: { id: 'owned-work', title: 'Anchor Novel', author: fixtureAuthor, summary: '',
+    genres: [], publicationYear: 0, seriesName: requestedSeries, seriesOrder: 1 },
+  activeEditionId: 'owned-edition', editions: [{ id: 'owned-edition', format: 'ebook', coverGradient: '' }],
+  status: 'tbr', ownership: 'owned', progressPages: 0, progressMinutes: 0, progressPercentage: 0,
+  privateTags: [], priority: 'medium', moods: [], collections: [], dateAdded: '2026-01-01',
+};
+const hardcover = fixtureRecord('hardcover');
+const prh = fixtureRecord('penguin-random-house');
+const targetRecords = [hardcover, prh];
+const targetClaims = targetRecords.flatMap((record) => record.membershipClaims ?? []);
+
+const permutations = <T>(values: readonly T[]): T[][] => values.length <= 1 ? [[...values]]
+  : values.flatMap((value, index) => permutations(values.filter((_, other) => other !== index))
+    .map((rest) => [value, ...rest]));
+const claimSignatures = (claims: readonly DetectiveMembershipClaim[] = []): string[] =>
+  claims.map((claim) => JSON.stringify(Object.fromEntries(Object.entries(claim)
+    .sort(([left], [right]) => left.localeCompare(right))))).sort();
+
+const expectVerified = (records: DetectiveMergeCandidate[], expectedClaims = records.flatMap((record) => record.membershipClaims ?? [])) => {
+  const before = JSON.stringify([records, ownedAnchor]);
+  for (const ordered of permutations(records)) {
+    const candidates = assembleDetectiveCandidates(requestedSeries, fixtureAuthor, ordered, [ownedAnchor]).candidates;
+    assert.equal(candidates.length, 1);
+    const candidate = candidates[0];
+    assert.equal(candidate.work.title, 'Second Novel');
+    assert.equal(candidate.seriesName, requestedSeries);
+    assert.equal(candidate.verification, 'verified');
+    assert.equal(candidate.position, 2);
+    assert.equal(candidate.evidenceDisputed, false);
+    assert.equal(canPersistDetectiveMembership(candidate), true);
+    assert.equal(verifiedDetectiveWritePosition(candidate), 2);
+    assert.deepEqual(claimSignatures(candidate.membershipClaims), claimSignatures(expectedClaims));
+  }
+  assert.equal(JSON.stringify([records, ownedAnchor]), before, 'Claim assessment must not rewrite provider evidence or reader state.');
+};
+const expectReview = (records: DetectiveMergeCandidate[], identityDispute = false) => {
+  const before = JSON.stringify([records, ownedAnchor]);
+  for (const ordered of permutations(records)) {
+    const candidates = assembleDetectiveCandidates(requestedSeries, fixtureAuthor, ordered, [ownedAnchor]).candidates;
+    assert.equal(candidates.length, 1);
+    const candidate = candidates[0];
+    assert.equal(candidate.verification, 'review');
+    assert.equal(candidate.position, null);
+    assert.equal(canPersistDetectiveMembership(candidate), false);
+    assert.equal(verifiedDetectiveWritePosition(candidate), undefined);
+    assert.deepEqual(claimSignatures(candidate.membershipClaims),
+      claimSignatures(records.flatMap((record) => record.membershipClaims ?? [])));
+    if (identityDispute) assert.equal(candidate.evidenceDisputed, true);
+  }
+  assert.equal(JSON.stringify([records, ownedAnchor]), before);
+};
+
+// Positive membership in another series is not a denial of the requested
+// membership. This holds across providers, across records, and on one record.
+expectVerified(targetRecords);
+for (const other of [
+  fixtureRecord('google-books', { seriesName: 'Other Saga', position: 9 }),
+  fixtureRecord('hardcover', { seriesName: 'Other Saga', position: 9, seriesId: 'other-series' }),
+  fixtureRecord('hardcover', { seriesName: 'Other Saga', position: 9, seriesId: 'other-series', editionId: 'another-hardcover-edition' }),
+]) {
+  const claims = [...targetClaims, ...other.membershipClaims!];
+  assert.equal(assessDetectiveClaims(requestedSeries, claims).membershipVerified, true);
+  assert.equal(assessDetectiveClaims(requestedSeries, claims).positionConflict, false);
+  assert.equal(assessDetectiveClaims(requestedSeries, claims).position, 2);
+  expectVerified([...targetRecords, other]);
+}
+const dualMembership = { ...hardcover, membershipClaims: [...hardcover.membershipClaims!,
+  ...membershipClaim('hardcover', hardcover.edition.externalEditionId, 'Other Saga', 9, 'other-series')] };
+expectVerified([dualMembership, prh]);
+
+// A provider's unrelated membership cannot stand in for missing requested
+// evidence; repeated records from one provider still count as one provider.
+const oneTarget = [...hardcover.membershipClaims!, ...membershipClaim('google-books', 'other-record', 'Other Saga', 9, 'other-series')];
+assert.equal(assessDetectiveClaims(requestedSeries, oneTarget).membershipVerified, false);
+assert.equal(assessDetectiveClaims(requestedSeries, oneTarget).conflicting, false);
+assert.equal(assessDetectiveClaims(requestedSeries, [...hardcover.membershipClaims!, ...hardcover.membershipClaims!]).membershipVerified, false);
+expectVerified([...targetRecords, fixtureRecord('hardcover', { editionId: 'duplicate-work-record' })]);
+
+// Weak labels without claims and unrelated subtitle hints neither verify nor
+// veto stronger membership assertions. No extra claim is manufactured.
+const weakOther = fixtureRecord('open-library', { seriesName: 'Other Saga', position: 19, structured: false, claims: [] });
+expectVerified([...targetRecords, weakOther], targetClaims);
+expectVerified([fixtureRecord('hardcover', { subtitle: 'Other Saga #9' }), prh]);
+expectReview([hardcover, fixtureRecord('open-library', { structured: false, claims: [] })]);
+
+// Provider namespaces apply to series IDs and work IDs. Equal bare IDs in
+// another provider are not evidence of either contradiction or work identity.
+const namespacedTarget = fixtureRecord('hardcover', { workId: '101', seriesId: '101' });
+const namespacedOther = fixtureRecord('google-books', { workId: '101', seriesId: '101', seriesName: 'Other Saga', position: 9 });
+expectVerified([namespacedTarget, prh, namespacedOther]);
+const unrelatedNamespacedWork = fixtureRecord('google-books', {
+  workId: '101', seriesId: '101', title: 'Different Novel', seriesName: 'Other Saga', position: 9,
+});
+expectVerified([namespacedTarget, prh, unrelatedNamespacedWork], [...namespacedTarget.membershipClaims!, ...prh.membershipClaims!]);
+
+// Incompatible names on the same provider-scoped series ID remain an actual
+// identity conflict, even across records or with whitespace around an ID.
+for (const editionId of [hardcover.edition.externalEditionId, 'different-hardcover-record']) {
+  const conflictingLabel = fixtureRecord('hardcover', {
+    editionId, seriesName: 'Different Label', seriesId: 'hardcover-series', position: 9,
+  });
+  const claims = [...targetClaims, ...conflictingLabel.membershipClaims!];
+  assert.equal(assessDetectiveClaims(requestedSeries, claims).conflicting, true);
+  assert.equal(assessDetectiveClaims(requestedSeries, claims).membershipVerified, false);
+  expectReview([...targetRecords, conflictingLabel]);
+}
+const paddedIdentityConflict = { ...membershipClaim('hardcover', 'padded-record', 'Different Label', 9, 'hardcover-series')[0], externalSeriesId: ' hardcover-series ' };
+assert.equal(assessDetectiveClaims(requestedSeries, [...targetClaims, paddedIdentityConflict]).conflicting, true);
+
+// Distinct IDs carrying the same provider label remain unresolved, and real
+// requested-series position disagreements still forbid a canonical write.
+const distinctSeriesId = fixtureRecord('hardcover', { editionId: 'different-series-record', seriesId: 'another-hardcover-series' });
+assert.equal(assessDetectiveClaims(requestedSeries, [...targetClaims, ...distinctSeriesId.membershipClaims!]).conflicting, true);
+expectReview([...targetRecords, distinctSeriesId]);
+const wrongPosition = fixtureRecord('google-books', { position: 3 });
+assert.equal(assessDetectiveClaims(requestedSeries, [...targetClaims, ...wrongPosition.membershipClaims!]).positionConflict, true);
+expectReview([...targetRecords, wrongPosition]);
+assert.equal(assessDetectiveClaims(requestedSeries, targetClaims, true).membershipVerified, false);
+assert.equal(assessDetectiveClaims(requestedSeries, [...targetClaims, null] as unknown as DetectiveMembershipClaim[]).conflicting, true);
+assert.equal(assessDetectiveClaims(requestedSeries, null as unknown as DetectiveMembershipClaim[]).conflicting, true);
+for (const invalidId of [101, null, { id: 'hardcover-series' }]) {
+  const malformedClaim = { ...targetClaims[0], externalSeriesId: invalidId } as unknown as DetectiveMembershipClaim;
+  const confidence = assessDetectiveClaims(requestedSeries, [malformedClaim, targetClaims[1]]);
+  assert.equal(confidence.conflicting, true, 'A supplied malformed identity must not silently become an absent identity.');
+  assert.equal(confidence.membershipVerified, false);
+}
+for (const validId of ['hardcover-series', undefined]) {
+  const confidence = assessDetectiveClaims(requestedSeries, [{ ...targetClaims[0], externalSeriesId: validId }, targetClaims[1]]);
+  assert.equal(confidence.conflicting, false);
+  assert.equal(confidence.membershipVerified, true);
+  assert.equal(confidence.position, 2);
+}
+
+// Removing a series-label veto must not clear a real work-identity dispute.
+// In some permutations the requested group keeps the PRH key as its primary
+// key; the conflicting Hardcover key then exists only in observedWorkKeys.
+const differentTitleSameWork = fixtureRecord('hardcover', {
+  title: 'Different Novel', seriesName: 'Other Saga', seriesId: 'other-series', editionId: 'other-title-edition',
+});
+expectReview([...targetRecords, differentTitleSameWork], true);
+const sharedIsbn = '9780306406157';
+expectReview([
+  fixtureRecord('hardcover', { isbn13: sharedIsbn }),
+  fixtureRecord('penguin-random-house', { isbn13: sharedIsbn }),
+  fixtureRecord('google-books', { title: 'Different Novel', seriesName: 'Other Saga', isbn13: sharedIsbn }),
+], true);
+
+// Unscoped seed selection cannot choose a preferred real membership on the
+// reader's behalf. An unrelated weak label contributes no such ambiguity.
+const seedBook = { ...ownedAnchor, work: { ...ownedAnchor.work, title: 'Second Novel', seriesName: undefined, seriesOrder: undefined } };
+for (const ordered of permutations([...targetRecords, weakOther])) {
+  const seed = selectDetectiveBookMembership(ordered, seedBook);
+  assert.equal(seed?.name, requestedSeries);
+  assert.equal(seed?.position, 2);
+  assert.ok(seed?.writeCandidate);
+  assert.equal(canPersistDetectiveMembership(seed.writeCandidate), true);
+  assert.deepEqual(claimSignatures(seed.writeCandidate.membershipClaims), claimSignatures(targetClaims));
+}
+const realOtherMembership = fixtureRecord('google-books', { seriesName: 'Other Saga', position: 9 });
+for (const ordered of permutations([...targetRecords, realOtherMembership])) {
+  assert.equal(selectDetectiveBookMembership(ordered, seedBook), null);
+}
+
+// Independent catalog corroboration still cannot transplant its order into a
+// custom reader collection. The saved label and position remain unchanged.
+const customLabel = 'My Combined Reading Order';
+const customOwned = { ...ownedAnchor, work: { ...ownedAnchor.work, seriesName: customLabel, seriesOrder: 7 } };
+const customBefore = JSON.stringify(customOwned);
+const catalogAnchor = fixtureRecord('hardcover', { title: 'Anchor Novel', workId: 'anchor', position: 1 });
+const customCandidate = assembleDetectiveCandidates(customLabel, fixtureAuthor,
+  [catalogAnchor, ...targetRecords], [customOwned]).candidates.find((candidate) => candidate.work.title === 'Second Novel');
+assert.ok(customCandidate);
+assert.equal(customCandidate.seriesName, customLabel);
+assert.equal(customCandidate.verification, 'review');
+assert.equal(customCandidate.position, null);
+assert.equal(canPersistDetectiveMembership(customCandidate), false);
+assert.equal(verifiedDetectiveWritePosition(customCandidate), undefined);
+assert.equal(customCandidate.membershipClaims?.some((claim) => claim.seriesName === customLabel), false);
+assert.equal(JSON.stringify(customOwned), customBefore);
+
+console.log('Detective requested-series claim semantics and identity safeguards regressions passed.');

@@ -4,7 +4,7 @@ import type { SeriesOverrides } from './seriesOverrides';
 import { resolveEffectiveSeriesMetadata } from './seriesLibrary';
 import { canonicalDetectiveAuthor, canonicalDetectiveSeries, detectiveEditionIsbns, detectiveObservedWorkKeys, detectiveIsbnsOverlap, comparableDetectiveTitle, detectiveKnownAuthorsCompatible, detectiveSeriesNamesCompatible, detectiveTitleSeriesHints } from './seriesDetectiveEvidence';
 import { mergeDetectiveCandidates, detectiveCandidatesAreSameWork, type DetectiveMergeCandidate } from './seriesDetectiveMerge';
-import { assessDetectiveClaims, hasExplicitDetectiveCoMembership, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
+import { assessDetectiveClaims, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
 import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, isDetectiveRosterNoise, isDetectiveSeriesTitleCandidate } from './seriesDetectiveBranding';
 
 const safeDetectiveTrim = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
@@ -299,19 +299,26 @@ export function assembleDetectiveCandidates(
       diagnostics.rejectedSeries += 1;
       return;
     }
-    // Collect contradictory claims even if the merge intentionally kept
-    // incompatible series records apart. A work-only hit contributes no claim.
+    // Gather evidence for the same work even when its memberships remain in
+    // separate groups. Another series label alone is not an identity dispute.
     const candidateIdentifiers = detectiveEditionIsbns([candidate.edition, ...candidate.work.editions]);
+    const candidateWorkKeys = detectiveObservedWorkKeys(candidate.work);
+    const sameKnownAuthor = (other: DetectiveMergeCandidate) =>
+      candidate.work.authors.some((author) => other.work.authors.some((name) => detectiveKnownAuthorsCompatible(author, name)));
     const sharedEdition = (other: DetectiveMergeCandidate) =>
-      candidate.work.authors.some((author) => other.work.authors.some((name) => detectiveKnownAuthorsCompatible(author, name)))
+      sameKnownAuthor(other)
       && detectiveIsbnsOverlap(candidateIdentifiers, detectiveEditionIsbns([other.edition, ...other.work.editions]));
+    const sharedWorkIdentity = (other: DetectiveMergeCandidate) =>
+      sameKnownAuthor(other) && detectiveObservedWorkKeys(other.work).some((key) => candidateWorkKeys.includes(key));
     const related = mergedProviderCandidates.filter((other) =>
-      other === candidate || detectiveCandidatesAreSameWork(candidate, other) || sharedEdition(other));
+      other === candidate || detectiveCandidatesAreSameWork(candidate, other) || sharedEdition(other) || sharedWorkIdentity(other));
     const membershipClaims = related.flatMap((other) => other.membershipClaims ?? []);
+    // Group separation must not conceal different titles attached to an
+    // identical edition or observed provider work ID. Keep those conflicts
+    // distinct from harmless membership in another series or reading order.
     const evidenceDisputed = related.some((other) => other.evidenceDisputed
-      || (sharedEdition(other) && comparableDetectiveTitle(other.work.title, seriesName) !== comparableDetectiveTitle(candidate.work.title, seriesName))
-      || Boolean(other.seriesName && !detectiveSeriesNamesCompatible(other.seriesName, resolvedSeriesName)
-        && !hasExplicitDetectiveCoMembership(resolvedSeriesName, other.seriesName, other.membershipClaims)));
+      || ((sharedEdition(other) || sharedWorkIdentity(other))
+        && comparableDetectiveTitle(other.work.title, seriesName) !== comparableDetectiveTitle(candidate.work.title, seriesName)));
     const confidence = assessDetectiveClaims(resolvedSeriesName, membershipClaims, evidenceDisputed);
     const independentlyCorroborated = confidence.membershipVerified;
     const anchoredSeriesIdentity = sharesAnchoredSeriesId(membershipClaims, resolvedSeriesName);
@@ -340,9 +347,9 @@ export function assembleDetectiveCandidates(
     // Provider overlap alone is not proof of series membership: two search
     // providers may repeat the same title/description branding. Require
     // explicit structured series evidence as well as corroboration before
-    // offering bulk addition. Brand-only discoveries remain reviewable.
+    // offering bulk addition. Brand-only discoveries remain reviewable, and
+    // an unrelated title/subtitle label cannot veto those actual assertions.
     const verification = admission === 'verified' && confidence.membershipVerified && !confidence.positionConflict
-      && (!titleHints.length || titleHints.every((hint) => detectiveSeriesNamesCompatible(hint.name, resolvedSeriesName)))
       ? 'verified' : 'review';
     const position = verification === 'verified' && !anchoredAlias ? confidence.position : null;
 

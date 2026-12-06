@@ -1120,6 +1120,7 @@ assert.equal(canPersistDetectiveMembership({ ...verifiedWrite, membershipClaims:
 const conflictingSeries = mergeDetectiveCandidates([membershipOnly, claimFixture('hardcover', 'Different Series', 1)]);
 assert.equal(conflictingSeries.length, 2);
 assert.equal(assessDetectiveClaims('Wellard Asylum', conflictingSeries.flatMap((candidate) => candidate.membershipClaims ?? [])).membershipVerified, false);
+assert.equal(assessDetectiveClaims('Wellard Asylum', conflictingSeries.flatMap((candidate) => candidate.membershipClaims ?? [])).conflicting, false);
 // Scraped or title-inferred hints do not create raw API membership assertions.
 const scrapedHint = { ...membershipOnly, membershipClaims: [] };
 assert.equal(assessDetectiveClaims('Wellard Asylum', mergeDetectiveCandidates([scrapedHint, matchingMembership])[0].membershipClaims).membershipVerified, false);
@@ -1183,8 +1184,8 @@ const pipelineConflict = assembleDetectiveCandidates('Fixture Saga', 'A. Reader'
   pipelineSibling, pipelineCorroborated, pipelineRecord('google-books', 'Second Novel', 'A. Reader', 'Other Saga', 2),
 ], [pipelineOwned]).candidates;
 assert.equal(pipelineConflict.length, 1);
-assert.equal(pipelineConflict[0].verification, 'review');
-assert.equal(pipelineConflict[0].position, null);
+assert.equal(pipelineConflict[0].verification, 'verified');
+assert.equal(pipelineConflict[0].position, 2);
 
 // Exact provider-scoped series identity permits cross-author review even
 // without a shared publisher. Same imprint/label or same ID in another
@@ -1539,7 +1540,7 @@ assert.equal(selectDetectiveBookMembership([seedClaimsAnchor, seedClaimsUnrelate
 const mergedConflictGroups = mergeDetectiveCandidates([seedClaimsConflict, seedClaimsAnchor, seedClaimsOther]);
 assert.equal(mergedConflictGroups.length, 2);
 assert.deepEqual(mergedConflictGroups.find((candidate) => candidate.seriesName === 'Fixture Saga')?.providerSources?.sort(), ['hardcover', 'penguin-random-house']);
-assert.equal(assembleDetectiveCandidates('Fixture Saga', 'A. Reader', [seedClaimsConflict, seedClaimsAnchor, seedClaimsOther], [pipelineOwned]).candidates.find((candidate) => candidate.work.title === 'Anchor Novel')?.verification, 'review');
+assert.equal(assembleDetectiveCandidates('Fixture Saga', 'A. Reader', [seedClaimsConflict, seedClaimsAnchor, seedClaimsOther], [pipelineOwned]).candidates.find((candidate) => candidate.work.title === 'Anchor Novel')?.verification, 'verified');
 
 // Non-Latin titles and author identities must distinguish separate works.
 const unicodeOwnedRecord = pipelineRecord('hardcover', '星の物語', '王小明', '星のシリーズ', 1, 'unicode-series');
@@ -1556,7 +1557,7 @@ assert.equal(unicodeRoster.missing.length, 1);
 assert.equal(unicodeRoster.missing[0].work.title, '月の物語');
 assert.equal(unicodeRoster.missing[0].verification, 'review');
 
-void verifyDetectiveRequestBudget().then(() => console.log('Inkbound Series Detective recovery regressions passed.')).catch((error) => { console.error(error); process.exitCode = 1; });
+await verifyDetectiveRequestBudget();
 
 
 // Preserve provider identity across merges even if the reader saved a different
@@ -1624,7 +1625,7 @@ const dualPrimaryRoster = assembleDetectiveCandidates('Fixture Saga', 'A. Reader
 assert.equal(dualPrimaryRoster[0].verification, 'verified');
 assert.equal(dualPrimaryRoster[0].position, 2);
 const differentRecord = [...dualClaims, ...membershipClaim('hardcover', 'unpaired-record', 'Combined Reading Order', 4, 'combined-series')];
-assert.equal(assessDetectiveClaims('Fixture Saga', differentRecord).membershipVerified, false);
+assert.equal(assessDetectiveClaims('Fixture Saga', differentRecord).membershipVerified, true);
 const conflictingIds = [...dualClaims, ...membershipClaim('hardcover', 'second-record', 'Fixture Saga', 2, 'different-id')];
 assert.equal(assessDetectiveClaims('Fixture Saga', conflictingIds).membershipVerified, false);
 const conflictingPosition = [...dualClaims, ...membershipClaim('hardcover', 'second-record', 'Fixture Saga', 3, 'fixture-series')];
@@ -1684,3 +1685,7 @@ assert.equal(unnumberedPlan.books[0].work.seriesOrder, undefined);
 const existingNameOnly = { ...emptySeriesBook, work: { ...emptySeriesBook.work, seriesName: 'Fixture Saga' } };
 assert.equal(planDetectiveSeriesUpdates([existingNameOnly], [applyRequest]).books[0].work.seriesOrder, 1);
 console.log('Detective existing-book mutation evidence and manual correction safeguards passed.');
+
+await import('./series-detective-claim-semantics-regressions');
+await import('./series-detective-open-library-evidence-regressions');
+console.log('Inkbound Series Detective recovery regressions passed.');

@@ -18,31 +18,15 @@ export const membershipClaim = (provider: SeriesDetectiveSource, recordId: strin
     ? [{ provider, recordId, seriesName: seriesName.trim(), externalSeriesId: externalSeriesId?.trim() || undefined, position: typeof position === 'number' && Number.isFinite(position) && position >= 0 ? position : null }]
     : [];
 
-/** A separate membership is not a contradiction when the same provider
- * explicitly asserts both memberships on the same catalog record.
- * Mere work overlap, title similarity or a second provider is not enough.
- */
-const isExplicitCoMembership = (
-  claim: DetectiveMembershipClaim, matching: readonly DetectiveMembershipClaim[],
-): boolean => matching.some((target) => target.provider === claim.provider && target.recordId === claim.recordId
-  && !(claim.externalSeriesId && target.externalSeriesId && claim.externalSeriesId === target.externalSeriesId));
-
-export const hasExplicitDetectiveCoMembership = (
-  requested: string, other: string, claims: readonly DetectiveMembershipClaim[] = [],
-): boolean => {
-  const matching = claims.filter((claim) => detectiveSeriesNamesCompatible(claim.seriesName, requested));
-  const alternate = claims.filter((claim) => detectiveSeriesNamesCompatible(claim.seriesName, other)
-    && !detectiveSeriesNamesCompatible(claim.seriesName, requested));
-  return alternate.length > 0 && alternate.every((claim) => isExplicitCoMembership(claim, matching));
-};
-
 export const assessDetectiveClaims = (seriesName: string, claims: readonly DetectiveMembershipClaim[] = [], disputed = false) => {
   const valid = Array.isArray(claims) ? claims.filter((claim) => claim &&
     ['google-books', 'open-library', 'hardcover', 'penguin-random-house'].includes(claim.provider)
     && typeof claim.recordId === 'string' && claim.recordId.trim()
-    && typeof claim.seriesName === 'string' && claim.seriesName.trim()) : [];
+    && typeof claim.seriesName === 'string' && claim.seriesName.trim()
+    && (claim.externalSeriesId === undefined || typeof claim.externalSeriesId === 'string')) : [];
   const matching = valid.filter((claim) => detectiveSeriesNamesCompatible(claim.seriesName, seriesName));
   // Identical labels can refer to different provider-scoped series IDs.
+  // Without canonical alias evidence, that requested identity stays ambiguous.
   // Cross-provider IDs are never compared directly.
   const idsByProvider = new Map<SeriesDetectiveSource, Set<string>>();
   for (const claim of matching) {
@@ -52,9 +36,15 @@ export const assessDetectiveClaims = (seriesName: string, claims: readonly Detec
     idsByProvider.set(claim.provider, ids);
   }
   const conflictingSeriesIds = [...idsByProvider.values()].some((ids) => ids.size > 1);
+  // A positive membership in another series does not negate this membership,
+  // even on a different provider record. An incompatible label for the same
+  // provider-scoped series entity is a real identity conflict, however.
+  const conflictingSeriesIdentity = valid.some((claim) =>
+    !detectiveSeriesNamesCompatible(claim.seriesName, seriesName)
+    && typeof claim.externalSeriesId === 'string' && Boolean(claim.externalSeriesId.trim())
+    && idsByProvider.get(claim.provider)?.has(claim.externalSeriesId.trim()));
   const conflicting = disputed || !Array.isArray(claims) || valid.length !== claims.length || conflictingSeriesIds
-    || valid.some((claim) => !detectiveSeriesNamesCompatible(claim.seriesName, seriesName)
-      && !isExplicitCoMembership(claim, matching));
+    || conflictingSeriesIdentity;
   const membershipProviders = new Set(matching.map((claim) => claim.provider));
   const membershipVerified = !conflicting && membershipProviders.size >= 2;
   const numbers = matching.filter((claim) => typeof claim.position === 'number' && Number.isFinite(claim.position) && claim.position >= 0);
