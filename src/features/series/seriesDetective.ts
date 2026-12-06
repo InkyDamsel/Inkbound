@@ -41,7 +41,7 @@ import { mapWithConcurrency, planQuickDetectiveQueries } from './seriesDetective
 import { createDetectiveRequestScope, type DetectiveRequestFailure } from './seriesDetectiveRequestScope';
 import { hasExplicitDetectiveSeriesBrand } from './seriesDetectiveBranding';
 import { assembleDetectiveCandidates, classifySeriesCandidates } from './seriesDetectiveDiscovery';
-export { classifySeriesCandidates, findLibraryBookForCandidate } from './seriesDetectiveDiscovery';
+export { classifySeriesCandidates, findLibraryBookForCandidate, resolveDetectiveOwnership } from './seriesDetectiveDiscovery';
 
 type DetectiveSeriesAwareEdition = SeriesDetectiveEdition & {
   seriesName?: string;
@@ -189,6 +189,8 @@ export interface SeriesDetectiveCandidate {
   verification?: 'verified' | 'review';
   membershipClaims?: DetectiveMembershipClaim[];
   evidenceDisputed?: boolean;
+  /** Read-only ownership review reason; never an assertion of nonownership. */
+  ownershipReview?: 'conflicting-identifiers' | 'multiple-library-matches' | 'possible-alternate-title';
 }
 
 export interface SeriesDetectiveOwnedEntry {
@@ -714,7 +716,7 @@ export async function findMissingSeriesBooks(
   // pagination/completeness signals. Ownership is classified against the live
   // library for each request.
   const candidates = await discoverCandidates().finally(() => scope.dispose());
-  const result = classifySeriesCandidates(seriesName, candidates, libraryBooks);
+  const result = classifySeriesCandidates(seriesName, candidates, libraryBooks, overrides);
   result.providerReports = providerReports;
   result.completeness = providerReports.every((report) => report.status === 'unavailable' || report.status === 'timed-out' || report.status === 'rate-limited')
     ? 'unavailable' : 'partial';
