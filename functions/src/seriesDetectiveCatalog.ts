@@ -9,7 +9,7 @@ import { planHardcoverOwnedIsbns, isRequestedHardcoverEdition, HARDCOVER_OWNED_I
 import { allowHardcoverSample, planHardcoverSampleWorks, collectHardcoverSample, HARDCOVER_SAMPLE_EDITION_LIMIT, HARDCOVER_SAMPLE_WORK_LIMIT } from './seriesDetectiveHardcoverSample.js';
 
 const hardcoverCooldown = createHardcoverCooldown();
-const HARDCOVER_API_TOKEN = defineSecret('HARDCOVER_API_TOKEN');
+const HARDCOVER_SERIES_DETECTIVE_API_TOKEN = defineSecret('HARDCOVER_SERIES_DETECTIVE_API_TOKEN');
 const GOOGLE_BOOKS_API_KEY = defineSecret('GOOGLE_BOOKS_API_KEY');
 const PENGUIN_RANDOM_HOUSE_API_KEY = defineSecret('PENGUIN_RANDOM_HOUSE_API_KEY');
 const HARDCOVER_ENDPOINT = 'https://api.hardcover.app/v1/graphql';
@@ -315,7 +315,7 @@ async function detectiveHardcoverCatalog(
     representativeEditionExperiment?: boolean;
   } = {},
 ) {
-  const token = HARDCOVER_API_TOKEN.value();
+  const token = HARDCOVER_SERIES_DETECTIVE_API_TOKEN.value();
   if (!token) throw new HttpsError('failed-precondition', 'Series Detective Hardcover search is not configured.');
 
   // Resolve actual owned anchors first; retain the ordinary query for seed
@@ -788,7 +788,7 @@ async function detectiveHardcoverCatalog(
 }
 
 export const searchSeriesDetectiveHardcover = onCall(
-  { secrets: [HARDCOVER_API_TOKEN], enforceAppCheck: ENFORCE_APP_CHECK },
+  { secrets: [HARDCOVER_SERIES_DETECTIVE_API_TOKEN], enforceAppCheck: ENFORCE_APP_CHECK },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in to use Series Detective.');
     const query = typeof request.data?.query === 'string' ? request.data.query.trim() : '';
