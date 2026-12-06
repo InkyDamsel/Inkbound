@@ -4,6 +4,8 @@ import { decodeHardcoverSearch, normalizeHardcoverSeries, selectAnchoredHardcove
 
 import { createHardcoverCooldown, hardcoverFailureCode, hardcoverResultStatus } from './seriesDetectiveHardcoverDiagnostics.js';
 
+import { planHardcoverOwnedIsbns, isRequestedHardcoverEdition, HARDCOVER_OWNED_ISBN_RESULT_LIMIT } from './seriesDetectiveHardcoverIsbns.js';
+
 const hardcoverCooldown = createHardcoverCooldown();
 const HARDCOVER_API_TOKEN = defineSecret('HARDCOVER_API_TOKEN');
 const GOOGLE_BOOKS_API_KEY = defineSecret('GOOGLE_BOOKS_API_KEY');
@@ -307,6 +309,7 @@ async function detectiveHardcoverCatalog(
     anchorTitles?: string[];
     anchorAuthor?: string;
     anchorBooks?: HardcoverAnchor[];
+    ownedIsbns?: unknown;
   } = {},
 ) {
   const token = HARDCOVER_API_TOKEN.value();
@@ -354,6 +357,9 @@ async function detectiveHardcoverCatalog(
   let editions: HardcoverEdition[] = [];
   const books: HardcoverBook[] = [];
   const editionReasons = new Set<string>();
+  const ownedIsbnPlan = planHardcoverOwnedIsbns(expandSeries ? options.ownedIsbns : undefined);
+  let matchedOwnedIsbnEditions = 0;
+  if (ownedIsbnPlan.truncated) editionReasons.add('owned-isbn-input-limit');
   const expandedIds = new Set<number>();
   let stopExpansion = false;
   if (ids.length > 0 && expandSeries) {
@@ -502,6 +508,51 @@ async function detectiveHardcoverCatalog(
         const code = hardcoverFailureCode(error);
         console.warn('Series Detective Hardcover roster edition enrichment unavailable.', { code });
         editionReasons.add(code);
+        if (code === 'rate-limited' || code === 'access-denied') stopExpansion = true;
+      }
+    }
+    // Add exact owned-edition evidence without reducing the existing hydration.
+    // Only query identifiers within already discovered work records.
+    const workIds = new Set(books.map((book) => Number(book.id)).filter((id) => Number.isSafeInteger(id) && id > 0));
+    if (ownedIsbnPlan.isbns.length && workIds.size) {
+      if (stopExpansion) {
+        editionReasons.add('owned-isbn-lookup-skipped');
+      } else {
+        try {
+          const data = await hardcoverGraphql<{ editions?: HardcoverEdition[] }>(
+            token,
+            `query SeriesDetectiveOwnedIsbnEditions($ids: [Int!]!, $isbns: [String!]!, $limit: Int!) {
+              editions(where: { book_id: { _in: $ids }, _or: [{ isbn_10: { _in: $isbns } }, { isbn_13: { _in: $isbns } }] }, limit: $limit) {
+                id book_id title pages isbn_10 isbn_13 release_date edition_format
+                image { url }
+                publisher { name }
+                book { id title subtitle description release_year image { url } contributions { author { name } } }
+              }
+            }`,
+            { ids: [...workIds], isbns: ownedIsbnPlan.isbns, limit: HARDCOVER_OWNED_ISBN_RESULT_LIMIT },
+          );
+          const requested = new Set(ownedIsbnPlan.isbns);
+          const knownEditionIds = new Set(editions.map((edition) => String(edition.id ?? '')).filter(Boolean));
+          if (!Array.isArray(data.editions)) editionReasons.add('owned-isbn-response-shape');
+          const returned = Array.isArray(data.editions) ? data.editions : [];
+          if (returned.length >= HARDCOVER_OWNED_ISBN_RESULT_LIMIT) editionReasons.add('owned-isbn-result-limit');
+          for (const edition of returned) {
+            if (!edition || !isRequestedHardcoverEdition(edition, workIds, requested) || !edition.id) {
+              editionReasons.add('owned-isbn-unexpected-edition');
+              continue;
+            }
+            matchedOwnedIsbnEditions += 1;
+            const id = String(edition.id);
+            if (knownEditionIds.has(id)) continue;
+            editions.push(edition);
+            knownEditionIds.add(id);
+          }
+        } catch (error) {
+          const code = hardcoverFailureCode(error);
+          console.warn('Series Detective Hardcover owned ISBN lookup unavailable.', { code });
+          editionReasons.add(code);
+          editionReasons.add('owned-isbn-lookup-failed');
+        }
       }
     }
   }
@@ -676,6 +727,8 @@ async function detectiveHardcoverCatalog(
     editionStatus: editionReasons.size ? 'partial' as const : 'ok' as const,
     workReasons: [...partialReasons],
     editionReasons: [...editionReasons],
+    ownedIsbnCount: ownedIsbnPlan.isbns.length,
+    matchedOwnedIsbnEditions,
   };
   if (reasons.length) console.warn('Series Detective Hardcover partial retrieval.', {
     reasons, ...providerDiagnostics, searchHits: searchResults.length, books: books.length, editions: editions.length, groups: groups.length,
@@ -717,6 +770,7 @@ export const searchSeriesDetectiveHardcover = onCall(
         anchorTitles,
         anchorAuthor: anchorAuthor || undefined,
         anchorBooks,
+        ownedIsbns: request.data?.ownedIsbns,
       });
     } catch (error) {
       const code = hardcoverFailureCode(error);
