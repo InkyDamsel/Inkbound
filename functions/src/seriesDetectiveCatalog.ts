@@ -817,7 +817,7 @@ async function detectiveHardcoverCatalog(
 export const searchSeriesDetectiveHardcover = onCall(
   { secrets: [HARDCOVER_SERIES_DETECTIVE_API_TOKEN], enforceAppCheck: ENFORCE_APP_CHECK, timeoutSeconds: DETECTIVE_SERVER_CALLABLE_TIMEOUT_SECONDS },
   async (request) => {
-    if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in to use Series Detective.');
+    // Public catalog discovery is guest-accessible; production App Check still applies.
     const query = typeof request.data?.query === 'string' ? request.data.query.trim() : '';
     const expandSeries = request.data?.expandSeries === true;
     const exactTitle = typeof request.data?.exactTitle === 'string' ? request.data.exactTitle.trim() : '';
@@ -1410,7 +1410,7 @@ async function detectivePrhAuthorCatalog(authorName: string, scope: DetectiveSer
 export const searchSeriesDetectivePenguinRandomHouse = onCall(
   { secrets: [PENGUIN_RANDOM_HOUSE_API_KEY], enforceAppCheck: ENFORCE_APP_CHECK, timeoutSeconds: DETECTIVE_SERVER_CALLABLE_TIMEOUT_SECONDS },
   async (request) => {
-    if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in to use Series Detective.');
+    // Public catalog discovery is guest-accessible; production App Check still applies.
     const query = typeof request.data?.query === 'string' ? request.data.query.trim() : '';
     const expandSeries = request.data?.expandSeries === true;
     const authorBibliography = request.data?.authorBibliography === true;
@@ -1447,7 +1447,7 @@ export const searchSeriesDetectivePenguinRandomHouse = onCall(
 export const searchSeriesDetectiveGoogleBooks = onCall(
   { secrets: [GOOGLE_BOOKS_API_KEY], enforceAppCheck: ENFORCE_APP_CHECK, timeoutSeconds: DETECTIVE_SERVER_CALLABLE_TIMEOUT_SECONDS },
   async (request) => {
-    if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in to use Series Detective.');
+    // Public catalog discovery is guest-accessible; production App Check still applies.
     const query = typeof request.data?.query === 'string' ? request.data.query.trim() : '';
     const startIndex = Number(request.data?.startIndex ?? 0);
     const maxResults = Number(request.data?.maxResults ?? 40);

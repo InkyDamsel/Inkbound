@@ -29,6 +29,33 @@ const index = read('functions/src/index.ts');
 for (const name of ['searchSeriesDetectiveHardcover', 'searchSeriesDetectiveGoogleBooks', 'searchSeriesDetectivePenguinRandomHouse']) {
   assert.match(index, new RegExp('\\b' + name + '\\b'), `Missing Series Detective callable export: ${name}`);
 }
+// Guest catalog discovery must not depend on account authentication.
+// Keep production App Check, input validation, request budgets and private
+// cloud-library authorization separate from this public metadata transport.
+const detectiveCatalog = read('functions/src/seriesDetectiveCatalog.ts');
+assert.match(detectiveCatalog, /const ENFORCE_APP_CHECK = process\.env\.FUNCTIONS_EMULATOR !== 'true';/);
+for (const [name, secret, clientPath] of [
+  ['searchSeriesDetectiveHardcover', 'HARDCOVER_SERIES_DETECTIVE_API_TOKEN', 'src/features/series/seriesDetectiveHardcoverApi.ts'],
+  ['searchSeriesDetectiveGoogleBooks', 'GOOGLE_BOOKS_API_KEY', 'src/features/series/seriesDetectiveGoogleApi.ts'],
+  ['searchSeriesDetectivePenguinRandomHouse', 'PENGUIN_RANDOM_HOUSE_API_KEY', 'src/features/series/seriesDetectivePenguinRandomHouseApi.ts'],
+]) {
+  const start = detectiveCatalog.indexOf('export const ' + name + ' = onCall(');
+  assert.ok(start >= 0, 'Missing guest catalog handler: ' + name);
+  const end = detectiveCatalog.indexOf('\n  },\n);', start);
+  assert.ok(end > start, 'Cannot locate complete guest catalog handler: ' + name);
+  const handler = detectiveCatalog.slice(start, end);
+  assert.ok(handler.includes('secrets: [' + secret + ']'), 'Server secret binding changed: ' + name);
+  assert.match(handler, /enforceAppCheck: ENFORCE_APP_CHECK/);
+  assert.match(handler, /timeoutSeconds: DETECTIVE_SERVER_CALLABLE_TIMEOUT_SECONDS/);
+  assert.match(handler, /if \(!query \|\| query\.length > 300\) throw new HttpsError\('invalid-argument'/);
+  assert.match(handler, /createDetectiveServerScope\(/);
+  assert.doesNotMatch(handler, /request\.auth|unauthenticated|Sign in to use Series Detective/);
+  const client = read(clientPath);
+  assert.ok(client.includes("'" + name + "'"), 'Client no longer uses dedicated callable: ' + name);
+  assert.doesNotMatch(client, /\b(?:currentUser|signInAnonymously|signInWithEmailAndPassword|signInWithPopup)\b/);
+}
+console.log('Series Detective guest-access and App Check boundary guards passed.');
+
 // The Search repair at a30003a91d73be67c084efb84f98fd05cd1393d9
 // was explicitly approved and integrated into the widget branch. The original
 // scanner-baseline comparison mistakenly rejects these legitimate Search
