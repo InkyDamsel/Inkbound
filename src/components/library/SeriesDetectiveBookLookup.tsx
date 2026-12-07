@@ -135,7 +135,8 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
       {attempted && !loading && !error && savedSeries && <p className="mt-2 text-xs text-stone-400">Discovery uses your saved series as its starting point. Your saved series information remains unchanged.</p>}
       {result?.providerReports && <div role="status" className="mt-3 rounded-xl border border-amber-400/30 p-3 text-xs text-amber-100"><p className="font-semibold">Catalog coverage is incomplete.</p><p className="mt-1">{result.providerReports.map((report) => `${report.provider}: ${report.status}${report.errorCode ? ` (${report.errorCode})` : ''}${report.workCount !== undefined ? ` — ${report.workCount} work records, ${report.membershipWorkCount ?? 0} with explicit membership` : ''}`).join(' · ')}</p></div>}
       {match && !savedSeries && <div className="mt-3 space-y-2">
-        <p>Catalog match: <strong className="text-[#e5c158]">{match.name}</strong> · {match.position === null ? 'Order unverified' : `Book ${match.position}`}</p>
+        <p>{match.reportedBy ? 'Catalog-reported series: ' : 'Catalog match: '}<strong className="text-[#e5c158]">{match.name}</strong> · {match.position !== null ? `Book ${match.position}` : match.reportedPosition !== undefined ? `Reported book ${match.reportedPosition}` : 'Order not confirmed'}</p>
+        {match.reportedBy && <p className="text-xs text-stone-300">Reported by {match.reportedBy.join(', ')}. Explore the series below; independent verification is pending and no series metadata can be saved from this match.</p>}
         {match.writeCandidate?.candidateRef && (!savedSeries || (savedSeries.name === match.name && savedSeries.position === null && match.position !== null)) && !applied && <button type="button"
           className="rounded-lg border border-[#c5a059] bg-[#c5a059]/15 px-3 py-2 text-sm font-semibold text-[#f3dbad]"
           onClick={() => {

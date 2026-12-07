@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import type { SeriesRosterEntry } from '../../features/series/seriesDetectiveRoster';
 import { summarizeSeriesRoster } from '../../features/series/seriesDetectiveRoster';
+import { reportedDetectiveOrder } from '../../features/series/seriesDetectiveClaims';
+import { detectiveSeriesNamesCompatible } from '../../features/series/seriesDetectiveEvidence';
 import { getCanonicalProgressPercentage } from '../../features/reading/bookReadingState';
 import { readingStatusLabelForBook } from '../../features/reading/customReadingStatuses';
 import { ownershipLabel } from '../../domain/libraryTaxonomy';
@@ -11,7 +13,11 @@ interface Props {
   onOpenBook?: (entry: SeriesRosterEntry) => void;
 }
 
-const positionLabel = (position: number | null) => (position === null ? 'Order unverified' : `Book ${position}`);
+const orderLabel = (entry: SeriesRosterEntry): string => {
+  if (entry.position !== null) return `Book ${entry.position}`;
+  const reported = entry.candidate && reportedDetectiveOrder(entry.candidate);
+  return reported ? `Reported book ${reported.position}` : 'Order not confirmed';
+};
 
 const hasWriteReference = (entry: SeriesRosterEntry): boolean =>
   entry.candidate?.verification === 'verified' && Boolean(entry.candidate.candidateRef);
@@ -40,6 +46,9 @@ const RosterRow: React.FC<{ entry: SeriesRosterEntry; onOpenBook?: Props['onOpen
   const missing = entry.kind === 'missing';
   const reviewOnly = missing && !hasWriteReference(entry);
   const ownershipReview = entry.candidate?.ownershipReview;
+  const candidate = entry.candidate;
+  const reportedOrder = entry.position === null && candidate ? reportedDetectiveOrder(candidate) : null;
+  const catalogMembership = candidate && !candidate.evidenceDisputed && candidate.membershipClaims?.some((claim) => detectiveSeriesNamesCompatible(claim.seriesName, candidate.seriesName));
   const book = entry.book;
   // Only a provider-supplied Amazon identifier may form a direct product URL.
   // ISBNs identify editions but cannot safely be assumed to be Amazon ASINs.
@@ -57,12 +66,13 @@ const RosterRow: React.FC<{ entry: SeriesRosterEntry; onOpenBook?: Props['onOpen
           : <div aria-hidden="true" className="flex h-20 w-14 shrink-0 items-center justify-center rounded-md bg-white/5 text-[10px] text-stone-500">No cover</div>}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#e5c158]">{positionLabel(entry.position)}</span>
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-[#e5c158]">{orderLabel(entry)}</span>
             <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${missing ? 'bg-[#c5a059]/20 text-[#f3dbad]' : 'bg-emerald-400/15 text-emerald-200'}`}>
-              {missing ? (reviewOnly ? (ownershipReview ? 'Check library match' : 'Review series evidence') : 'Not in your library') : 'In your library'}
+              {missing ? (reviewOnly ? (ownershipReview ? 'Check library match' : catalogMembership ? 'Catalog-reported member' : 'Possible series member') : 'Not in your library') : 'In your library'}
             </span>
           </div>
           <p className="mt-1 font-serif text-base text-[#f3dbad]">{entry.title}</p>
+          {reportedOrder && <p className="text-[11px] text-stone-400">Order reported by {reportedOrder.source}; not independently verified.</p>}
           {entry.subtitle && <p className="text-xs text-stone-300">{entry.subtitle}</p>}
           <p className="text-xs text-stone-400">{entry.authors || 'Author unverified'}</p>
           <Facts entry={entry} />
@@ -89,7 +99,7 @@ const RosterRow: React.FC<{ entry: SeriesRosterEntry; onOpenBook?: Props['onOpen
           <p className="mt-2 font-semibold">{entry.title}</p>
           <p>{entry.authors || 'Author unverified'}</p>
           <p className="mt-2">Proposed series: <strong>{entry.candidate.seriesName}</strong></p>
-          <p>Proposed order: {entry.position === null ? 'Unverified' : entry.position}</p>
+          <p>Order: {orderLabel(entry)}{reportedOrder ? ` (${reportedOrder.source}; not independently verified)` : ''}</p>
           <p>Catalog source: {entry.candidate.edition.source}</p>
           {entry.isbn && <p>ISBN: {entry.isbn}</p>}
           <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">
@@ -126,9 +136,9 @@ export const SeriesDetectiveRoster: React.FC<Props> = ({ entries, onOpenBook }) 
     <div className="mt-3 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-stone-300">
-          {summary.total} candidate/owned record(s): {summary.inLibrary} in your library, {missingEntries.length} verified missing, {reviewCount} need review{summary.libraryOnly ? `, including ${summary.libraryOnly} library-only` : ''}.
+          {summary.total} books or catalog candidates found: {summary.inLibrary} in your library, {missingEntries.length} verified missing, {reviewCount} additional candidates{summary.libraryOnly ? `, including ${summary.libraryOnly} library-only` : ''}.
         </p>
-        {reviewCount > 0 && <p className="text-xs text-amber-200">{reviewCount} candidate(s) need series or library identity review before adding.</p>}
+        {reviewCount > 0 && <p className="text-xs text-amber-200">You can explore the additional candidates even when membership or reading order is not independently confirmed. Review before adding.</p>}
         {disconnectedEntries.length > 0 && <button type="button" onClick={() => {
           const books = disconnectedEntries.map((entry) => ({
             bookId: entry.book!.id,

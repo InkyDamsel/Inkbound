@@ -2,7 +2,7 @@ import type { SeriesDetectiveMatch } from './seriesDetective';
 import type { UserBookRecord } from '../../types';
 import type { DetectiveMergeCandidate } from './seriesDetectiveMerge';
 import type { SeriesDetectiveSource } from './seriesDetectiveCatalogTypes';
-import { detectiveSeriesNamesCompatible, canonicalDetectiveSeries, comparableDetectiveTitle, detectiveEditionIsbns, detectiveIsbnsOverlap, detectiveKnownAuthorsCompatible } from './seriesDetectiveEvidence';
+import { detectiveSeriesNamesCompatible, canonicalDetectiveSeries, comparableDetectiveTitle, detectiveEditionIsbns, detectiveIsbnsOverlap, detectiveKnownAuthorsCompatible, detectiveTitleSeriesHints } from './seriesDetectiveEvidence';
 
 /** Raw provider assertions. Work-source overlap is deliberately not evidence here. */
 export interface DetectiveMembershipClaim {
@@ -100,4 +100,55 @@ export function selectDetectiveBookMembership(candidates: readonly DetectiveMerg
   return { name, position: confidence.position, discoveryAuthor: book.work.author,
     writeCandidate: { work: exact[0].work, edition: exact[0].edition, seriesName: name,
       position: confidence.position, verification: 'verified', membershipClaims: claims } };
+}
+
+/** Discovery-only fallback: a single explicit catalog claim can guide a
+ * lookup, but can never issue a write candidate or verify a reading order.
+ * Require exact known title/author identity and an unambiguous series name. */
+export function selectReportedDetectiveBookMembership(candidates: readonly DetectiveMergeCandidate[], book: UserBookRecord): SeriesDetectiveMatch | null {
+  const title = comparableDetectiveTitle(book.work.title);
+  if (!title) return null;
+  const exact = candidates.filter((candidate) =>
+    candidate.work.authors.some((author) => detectiveKnownAuthorsCompatible(book.work.author, author))
+    && comparableDetectiveTitle(candidate.work.title) === title);
+  const claims = exact.flatMap((candidate) => candidate.membershipClaims ?? []);
+  const names = new Map<string, string>();
+  for (const claim of claims) {
+    const key = canonicalDetectiveSeries(claim.seriesName);
+    if (key && !names.has(key)) names.set(key, claim.seriesName);
+  }
+  if (names.size !== 1) return null;
+  const name = [...names.values()][0];
+  const confidence = assessDetectiveClaims(name, claims, exact.some((candidate) => candidate.evidenceDisputed));
+  if (confidence.conflicting) return null;
+  const reportedBy = [...new Set(claims.map((claim) => claim.provider))];
+  const positions = [...new Set(claims.flatMap((claim) =>
+    typeof claim.position === 'number' && Number.isFinite(claim.position) && claim.position >= 0 ? [claim.position] : []))];
+  return { name, position: null, discoveryAuthor: book.work.author, reportedBy,
+    reportedPosition: !confidence.positionConflict && positions.length === 1 ? positions[0] : undefined };
+}
+
+/** Read-only presentation. Never promote a reported number to candidate.position.
+ * Conflicting structured assertions are not replaced by a title hint. */
+export function reportedDetectiveOrder(candidate: import('./seriesDetective').SeriesDetectiveCandidate): {
+  position: number; source: string;
+} | null {
+  if (candidate.evidenceDisputed) return null;
+  const claims = candidate.membershipClaims ?? [];
+  const assessment = assessDetectiveClaims(candidate.seriesName, claims);
+  if (assessment.conflicting || assessment.positionConflict) return null;
+  const matching = claims.filter((claim) => detectiveSeriesNamesCompatible(claim.seriesName, candidate.seriesName));
+  const numbered = matching.filter((claim) => typeof claim.position === 'number' && Number.isFinite(claim.position) && claim.position >= 0);
+  const positions = [...new Set(numbered.map((claim) => claim.position))];
+  const titlePositions = [...new Set(detectiveTitleSeriesHints(candidate.edition.title, candidate.edition.subtitle)
+    .filter((hint) => detectiveSeriesNamesCompatible(hint.name, candidate.seriesName) && hint.position !== null)
+    .map((hint) => hint.position as number))];
+  if (positions.length === 1 && positions[0] !== null
+    && titlePositions.every((position) => position === positions[0])) {
+    return { position: positions[0], source: [...new Set(numbered.map((claim) => claim.provider))].join(', ') };
+  }
+  if (!positions.length && titlePositions.length === 1) {
+    return { position: titlePositions[0], source: candidate.edition.source + ' title metadata' };
+  }
+  return null;
 }

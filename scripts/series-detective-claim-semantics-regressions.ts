@@ -3,7 +3,7 @@ import type { UserBookRecord } from '../src/types';
 import type { DetectiveMergeCandidate } from '../src/features/series/seriesDetectiveMerge';
 import {
   assessDetectiveClaims, canPersistDetectiveMembership, membershipClaim,
-  selectDetectiveBookMembership, verifiedDetectiveWritePosition,
+  selectDetectiveBookMembership, selectReportedDetectiveBookMembership, reportedDetectiveOrder, verifiedDetectiveWritePosition,
   type DetectiveMembershipClaim,
 } from '../src/features/series/seriesDetectiveClaims';
 import { assembleDetectiveCandidates } from '../src/features/series/seriesDetectiveDiscovery';
@@ -215,3 +215,28 @@ assert.equal(customCandidate.membershipClaims?.some((claim) => claim.seriesName 
 assert.equal(JSON.stringify(customOwned), customBefore);
 
 console.log('Detective requested-series claim semantics and identity safeguards regressions passed.');
+
+ // Discovery usefulness is independent of canonical write permission.
+const reportedSeed = selectReportedDetectiveBookMembership([hardcover], seedBook);
+assert.equal(reportedSeed?.name, requestedSeries);
+assert.equal(reportedSeed?.position, null);
+assert.equal(reportedSeed?.reportedPosition, 2);
+assert.deepEqual(reportedSeed?.reportedBy, ['hardcover']);
+assert.equal(reportedSeed?.writeCandidate, undefined);
+assert.equal(selectReportedDetectiveBookMembership([weakOther], seedBook), null);
+assert.equal(selectReportedDetectiveBookMembership([hardcover, realOtherMembership], seedBook), null);
+assert.equal(selectReportedDetectiveBookMembership([{ ...hardcover, evidenceDisputed: true }], seedBook), null);
+assert.equal(selectReportedDetectiveBookMembership([fixtureRecord('hardcover', { title: 'Different Novel' })], seedBook), null);
+const reportedCandidate = { work: hardcover.work, edition: hardcover.edition, seriesName: requestedSeries,
+  position: null, verification: 'review' as const, membershipClaims: hardcover.membershipClaims };
+assert.deepEqual(reportedDetectiveOrder(reportedCandidate), { position: 2, source: 'hardcover' });
+assert.equal(canPersistDetectiveMembership(reportedCandidate), false);
+assert.equal(verifiedDetectiveWritePosition(reportedCandidate), undefined);
+assert.equal(reportedDetectiveOrder({ ...reportedCandidate, evidenceDisputed: true }), null);
+assert.equal(reportedDetectiveOrder({ ...reportedCandidate, membershipClaims: [...hardcover.membershipClaims!, ...wrongPosition.membershipClaims!] }), null);
+const titleOnly = fixtureRecord('google-books', { title: 'Second Novel (Fixture Saga, Book 2)', claims: [], structured: false });
+const titleOnlyCandidate = { ...reportedCandidate, work: titleOnly.work, edition: titleOnly.edition, membershipClaims: [] };
+assert.deepEqual(reportedDetectiveOrder(titleOnlyCandidate), { position: 2, source: 'google-books title metadata' });
+assert.equal(canPersistDetectiveMembership(titleOnlyCandidate), false);
+assert.equal(selectReportedDetectiveBookMembership([titleOnly], seedBook), null);
+console.log('Detective read-only catalog membership and reported order regressions passed.');

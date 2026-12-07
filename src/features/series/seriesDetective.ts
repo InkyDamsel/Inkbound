@@ -35,7 +35,7 @@ import { openLibraryContextCandidates } from './seriesDetectiveOpenLibraryCandid
 import {
   type DetectiveMergeCandidate,
 } from './seriesDetectiveMerge';
-import { selectDetectiveBookMembership, membershipClaim, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
+import { selectDetectiveBookMembership, selectReportedDetectiveBookMembership, membershipClaim, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
 import { mapWithConcurrency, planQuickDetectiveQueries } from './seriesDetectiveQueryPlan';
 import { createDetectiveRequestScope, type DetectiveRequestFailure } from './seriesDetectiveRequestScope';
 import { hasExplicitDetectiveSeriesBrand } from './seriesDetectiveBranding';
@@ -88,6 +88,9 @@ export interface SeriesDetectiveMatch {
   name: string;
   position: number | null;
   discoveryAuthor?: string;
+  /** A catalog-reported series is a discovery hint, not write authority. */
+  reportedBy?: import('./seriesDetectiveCatalogTypes').SeriesDetectiveSource[];
+  reportedPosition?: number;
   /** Display evidence from verified seed detection; saving requires its issued reference. */
   writeCandidate?: SeriesDetectiveCandidate;
 }
@@ -293,7 +296,8 @@ export async function detectSeriesForBook(
     book.work.author,
   ));
 
-  const match = selectDetectiveBookMembership(providerCandidates, book);
+  const match = selectDetectiveBookMembership(providerCandidates, book)
+    ?? selectReportedDetectiveBookMembership(providerCandidates, book);
   return match?.writeCandidate
     ? { ...match, writeCandidate: retainedCandidates.retain(match.writeCandidate, book.id) }
     : match;
