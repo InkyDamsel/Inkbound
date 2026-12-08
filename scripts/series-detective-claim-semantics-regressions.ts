@@ -297,7 +297,8 @@ assert.equal(directDetectiveDiscoveryOrder(directDispute, [fixtureRecord('hardco
 assert.equal(directDetectiveDiscoveryOrder(directDispute, [{ ...hardcover, evidenceDisputed: true }]), undefined);
 assert.equal(directDetectiveDiscoveryOrder({ ...directDispute, membershipClaims: [...hardcover.membershipClaims!, ...wrongPosition.membershipClaims!] }, [hardcover]), undefined);
 assert.equal(directDetectiveDiscoveryOrder(directDispute, [hardcover, wrongPosition]), undefined);
-assert.equal(canPersistDetectiveMembership({ ...directDispute, discoveryOrder: directDetectiveDiscoveryOrder(directDispute, [hardcover]) }), false);
+const directProjected = { ...directDispute, discoveryOrder: directDetectiveDiscoveryOrder(directDispute, [hardcover]) };
+assert.equal(canPersistDetectiveMembership(directProjected), false);
 assert.equal(detectiveDiscoveryTitle('A Little Story: A Fixture Saga Novella (Fixture Saga)', requestedSeries), detectiveDiscoveryTitle('A Little Story', requestedSeries));
 assert.notEqual(detectiveDiscoveryTitle('A Little Story: A Different Saga Novella', requestedSeries), detectiveDiscoveryTitle('A Little Story', requestedSeries));
 const firstNovel = fixtureRecord('hardcover', { title: 'First Novel', workId: 'first', position: 1 });

@@ -96,3 +96,19 @@ export const isDetectiveSeriesTitleCandidate = (
 ): boolean => Boolean(matchingAuthor && !candidate.seriesName
   && comparableDetectiveTitle(seriesName)
   && comparableDetectiveTitle(candidate.work.title) === comparableDetectiveTitle(seriesName));
+
+/** A slash is not inherently a collection. Exclude a combined catalog title
+ * only when every component is separately present as a named, explicitly
+ * claimed installment of this series by a compatible author. */
+export function isDetectiveCombinedTitle(candidate: DetectiveMergeCandidate, seriesName: string, records: readonly DetectiveMergeCandidate[]): boolean {
+  return [candidate.work.title, candidate.edition.title].some((title) => {
+    const parts = title.split(/\s+\/\s+/).map((part) => comparableDetectiveTitle(part, seriesName));
+    if (parts.length < 2 || parts.length > 5 || parts.some((part) => !part) || new Set(parts).size !== parts.length) return false;
+    return parts.every((part) => records.some((record) => record !== candidate
+      && !record.evidenceDisputed && !isDetectiveRosterNoise(record, seriesName)
+      && comparableDetectiveTitle(record.work.title, seriesName) === part
+      && record.work.authors.some((name) => candidate.work.authors.some((author) => detectiveKnownAuthorsCompatible(name, author)))
+      && record.membershipClaims?.some((claim) => claim.provider === record.provider
+        && detectiveSeriesNamesCompatible(claim.seriesName, seriesName))));
+  });
+}
