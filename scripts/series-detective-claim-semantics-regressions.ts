@@ -9,7 +9,8 @@ import {
 import { assembleDetectiveCandidates } from '../src/features/series/seriesDetectiveDiscovery';
 import { comparableDetectiveIdentityTitle } from '../src/features/series/seriesDetectiveEvidence';
 import { directDetectiveDiscoveryOrder, detectiveDiscoveryTitle } from '../src/features/series/seriesDetectiveClaims';
-import { isDetectiveCombinedTitle } from '../src/features/series/seriesDetectiveBranding';
+import { describeDetectiveSeedEvidence } from '../src/features/series/seriesDetectiveClaims';
+import { isDetectiveRosterNoise, isDetectiveCombinedTitle } from '../src/features/series/seriesDetectiveBranding';
 import { buildSeriesRoster } from '../src/features/series/seriesDetectiveRoster';
 import { classifySeriesCandidates } from '../src/features/series/seriesDetectiveDiscovery';
 
@@ -317,3 +318,25 @@ const projectionRows = buildSeriesRoster(projectionResult, [], () => null);
 assert.deepEqual(projectionRows.map((entry) => entry.title), ['First Novel', 'Second Novel', 'Aardvark Story']);
 assert.ok(projectionRows.every((entry) => entry.position === null));
 console.log('Detective direct discovery order, combined-title and preview sorting regressions passed.');
+
+// Seed diagnostics expose the evidence without changing the selectors.
+const noClaimSeed = describeDetectiveSeedEvidence([titleOnly], seedBook);
+assert.equal(noClaimSeed.titleExact.records, 1);
+assert.equal(noClaimSeed.titleExact.distinctSeries, 0);
+const ambiguousSeed = describeDetectiveSeedEvidence([hardcover, realOtherMembership], seedBook);
+assert.equal(ambiguousSeed.titleExact.distinctSeries, 2);
+assert.equal(selectReportedDetectiveBookMembership([hardcover, realOtherMembership], seedBook), null);
+const singleClaimSeed = describeDetectiveSeedEvidence([hardcover], seedBook);
+assert.equal(singleClaimSeed.titleExact.distinctSeries, 1);
+assert.deepEqual(singleClaimSeed.titleExact.series[0].providers, ['hardcover']);
+assert.equal(singleClaimSeed.titleExact.series[0].assessment.membershipVerified, false);
+assert.equal(describeDetectiveSeedEvidence([fixtureRecord('hardcover', { title: 'Different Novel' })], seedBook).titleExact.records, 0);
+for (const record of [
+  fixtureRecord('hardcover', { title: 'The Fixture Saga 6-Book Bundle' }),
+  fixtureRecord('hardcover', { title: 'Fixture Saga', subtitle: 'Books 2–4: A Thriller Collection Featuring Second Novel, Third Novel, Fourth Novel' }),
+  fixtureRecord('hardcover', { title: '5 books Fixture Saga First Novel, Second Novel, Third Novel, Fourth Novel, Fifth Novel' }),
+]) assert.equal(isDetectiveRosterNoise(record, requestedSeries), true, record.work.title);
+for (const title of ['Second Novel (Fixture Saga, Book 2)', 'The Collection', 'A Little Story: A Fixture Saga Novella']) {
+  assert.equal(isDetectiveRosterNoise(fixtureRecord('hardcover', { title }), requestedSeries), false, title);
+}
+console.log('Detective seed evidence and counted bundle regressions passed.');

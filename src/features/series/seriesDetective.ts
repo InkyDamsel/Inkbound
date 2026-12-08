@@ -35,7 +35,7 @@ import { openLibraryContextCandidates } from './seriesDetectiveOpenLibraryCandid
 import {
   type DetectiveMergeCandidate,
 } from './seriesDetectiveMerge';
-import { selectDetectiveBookMembership, selectReportedDetectiveBookMembership, selectDetectiveSeedEvidence, assessDetectiveClaims, membershipClaim, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
+import { selectDetectiveBookMembership, selectReportedDetectiveBookMembership, selectDetectiveSeedEvidence, describeDetectiveSeedEvidence, assessDetectiveClaims, membershipClaim, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
 import { mapWithConcurrency, planQuickDetectiveQueries } from './seriesDetectiveQueryPlan';
 import { createDetectiveRequestScope, type DetectiveRequestFailure } from './seriesDetectiveRequestScope';
 import { hasExplicitDetectiveSeriesBrand } from './seriesDetectiveBranding';
@@ -265,22 +265,31 @@ export async function detectSeriesForBook(
   authorReuse.forget(signal);
   const { workQuery, identifiers } = buildSeriesDetectionQueries(book);
   const scope = createDetectiveRequestScope(signal);
-  const emptyGoogle = (): DetectiveGoogleCatalog => ({ items: [], seriesTitlesById: {} });
-  const emptyCatalog = (): SeriesDetectiveCatalogResponse => ({ groups: [], totalItems: 0, providerStatus: 'unavailable' });
-  const emptyOpenLibrary = (): [] => [];
+  const seedFailures: Array<{ query: string; reason: string }> = [];
+  const fallback = <T>(query: string, value: T) => (reason: DetectiveRequestFailure): T => {
+    seedFailures.push({ query, reason });
+    return value;
+  };
+  const emptyGoogle = (reason: DetectiveRequestFailure): DetectiveGoogleCatalog => ({ items: [], seriesTitlesById: {},
+    providerStatus: reason === 'timed-out' ? 'timed-out' : 'unavailable', providerErrorCode: reason });
+  const emptyCatalog = (query: string) => (reason: DetectiveRequestFailure): SeriesDetectiveCatalogResponse =>
+    fallback(query, { groups: [], totalItems: 0, providerStatus: reason === 'timed-out' ? 'timed-out' : 'unavailable', providerErrorCode: reason } as SeriesDetectiveCatalogResponse)(reason);
+  const emptyOpenLibrary = (query: string) => fallback<[]>(query, []);
   const [
     catalogs, openLibraryExact, openLibraryAuthor, openLibraryContext,
     hardcoverExact, hardcoverAuthor, prhExact, prhAuthor,
   ] = await Promise.all([
     Promise.all([workQuery, ...identifiers.slice(0, 2)].filter(Boolean).map((query) =>
-      scope.run((requestSignal) => safeDetectiveSearch(query, requestSignal), emptyGoogle))),
-    scope.run((requestSignal) => searchDetectiveOpenLibraryBook(book.work.title, book.work.author, requestSignal), emptyOpenLibrary),
-    scope.run((requestSignal) => searchDetectiveOpenLibraryAuthor(book.work.author, requestSignal, undefined, true), emptyOpenLibrary),
-    scope.run((requestSignal) => searchDetectiveOpenLibraryContext(book.work.title, book.work.author, requestSignal, false, undefined, true), emptyOpenLibrary),
-    scope.run(() => searchSeriesDetectiveHardcover(workQuery, false, { exactTitle: book.work.title }), emptyCatalog),
-    scope.run(() => searchSeriesDetectiveHardcover(book.work.author), emptyCatalog),
-    scope.run(() => searchSeriesDetectivePenguinRandomHouse(workQuery, false, { exactTitle: book.work.title }), emptyCatalog),
-    scope.run(() => searchSeriesDetectivePenguinRandomHouse(book.work.author), emptyCatalog),
+      scope.run((requestSignal) => safeDetectiveSearch(query, requestSignal, () => {
+        seedFailures.push({ query: 'google-books', reason: 'provider-incomplete-or-failed' });
+      }), emptyGoogle))),
+    scope.run((requestSignal) => searchDetectiveOpenLibraryBook(book.work.title, book.work.author, requestSignal), emptyOpenLibrary('open-library-exact')),
+    scope.run((requestSignal) => searchDetectiveOpenLibraryAuthor(book.work.author, requestSignal, undefined, true), emptyOpenLibrary('open-library-author')),
+    scope.run((requestSignal) => searchDetectiveOpenLibraryContext(book.work.title, book.work.author, requestSignal, false, undefined, true), emptyOpenLibrary('open-library-context')),
+    scope.run(() => searchSeriesDetectiveHardcover(workQuery, false, { exactTitle: book.work.title }), emptyCatalog('hardcover-exact')),
+    scope.run(() => searchSeriesDetectiveHardcover(book.work.author), emptyCatalog('hardcover-author')),
+    scope.run(() => searchSeriesDetectivePenguinRandomHouse(workQuery, false, { exactTitle: book.work.title }), emptyCatalog('prh-exact')),
+    scope.run(() => searchSeriesDetectivePenguinRandomHouse(book.work.author), emptyCatalog('prh-author')),
   ]).finally(() => scope.dispose());
   if (signal?.aborted) throw new DOMException('Series Detective search aborted.', 'AbortError');
 
@@ -312,6 +321,25 @@ export async function detectSeriesForBook(
 
   const match = selectDetectiveBookMembership(providerCandidates, book)
     ?? selectReportedDetectiveBookMembership(providerCandidates, book);
+  if (import.meta.env.DEV) {
+    const catalogStatus = (result: SeriesDetectiveCatalogResponse) => ({
+      status: result.providerStatus ?? 'not-reported', errorCode: result.providerErrorCode, groups: result.groups.length,
+    });
+    console.info('[Series Detective] seed evidence', JSON.stringify({
+      title: book.work.title,
+      outcome: match?.writeCandidate ? 'verified' : match ? 'catalog-reported' : 'no-match',
+      series: match?.name,
+      providerResults: {
+        hardcoverExact: catalogStatus(hardcoverExact), hardcoverAuthor: catalogStatus(hardcoverAuthor),
+        prhExact: catalogStatus(prhExact), prhAuthor: catalogStatus(prhAuthor),
+        google: catalogs.map((catalog) => ({ status: catalog.providerStatus ?? 'not-reported',
+          errorCode: catalog.providerErrorCode, items: catalog.items.length })),
+        openLibrary: { exact: openLibraryExact.length, author: openLibraryAuthor.length, context: openLibraryContext.length },
+      },
+      failures: seedFailures,
+      ...describeDetectiveSeedEvidence(providerCandidates, book),
+    }));
+  }
   if (match) authorReuse.remember(signal, book.work.author, match.name, book.id, {
     authorCatalog: hardcoverAuthor,
     seedRecords: selectDetectiveSeedEvidence(providerCandidates, book),

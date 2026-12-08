@@ -67,6 +67,12 @@ export const isDetectiveRosterNoise = (candidate: DetectiveMergeCandidate, serie
   const values = [...titles, candidate.work.subtitle, candidate.edition.subtitle, candidate.edition.editionName, candidate.edition.binding]
     .filter((value): value is string => typeof value === 'string' && Boolean(value.trim()));
   if (values.some((value) => DERIVATIVE_PRODUCT.test(value) || ADAPTATION_PRODUCT.test(value))) return true;
+  // Explicit counted/ranged product labels seen in multi-volume catalogs.
+  // A single 'Book 5', a short story, and a title merely containing the word
+  // 'collection' are not sufficient to exclude a literary work.
+  if (values.some((value) => /\b\d+\s*[- ]\s*books?\s+(?:bundle|bundel|coffret|sammelband)\b/i.test(value)
+    || /\bbooks\s+\d+\s*[-–—]\s*\d+\s*:\s*[^:]*\bcollection\b/i.test(value)
+    || /^(?:\d+\s+books\s+)(?:[^,]+,\s*){2,}[^,]+\s*$/i.test(value))) return true;
   if (titles.some((title) => {
     const bundle = title.match(/^(.*?)\s*[-–—:]?\s*(?:bundle|bundel|coffret|sammelband)\s*$/i);
     return Boolean(bundle && detectiveSeriesNamesCompatible(bundle[1], seriesName));

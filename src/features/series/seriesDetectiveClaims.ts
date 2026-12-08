@@ -74,17 +74,64 @@ export const verifiedDetectiveWritePosition = (candidate: DetectiveWriteEvidence
   return verified !== null && candidate.position === verified ? verified : undefined;
 };
 
-/** Canonical read-only seed identification. Neither scraped labels nor
- * repeated work hits create membership assertions. Positions use exactly
- * the same independent claim assessment as the missing-book roster. */
-export function selectDetectiveBookMembership(candidates: readonly DetectiveMergeCandidate[], book: UserBookRecord): SeriesDetectiveMatch | null {
+/** Shared exact-record selector; diagnostics must inspect the same evidence
+ * as the canonical decision, rather than reconstructing a different match. */
+const selectDetectiveExactRecords = (candidates: readonly DetectiveMergeCandidate[], book: UserBookRecord) => {
   const title = comparableDetectiveTitle(book.work.title);
   const isbns = detectiveEditionIsbns(book.editions);
-  const exact = candidates.filter((candidate) =>
+  return candidates.filter((candidate) =>
     candidate.work.authors.some((author) => detectiveKnownAuthorsCompatible(book.work.author, author))
     && (Boolean(title && (comparableDetectiveTitle(candidate.work.title) === title
       || comparableDetectiveTitle(candidate.edition.title) === title))
       || detectiveIsbnsOverlap(isbns, detectiveEditionIsbns([candidate.edition, ...candidate.work.editions]))));
+};
+
+/** Bounded diagnostic projection only. Does not issue a candidate or pick
+ * between competing memberships. Preserve original claim assessments. */
+export function describeDetectiveSeedEvidence(candidates: readonly DetectiveMergeCandidate[], book: UserBookRecord) {
+  const exact = selectDetectiveExactRecords(candidates, book);
+  const titleExact = selectDetectiveSeedEvidence(candidates, book);
+  const summarize = (records: DetectiveMergeCandidate[]) => {
+    const claims = records.flatMap((record) => record.membershipClaims ?? []);
+    const names = new Map<string, string>();
+    for (const claim of claims) {
+      const key = canonicalDetectiveSeries(claim.seriesName);
+      if (key && !names.has(key)) names.set(key, claim.seriesName);
+    }
+    return {
+      records: records.length,
+      claimCount: claims.length,
+      distinctSeries: names.size,
+      series: [...names.values()].slice(0, 20).map((name) => {
+        const matching = claims.filter((claim) => detectiveSeriesNamesCompatible(claim.seriesName, name));
+        return {
+          name,
+          providers: [...new Set(matching.map((claim) => claim.provider))],
+          positions: [...new Set(matching.map((claim) => claim.position))],
+          assessment: assessDetectiveClaims(name, claims, records.some((record) => record.evidenceDisputed)),
+        };
+      }),
+    };
+  };
+  return {
+    exact: summarize(exact),
+    titleExact: summarize(titleExact),
+    exactTitles: [...new Set(exact.map((record) => JSON.stringify({
+      provider: record.provider, title: record.work.title, editionTitle: record.edition.title,
+      series: [...new Set((record.membershipClaims ?? []).map((claim) => claim.seriesName))],
+    })))].slice(0, 24).map((row) => JSON.parse(row)),
+    providerCounts: Object.fromEntries(['hardcover', 'google-books', 'open-library', 'penguin-random-house'].map((provider) =>
+      [provider, { candidates: candidates.filter((record) => record.provider === provider).length,
+        exact: exact.filter((record) => record.provider === provider).length,
+        titleExact: titleExact.filter((record) => record.provider === provider).length }])),
+  };
+}
+
+/** Canonical read-only seed identification. Neither scraped labels nor
+ * repeated work hits create membership assertions. Positions use exactly
+ * the same independent claim assessment as the missing-book roster. */
+export function selectDetectiveBookMembership(candidates: readonly DetectiveMergeCandidate[], book: UserBookRecord): SeriesDetectiveMatch | null {
+  const exact = selectDetectiveExactRecords(candidates, book);
   const claims = exact.flatMap((candidate) => candidate.membershipClaims ?? []);
   const names = new Map<string, string>();
   for (const claim of claims) {
