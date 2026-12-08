@@ -3,7 +3,7 @@ import type { UserBookRecord } from '../src/types';
 import type { DetectiveMergeCandidate } from '../src/features/series/seriesDetectiveMerge';
 import {
   assessDetectiveClaims, canPersistDetectiveMembership, membershipClaim,
-  selectDetectiveBookMembership, selectReportedDetectiveBookMembership, reportedDetectiveOrder, verifiedDetectiveWritePosition,
+  selectDetectiveBookMembership, selectReportedDetectiveBookMembership, selectDetectiveSeedEvidence, reportedDetectiveOrder, verifiedDetectiveWritePosition,
   type DetectiveMembershipClaim,
 } from '../src/features/series/seriesDetectiveClaims';
 import { assembleDetectiveCandidates } from '../src/features/series/seriesDetectiveDiscovery';
@@ -240,3 +240,22 @@ assert.deepEqual(reportedDetectiveOrder(titleOnlyCandidate), { position: 2, sour
 assert.equal(canPersistDetectiveMembership(titleOnlyCandidate), false);
 assert.equal(selectReportedDetectiveBookMembership([titleOnly], seedBook), null);
 console.log('Detective read-only catalog membership and reported order regressions passed.');
+
+ // Raw seed records survive the phase boundary; they are reassessed, not
+// promoted by the fact that a previous phase had a verified result.
+const carried = selectDetectiveSeedEvidence([hardcover, prh,
+  fixtureRecord('hardcover', { title: 'Different Novel', workId: 'different' })], seedBook);
+assert.deepEqual(carried, [hardcover, prh]);
+assert.deepEqual(selectDetectiveSeedEvidence([hardcover], { ...seedBook, work: { ...seedBook.work, author: 'Different Author' } }), []);
+const seedRoster = assembleDetectiveCandidates(requestedSeries, fixtureAuthor, [hardcover, ...carried], [seedBook]).candidates;
+assert.equal(seedRoster.length, 1);
+assert.equal(seedRoster[0].position, 2);
+assert.equal(canPersistDetectiveMembership(seedRoster[0]), true);
+const conflictRoster = assembleDetectiveCandidates(requestedSeries, fixtureAuthor, [wrongPosition, ...carried], [seedBook]).candidates;
+assert.equal(conflictRoster.length, 1);
+assert.equal(conflictRoster[0].position, null);
+assert.equal(canPersistDetectiveMembership(conflictRoster[0]), false);
+const oneSourceRoster = assembleDetectiveCandidates(requestedSeries, fixtureAuthor, [hardcover, ...selectDetectiveSeedEvidence([hardcover], seedBook)], [seedBook]).candidates;
+assert.equal(oneSourceRoster[0].position, null);
+assert.equal(canPersistDetectiveMembership(oneSourceRoster[0]), false);
+console.log('Detective seed-to-roster raw evidence handoff regressions passed.');

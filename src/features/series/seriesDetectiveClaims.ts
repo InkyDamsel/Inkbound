@@ -102,15 +102,21 @@ export function selectDetectiveBookMembership(candidates: readonly DetectiveMerg
       position: confidence.position, verification: 'verified', membershipClaims: claims } };
 }
 
+/** Carry only exact work-title/known-author records into the roster. This
+ * retains original evidence, including disputes, rather than copying a
+ * previously verified decision or transferring ISBN-only alternate titles. */
+export function selectDetectiveSeedEvidence(candidates: readonly DetectiveMergeCandidate[], book: UserBookRecord): DetectiveMergeCandidate[] {
+  const title = comparableDetectiveTitle(book.work.title);
+  return title ? candidates.filter((candidate) =>
+    candidate.work.authors.some((author) => detectiveKnownAuthorsCompatible(book.work.author, author))
+    && comparableDetectiveTitle(candidate.work.title) === title) : [];
+}
+
 /** Discovery-only fallback: a single explicit catalog claim can guide a
  * lookup, but can never issue a write candidate or verify a reading order.
  * Require exact known title/author identity and an unambiguous series name. */
 export function selectReportedDetectiveBookMembership(candidates: readonly DetectiveMergeCandidate[], book: UserBookRecord): SeriesDetectiveMatch | null {
-  const title = comparableDetectiveTitle(book.work.title);
-  if (!title) return null;
-  const exact = candidates.filter((candidate) =>
-    candidate.work.authors.some((author) => detectiveKnownAuthorsCompatible(book.work.author, author))
-    && comparableDetectiveTitle(candidate.work.title) === title);
+  const exact = selectDetectiveSeedEvidence(candidates, book);
   const claims = exact.flatMap((candidate) => candidate.membershipClaims ?? []);
   const names = new Map<string, string>();
   for (const claim of claims) {

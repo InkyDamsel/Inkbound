@@ -35,7 +35,7 @@ import { openLibraryContextCandidates } from './seriesDetectiveOpenLibraryCandid
 import {
   type DetectiveMergeCandidate,
 } from './seriesDetectiveMerge';
-import { selectDetectiveBookMembership, selectReportedDetectiveBookMembership, membershipClaim, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
+import { selectDetectiveBookMembership, selectReportedDetectiveBookMembership, selectDetectiveSeedEvidence, assessDetectiveClaims, membershipClaim, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
 import { mapWithConcurrency, planQuickDetectiveQueries } from './seriesDetectiveQueryPlan';
 import { createDetectiveRequestScope, type DetectiveRequestFailure } from './seriesDetectiveRequestScope';
 import { hasExplicitDetectiveSeriesBrand } from './seriesDetectiveBranding';
@@ -47,14 +47,18 @@ export { classifySeriesCandidates, findLibraryBookForCandidate, resolveDetective
 // Only this engine can retain evidence in the live registry. UI events select
 // opaque references; they cannot supply or register replacement evidence.
 const detectiveCandidateRegistry = createDetectiveCandidateRegistry();
-let hardcoverAuthorReuse = createDetectiveAuthorReuse<SeriesDetectiveCatalogResponse>();
+interface DetectiveSeedHandoff {
+  authorCatalog: SeriesDetectiveCatalogResponse;
+  seedRecords: DetectiveMergeCandidate[];
+}
+let hardcoverAuthorReuse = createDetectiveAuthorReuse<DetectiveSeedHandoff>();
 export const resolveDetectiveAddReferences = (references: unknown) =>
   detectiveCandidateRegistry.resolveAdds(references);
 export const resolveDetectiveUpdateReferences = (requests: unknown) =>
   detectiveCandidateRegistry.resolveUpdates(requests);
 export const clearDetectiveCandidateReferences = () => {
   detectiveCandidateRegistry.clear();
-  hardcoverAuthorReuse = createDetectiveAuthorReuse<SeriesDetectiveCatalogResponse>();
+  hardcoverAuthorReuse = createDetectiveAuthorReuse<DetectiveSeedHandoff>();
 };
 
 const safeDetectiveTrim = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
@@ -305,7 +309,10 @@ export async function detectSeriesForBook(
 
   const match = selectDetectiveBookMembership(providerCandidates, book)
     ?? selectReportedDetectiveBookMembership(providerCandidates, book);
-  if (match) authorReuse.remember(signal, book.work.author, match.name, book.id, hardcoverAuthor);
+  if (match) authorReuse.remember(signal, book.work.author, match.name, book.id, {
+    authorCatalog: hardcoverAuthor,
+    seedRecords: selectDetectiveSeedEvidence(providerCandidates, book),
+  });
   return match?.writeCandidate
     ? { ...match, writeCandidate: retainedCandidates.retain(match.writeCandidate, book.id) }
     : match;
@@ -455,7 +462,8 @@ export async function findMissingSeriesBooks(
   const scopedSeriesBookIds = new Set(seriesBookIds ?? []);
   // Reuse only the exact author query already completed in this same
   // investigation; a new retry/controller always issues its own lookup.
-  const reusedHardcoverAuthor = hardcoverAuthorReuse.take(signal, author, seriesName, seriesBookIds ?? []);
+  const seedHandoff = hardcoverAuthorReuse.take(signal, author, seriesName, seriesBookIds ?? []);
+  const reusedHardcoverAuthor = seedHandoff?.authorCatalog;
   // An entry point is a hint, not a limit on discovery. Include every owned
   // installment carrying the same verified series identity as additional
   // anchors, even when the library grouped authors into separate clusters.
@@ -592,9 +600,33 @@ export async function findMissingSeriesBooks(
         candidate.membershipClaims?.some((claim) => detectiveSeriesNamesCompatible(claim.seriesName, seriesName)))
         .map((candidate) => candidate.work.key)).size;
     }
-    const assembled = assembleDetectiveCandidates(seriesName, author, providerCandidates, seriesBooks, overrides);
+    // Re-evaluate raw seed evidence alongside fresh roster evidence. Never
+    // copy the seed's verification decision or opaque write reference.
+    // Provider counts above describe roster retrieval, not this handoff.
+    const seedRecords = seedHandoff?.seedRecords ?? [];
+    const assembled = assembleDetectiveCandidates(seriesName, author, [...providerCandidates, ...seedRecords], seriesBooks, overrides);
     if (import.meta.env.DEV) {
       console.info('[Series Detective] discovery diagnostics', { seriesName, ...assembled.diagnostics });
+      // Bounded catalog-only evidence summary; no credentials, reader IDs,
+      // library state, raw descriptions, or mutation references.
+      console.info('[Series Detective] roster evidence', JSON.stringify({
+        seedRecords: seedRecords.length,
+        rows: assembled.candidates.slice(0, 20).map((candidate) => {
+          const claims = candidate.membershipClaims ?? [];
+          const assessment = assessDetectiveClaims(candidate.seriesName, claims, candidate.evidenceDisputed);
+          return {
+            title: candidate.work.title,
+            editionTitle: candidate.edition.title,
+            editionSource: candidate.edition.source,
+            verification: candidate.verification,
+            position: candidate.position,
+            evidenceDisputed: Boolean(candidate.evidenceDisputed),
+            assessment,
+            claims: claims.slice(0, 12).map(({ provider, seriesName, position }) => ({ provider, seriesName, position })),
+            claimCount: claims.length,
+          };
+        }),
+      }));
     }
     return assembled.candidates;
   };
