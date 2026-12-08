@@ -1,5 +1,5 @@
 import type { DetectiveMergeCandidate } from './seriesDetectiveMerge';
-import { canonicalDetectiveSeries, canonicalDetectiveAuthor, normalizeDetectiveText, comparableDetectiveTitle, detectiveSeriesNamesCompatible } from './seriesDetectiveEvidence';
+import { canonicalDetectiveSeries, canonicalDetectiveAuthor, normalizeDetectiveText, comparableDetectiveTitle, detectiveSeriesNamesCompatible, detectiveKnownAuthorsCompatible } from './seriesDetectiveEvidence';
 
 // Only explicit bibliographic branding qualifies for a cross-author roster.
 // A topical subtitle such as "A Hades and Persephone Romance" is not branding.

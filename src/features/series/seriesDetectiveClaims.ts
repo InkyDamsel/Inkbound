@@ -2,7 +2,7 @@ import type { SeriesDetectiveMatch } from './seriesDetective';
 import type { UserBookRecord } from '../../types';
 import type { DetectiveMergeCandidate } from './seriesDetectiveMerge';
 import type { SeriesDetectiveSource } from './seriesDetectiveCatalogTypes';
-import { detectiveSeriesNamesCompatible, canonicalDetectiveSeries, comparableDetectiveTitle, detectiveEditionIsbns, detectiveIsbnsOverlap, detectiveKnownAuthorsCompatible, detectiveTitleSeriesHints } from './seriesDetectiveEvidence';
+import { detectiveSeriesNamesCompatible, canonicalDetectiveSeries, comparableDetectiveTitle, comparableDetectiveIdentityTitle, detectiveEditionIsbns, detectiveIsbnsOverlap, detectiveKnownAuthorsCompatible, detectiveTitleSeriesHints } from './seriesDetectiveEvidence';
 
 /** Raw provider assertions. Work-source overlap is deliberately not evidence here. */
 export interface DetectiveMembershipClaim {
@@ -157,4 +157,53 @@ export function reportedDetectiveOrder(candidate: import('./seriesDetective').Se
     return { position: titlePositions[0], source: candidate.edition.source + ' title metadata' };
   }
   return null;
+}
+
+/** Normalize only explicit bibliographic qualifiers for a read-only hint.
+ * A colon subtitle is not generally interchangeable with the base title.
+ * Recognize a named series novella/novel suffix, not arbitrary subtitles. */
+export const detectiveDiscoveryTitle = (title: string, series: string): string => {
+  const colon = title.indexOf(':');
+  if (colon > 0) {
+    const suffix = title.slice(colon + 1).trim();
+    const label = suffix.match(/^(?:a|an)\s+(.+?)\s+(?:novella|novel|short story)(?:\s*\(([^()]+)\))?\s*$/i);
+    if (label && detectiveSeriesNamesCompatible(label[1], series)
+      && (!label[2] || detectiveSeriesNamesCompatible(label[2], series))) {
+      return comparableDetectiveIdentityTitle(title.slice(0, colon), series);
+    }
+  }
+  return comparableDetectiveIdentityTitle(title, series);
+};
+
+/** Evidence is taken from unmerged records naming this exact literary work,
+ * not from a shared ISBN, work ID or a related translated/placeholder title.
+ * A conflict in the full retained claims still blocks this order hint.
+ * This projection is strictly for display; it cannot clear a dispute. */
+export function directDetectiveDiscoveryOrder(
+  candidate: import('./seriesDetective').SeriesDetectiveCandidate,
+  raw: readonly DetectiveMergeCandidate[],
+): { position: number; source: string } | undefined {
+  const title = detectiveDiscoveryTitle(candidate.work.title, candidate.seriesName);
+  if (!title) return undefined;
+  const all = assessDetectiveClaims(candidate.seriesName, candidate.membershipClaims);
+  if (all.conflicting || all.positionConflict) return undefined;
+  const matching = raw.filter((record) => !record.evidenceDisputed
+    && detectiveDiscoveryTitle(record.work.title, candidate.seriesName) === title
+    && record.work.authors.some((author) => candidate.work.authors.some((name) => detectiveKnownAuthorsCompatible(author, name))))
+    .flatMap((record) => (record.membershipClaims ?? []).filter((claim) =>
+      claim.provider === record.provider && detectiveSeriesNamesCompatible(claim.seriesName, candidate.seriesName)));
+  const confidence = assessDetectiveClaims(candidate.seriesName, matching);
+  if (confidence.conflicting || confidence.positionConflict) return undefined;
+  const numbered = matching.filter((claim) => typeof claim.position === 'number' && Number.isFinite(claim.position) && claim.position >= 0);
+  const positions = [...new Set(numbered.map((claim) => claim.position))];
+  if (positions.length !== 1 || positions[0] === null) return undefined;
+  // Do not display a direct hint if the selected row's explicit numbered
+  // title or any retained structured position contradicts it.
+  const otherPositions = [
+    ...(candidate.membershipClaims ?? []).filter((claim) => detectiveSeriesNamesCompatible(claim.seriesName, candidate.seriesName)).map((claim) => claim.position),
+    ...detectiveTitleSeriesHints(candidate.work.title, candidate.edition.title, candidate.edition.subtitle)
+      .filter((hint) => detectiveSeriesNamesCompatible(hint.name, candidate.seriesName)).map((hint) => hint.position),
+  ];
+  if (otherPositions.some((position) => position !== null && position !== positions[0])) return undefined;
+  return { position: positions[0], source: [...new Set(numbered.map((claim) => claim.provider))].join(', ') };
 }

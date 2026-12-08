@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import type { SeriesRosterEntry } from '../../features/series/seriesDetectiveRoster';
-import { summarizeSeriesRoster } from '../../features/series/seriesDetectiveRoster';
-import { reportedDetectiveOrder } from '../../features/series/seriesDetectiveClaims';
+import { summarizeSeriesRoster, rosterReportedOrder } from '../../features/series/seriesDetectiveRoster';
 import { detectiveSeriesNamesCompatible } from '../../features/series/seriesDetectiveEvidence';
 import { getCanonicalProgressPercentage } from '../../features/reading/bookReadingState';
 import { readingStatusLabelForBook } from '../../features/reading/customReadingStatuses';
@@ -15,8 +14,8 @@ interface Props {
 
 const orderLabel = (entry: SeriesRosterEntry): string => {
   if (entry.position !== null) return `Book ${entry.position}`;
-  const reported = entry.candidate && reportedDetectiveOrder(entry.candidate);
-  return reported ? `Reported book ${reported.position}` : 'Order not confirmed';
+  const reported = rosterReportedOrder(entry);
+  return reported ? `${entry.candidate?.evidenceDisputed ? 'Suggested book' : 'Reported book'} ${reported.position}` : 'Order not confirmed';
 };
 
 const hasWriteReference = (entry: SeriesRosterEntry): boolean =>
@@ -47,7 +46,7 @@ const RosterRow: React.FC<{ entry: SeriesRosterEntry; onOpenBook?: Props['onOpen
   const reviewOnly = missing && !hasWriteReference(entry);
   const ownershipReview = entry.candidate?.ownershipReview;
   const candidate = entry.candidate;
-  const reportedOrder = entry.position === null && candidate ? reportedDetectiveOrder(candidate) : null;
+  const reportedOrder = rosterReportedOrder(entry);
   const catalogMembership = candidate && !candidate.evidenceDisputed && candidate.membershipClaims?.some((claim) => detectiveSeriesNamesCompatible(claim.seriesName, candidate.seriesName));
   const book = entry.book;
   // Only a provider-supplied Amazon identifier may form a direct product URL.
@@ -68,11 +67,11 @@ const RosterRow: React.FC<{ entry: SeriesRosterEntry; onOpenBook?: Props['onOpen
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-[#e5c158]">{orderLabel(entry)}</span>
             <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${missing ? 'bg-[#c5a059]/20 text-[#f3dbad]' : 'bg-emerald-400/15 text-emerald-200'}`}>
-              {missing ? (reviewOnly ? (ownershipReview ? 'Check library match' : catalogMembership ? 'Catalog-reported member' : 'Possible series member') : 'Not in your library') : 'In your library'}
+              {missing ? (reviewOnly ? (ownershipReview ? 'Check library match' : candidate?.evidenceDisputed ? 'Check edition identity' : catalogMembership ? 'Catalog-reported member' : 'Possible series member') : 'Not in your library') : 'In your library'}
             </span>
           </div>
           <p className="mt-1 font-serif text-base text-[#f3dbad]">{entry.title}</p>
-          {reportedOrder && <p className="text-[11px] text-stone-400">Order reported by {reportedOrder.source}; not independently verified.</p>}
+          {reportedOrder && <p className="text-[11px] text-stone-400">Order reported by {reportedOrder.source}; {candidate?.evidenceDisputed ? 'edition identity needs review' : 'not independently verified'}.</p>}
           {entry.subtitle && <p className="text-xs text-stone-300">{entry.subtitle}</p>}
           <p className="text-xs text-stone-400">{entry.authors || 'Author unverified'}</p>
           <Facts entry={entry} />
@@ -99,7 +98,7 @@ const RosterRow: React.FC<{ entry: SeriesRosterEntry; onOpenBook?: Props['onOpen
           <p className="mt-2 font-semibold">{entry.title}</p>
           <p>{entry.authors || 'Author unverified'}</p>
           <p className="mt-2">Proposed series: <strong>{entry.candidate.seriesName}</strong></p>
-          <p>Order: {orderLabel(entry)}{reportedOrder ? ` (${reportedOrder.source}; not independently verified)` : ''}</p>
+          <p>Order: {orderLabel(entry)}{reportedOrder ? ` (${reportedOrder.source}; ${candidate?.evidenceDisputed ? 'edition identity needs review' : 'not independently verified'})` : ''}</p>
           <p>Catalog source: {entry.candidate.edition.source}</p>
           {entry.isbn && <p>ISBN: {entry.isbn}</p>}
           <div className="mt-3 flex flex-wrap items-center gap-3 text-xs">

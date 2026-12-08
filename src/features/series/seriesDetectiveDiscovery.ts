@@ -4,8 +4,8 @@ import type { SeriesOverrides } from './seriesOverrides';
 import { resolveEffectiveSeriesMetadata } from './seriesLibrary';
 import { canonicalDetectiveAuthor, canonicalDetectiveSeries, detectiveEditionIsbns, detectiveObservedWorkKeys, detectiveIsbnsOverlap, comparableDetectiveTitle, comparableDetectiveIdentityTitle, detectiveKnownAuthorsCompatible, detectiveSeriesNamesCompatible, detectiveTitleSeriesHints } from './seriesDetectiveEvidence';
 import { mergeDetectiveCandidates, detectiveCandidatesAreSameWork, type DetectiveMergeCandidate } from './seriesDetectiveMerge';
-import { assessDetectiveClaims, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
-import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, isDetectiveRosterNoise, isDetectiveSeriesTitleCandidate } from './seriesDetectiveBranding';
+import { assessDetectiveClaims, directDetectiveDiscoveryOrder, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
+import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, isDetectiveRosterNoise, isDetectiveCombinedTitle, isDetectiveSeriesTitleCandidate } from './seriesDetectiveBranding';
 
 const safeDetectiveTrim = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
 
@@ -164,7 +164,7 @@ export function assembleDetectiveCandidates(
   // Filter obvious products before merging so an adaptation cannot lend its
   // series number or publisher to a different novel.
   const isNoise = (candidate: DetectiveMergeCandidate) =>
-    isDetectiveRosterNoise(candidate, seriesName);
+    isDetectiveRosterNoise(candidate, seriesName) || isDetectiveCombinedTitle(candidate, seriesName, providerCandidates);
   const isOwnedAnchor = (candidate: DetectiveMergeCandidate) => seriesBooks.some((book) =>
     comparableDetectiveTitle(book.work.title, seriesName) === comparableDetectiveTitle(candidate.work.title, seriesName)
     && candidate.work.authors.some((name) => detectiveKnownAuthorsCompatible(book.work.author, name)));
@@ -407,5 +407,12 @@ export function assembleDetectiveCandidates(
     if (b.position !== null) return 1;
     return a.work.title.localeCompare(b.work.title);
   });
-  return { candidates, diagnostics: { ...diagnostics, uniqueWorks: candidates.length } };
+  // The preview can show a source-attributed direct order even when the
+  // merged work is disputed. Never change candidate.position or verification.
+  const discoveryCandidates = candidates.map((candidate) => {
+    if (!candidate.evidenceDisputed || candidate.position !== null) return candidate;
+    const discoveryOrder = directDetectiveDiscoveryOrder(candidate, eligibleProviderCandidates);
+    return discoveryOrder ? { ...candidate, discoveryOrder } : candidate;
+  });
+  return { candidates: discoveryCandidates, diagnostics: { ...diagnostics, uniqueWorks: candidates.length } };
 }

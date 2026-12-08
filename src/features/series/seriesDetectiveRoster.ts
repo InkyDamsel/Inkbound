@@ -1,4 +1,5 @@
 import type { Edition, UserBookRecord } from '../../types';
+import { detectiveDiscoveryTitle, reportedDetectiveOrder } from './seriesDetectiveClaims';
 import type {
   SeriesDetectiveCandidate,
   SeriesDetectiveResult,
@@ -73,10 +74,22 @@ const entryFromBook = (
   };
 };
 
+/** The UI and sort use the same display projection; never use this number
+ * as canonical order or apply it to an owned book with a different title. */
+export const rosterReportedOrder = (entry: SeriesRosterEntry) => {
+  const candidate = entry.candidate;
+  if (!candidate || entry.position !== null) return null;
+  if (entry.book && detectiveDiscoveryTitle(entry.title, candidate.seriesName)
+    !== detectiveDiscoveryTitle(candidate.work.title, candidate.seriesName)) return null;
+  return candidate.evidenceDisputed ? candidate.discoveryOrder ?? null : reportedDetectiveOrder(candidate);
+};
+
 const byPositionThenTitle = (a: SeriesRosterEntry, b: SeriesRosterEntry): number => {
-  if (a.position !== null && b.position !== null && a.position !== b.position) return a.position - b.position;
-  if (a.position !== null && b.position === null) return -1;
-  if (a.position === null && b.position !== null) return 1;
+  const left = a.position ?? rosterReportedOrder(a)?.position ?? null;
+  const right = b.position ?? rosterReportedOrder(b)?.position ?? null;
+  if (left !== null && right !== null && left !== right) return left - right;
+  if (left !== null && right === null) return -1;
+  if (left === null && right !== null) return 1;
   return a.title.localeCompare(b.title);
 };
 

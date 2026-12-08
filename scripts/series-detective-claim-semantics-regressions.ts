@@ -8,6 +8,10 @@ import {
 } from '../src/features/series/seriesDetectiveClaims';
 import { assembleDetectiveCandidates } from '../src/features/series/seriesDetectiveDiscovery';
 import { comparableDetectiveIdentityTitle } from '../src/features/series/seriesDetectiveEvidence';
+import { directDetectiveDiscoveryOrder, detectiveDiscoveryTitle } from '../src/features/series/seriesDetectiveClaims';
+import { isDetectiveCombinedTitle } from '../src/features/series/seriesDetectiveBranding';
+import { buildSeriesRoster } from '../src/features/series/seriesDetectiveRoster';
+import { classifySeriesCandidates } from '../src/features/series/seriesDetectiveDiscovery';
 
 const requestedSeries = 'Fixture Saga';
 const fixtureAuthor = 'A. Reader';
@@ -285,3 +289,30 @@ const genuineDispute = assembleDetectiveCandidates(requestedSeries, fixtureAutho
 assert.ok(genuineDispute.diagnostics.titleDisputes.length > 0);
 assert.equal(genuineDispute.candidates.every((candidate) => !canPersistDetectiveMembership(candidate)), true);
 console.log('Detective retailer edition identity and dispute diagnostics regressions passed.');
+
+ // Distinguish direct discovery evidence from disputed edition identity.
+const directDispute = { ...reportedCandidate, evidenceDisputed: true };
+assert.deepEqual(directDetectiveDiscoveryOrder(directDispute, [hardcover]), { position: 2, source: 'hardcover' });
+assert.equal(directDetectiveDiscoveryOrder(directDispute, [fixtureRecord('hardcover', { title: 'Different Novel', isbn13: sharedIsbn })]), undefined);
+assert.equal(directDetectiveDiscoveryOrder(directDispute, [{ ...hardcover, evidenceDisputed: true }]), undefined);
+assert.equal(directDetectiveDiscoveryOrder({ ...directDispute, membershipClaims: [...hardcover.membershipClaims!, ...wrongPosition.membershipClaims!] }, [hardcover]), undefined);
+assert.equal(directDetectiveDiscoveryOrder(directDispute, [hardcover, wrongPosition]), undefined);
+assert.equal(canPersistDetectiveMembership({ ...directDispute, discoveryOrder: directDetectiveDiscoveryOrder(directDispute, [hardcover]) }), false);
+assert.equal(detectiveDiscoveryTitle('A Little Story: A Fixture Saga Novella (Fixture Saga)', requestedSeries), detectiveDiscoveryTitle('A Little Story', requestedSeries));
+assert.notEqual(detectiveDiscoveryTitle('A Little Story: A Different Saga Novella', requestedSeries), detectiveDiscoveryTitle('A Little Story', requestedSeries));
+const firstNovel = fixtureRecord('hardcover', { title: 'First Novel', workId: 'first', position: 1 });
+const combinedTitle = fixtureRecord('hardcover', { title: 'First Novel / Second Novel', workId: 'bundle', position: 1 });
+assert.equal(isDetectiveCombinedTitle(combinedTitle, requestedSeries, [firstNovel, hardcover]), true);
+assert.equal(isDetectiveCombinedTitle(combinedTitle, requestedSeries, [firstNovel]), false);
+assert.equal(isDetectiveCombinedTitle(combinedTitle, requestedSeries, [firstNovel, { ...hardcover, membershipClaims: [] }]), false);
+const combinedDiscovery = assembleDetectiveCandidates(requestedSeries, fixtureAuthor, [firstNovel, hardcover, combinedTitle], []);
+assert.equal(combinedDiscovery.candidates.length, 2);
+assert.equal(combinedDiscovery.candidates.some((candidate) => candidate.work.title.includes(' / ')), false);
+const projected = { ...directDispute, discoveryOrder: { position: 2, source: 'hardcover' } };
+const firstCandidate = { ...reportedCandidate, work: firstNovel.work, edition: firstNovel.edition, membershipClaims: firstNovel.membershipClaims };
+const unknown = { ...reportedCandidate, work: { ...reportedCandidate.work, title: 'Aardvark Story', key: 'unknown' }, membershipClaims: [] };
+const projectionResult = classifySeriesCandidates(requestedSeries, [unknown, projected, firstCandidate], []);
+const projectionRows = buildSeriesRoster(projectionResult, [], () => null);
+assert.deepEqual(projectionRows.map((entry) => entry.title), ['First Novel', 'Second Novel', 'Aardvark Story']);
+assert.ok(projectionRows.every((entry) => entry.position === null));
+console.log('Detective direct discovery order, combined-title and preview sorting regressions passed.');

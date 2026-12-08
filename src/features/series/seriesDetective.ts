@@ -114,6 +114,9 @@ export interface SeriesDetectiveCandidate {
   verification?: 'verified' | 'review';
   membershipClaims?: DetectiveMembershipClaim[];
   evidenceDisputed?: boolean;
+  /** Direct, title-matched catalog order for discovery only, even if a
+   * separate edition identity is disputed. Never canonical write evidence. */
+  discoveryOrder?: { position: number; source: string };
   /** Read-only ownership review reason; never an assertion of nonownership. */
   ownershipReview?: 'conflicting-identifiers' | 'multiple-library-matches' | 'possible-alternate-title';
 }
