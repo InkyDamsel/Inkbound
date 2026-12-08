@@ -1492,6 +1492,36 @@ assert.ok(quickPlan.includes('intitle:"Anchor Novel" inauthor:"A. Reader"'));
 assert.equal(quickPlan.some((query) => /book 1000000000|Other Novel/.test(query)), false);
 assert.deepEqual(planQuickDetectiveQueries({ seriesName: '', author: '', knownPositions: [] }), []);
 import { createDetectiveRequestScope } from '../src/features/series/seriesDetectiveRequestScope';
+import { createDetectiveAuthorReuse } from '../src/features/series/seriesDetectiveAuthorReuse';
+// Only the same live investigation and exact query may reuse a response.
+{
+  const reuse = createDetectiveAuthorReuse<{ status: string; groups: string[] }>();
+  const first = new AbortController();
+  const second = new AbortController();
+  const partial = { status: 'partial', groups: ['known work'] };
+  const remember = () => reuse.remember(first.signal, 'A. Reader', 'Fixture Saga', 'anchor', partial);
+  remember();
+  assert.equal(reuse.take(second.signal, 'A. Reader', 'Fixture Saga', ['anchor']), undefined);
+  assert.equal(reuse.take(first.signal, ' A. Reader ', 'Fixture Saga', ['anchor']), partial);
+  assert.equal(reuse.take(first.signal, 'A. Reader', 'Fixture Saga', ['anchor']), undefined);
+  remember();
+  assert.equal(reuse.take(first.signal, 'Different Author', 'Fixture Saga', ['anchor']), undefined);
+  remember();
+  assert.equal(reuse.take(first.signal, 'A. Reader', 'Other Series', ['anchor']), undefined);
+  remember();
+  assert.equal(reuse.take(first.signal, 'A. Reader', 'Fixture Saga', ['other']), undefined);
+  remember(); reuse.forget(first.signal);
+  assert.equal(reuse.take(first.signal, 'A. Reader', 'Fixture Saga', ['anchor']), undefined);
+  remember(); first.abort();
+  assert.equal(reuse.take(first.signal, 'A. Reader', 'Fixture Saga', ['anchor']), undefined);
+  remember();
+  assert.equal(reuse.take(first.signal, 'A. Reader', 'Fixture Saga', ['anchor']), undefined);
+  assert.equal(reuse.take(undefined, 'A. Reader', 'Fixture Saga', ['anchor']), undefined);
+  const failed = { status: 'unavailable', groups: [] };
+  reuse.remember(second.signal, 'A. Reader', 'Fixture Saga', 'anchor', failed);
+  assert.equal(reuse.take(second.signal, 'A. Reader', 'Fixture Saga', ['anchor']), failed);
+}
+console.log('Detective one-investigation Hardcover author reuse regressions passed.');
 async function verifyDetectiveRequestBudget() {
   const scope = createDetectiveRequestScope(undefined, 10);
   try {

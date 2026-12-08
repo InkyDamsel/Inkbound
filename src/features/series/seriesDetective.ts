@@ -41,16 +41,21 @@ import { createDetectiveRequestScope, type DetectiveRequestFailure } from './ser
 import { hasExplicitDetectiveSeriesBrand } from './seriesDetectiveBranding';
 import { assembleDetectiveCandidates, classifySeriesCandidates } from './seriesDetectiveDiscovery';
 import { createDetectiveCandidateRegistry } from './seriesDetectiveCandidateRegistry';
+import { createDetectiveAuthorReuse } from './seriesDetectiveAuthorReuse';
 export { classifySeriesCandidates, findLibraryBookForCandidate, resolveDetectiveOwnership } from './seriesDetectiveDiscovery';
 
 // Only this engine can retain evidence in the live registry. UI events select
 // opaque references; they cannot supply or register replacement evidence.
 const detectiveCandidateRegistry = createDetectiveCandidateRegistry();
+let hardcoverAuthorReuse = createDetectiveAuthorReuse<SeriesDetectiveCatalogResponse>();
 export const resolveDetectiveAddReferences = (references: unknown) =>
   detectiveCandidateRegistry.resolveAdds(references);
 export const resolveDetectiveUpdateReferences = (requests: unknown) =>
   detectiveCandidateRegistry.resolveUpdates(requests);
-export const clearDetectiveCandidateReferences = () => detectiveCandidateRegistry.clear();
+export const clearDetectiveCandidateReferences = () => {
+  detectiveCandidateRegistry.clear();
+  hardcoverAuthorReuse = createDetectiveAuthorReuse<SeriesDetectiveCatalogResponse>();
+};
 
 const safeDetectiveTrim = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
 
@@ -249,6 +254,8 @@ export async function detectSeriesForBook(
   // Capture the registry generation before requests start, so an account
   // change cannot authorize an older request that happens to finish later.
   const retainedCandidates = detectiveCandidateRegistry.begin(signal);
+  const authorReuse = hardcoverAuthorReuse;
+  authorReuse.forget(signal);
   const { workQuery, identifiers } = buildSeriesDetectionQueries(book);
   const scope = createDetectiveRequestScope(signal);
   const emptyGoogle = (): DetectiveGoogleCatalog => ({ items: [], seriesTitlesById: {} });
@@ -298,6 +305,7 @@ export async function detectSeriesForBook(
 
   const match = selectDetectiveBookMembership(providerCandidates, book)
     ?? selectReportedDetectiveBookMembership(providerCandidates, book);
+  if (match) authorReuse.remember(signal, book.work.author, match.name, book.id, hardcoverAuthor);
   return match?.writeCandidate
     ? { ...match, writeCandidate: retainedCandidates.retain(match.writeCandidate, book.id) }
     : match;
@@ -445,6 +453,9 @@ export async function findMissingSeriesBooks(
   const retainedCandidates = detectiveCandidateRegistry.begin(signal);
   const overrides = options.overrides ?? {};
   const scopedSeriesBookIds = new Set(seriesBookIds ?? []);
+  // Reuse only the exact author query already completed in this same
+  // investigation; a new retry/controller always issues its own lookup.
+  const reusedHardcoverAuthor = hardcoverAuthorReuse.take(signal, author, seriesName, seriesBookIds ?? []);
   // An entry point is a hint, not a limit on discovery. Include every owned
   // installment carrying the same verified series identity as additional
   // anchors, even when the library grouped authors into separate clusters.
@@ -501,7 +512,9 @@ export async function findMissingSeriesBooks(
         anchorBooks: seriesBooks.map((book) => ({ title: book.work.title, author: book.work.author })),
         ownedIsbns,
       }), catalogFallback),
-      scope.run(() => searchSeriesDetectiveHardcover(author), catalogFallback),
+      scope.run(() => reusedHardcoverAuthor !== undefined
+        ? Promise.resolve(reusedHardcoverAuthor)
+        : searchSeriesDetectiveHardcover(author), catalogFallback),
       scope.run(() => searchSeriesDetectivePenguinRandomHouse(`${seriesName} ${author}`, true, {
         seriesName, anchorTitles: seriesBooks.map((book) => book.work.title),
       }), catalogFallback),
