@@ -7,6 +7,7 @@ import {
   type DetectiveMembershipClaim,
 } from '../src/features/series/seriesDetectiveClaims';
 import { assembleDetectiveCandidates } from '../src/features/series/seriesDetectiveDiscovery';
+import { comparableDetectiveIdentityTitle } from '../src/features/series/seriesDetectiveEvidence';
 
 const requestedSeries = 'Fixture Saga';
 const fixtureAuthor = 'A. Reader';
@@ -259,3 +260,28 @@ const oneSourceRoster = assembleDetectiveCandidates(requestedSeries, fixtureAuth
 assert.equal(oneSourceRoster[0].position, null);
 assert.equal(canPersistDetectiveMembership(oneSourceRoster[0]), false);
 console.log('Detective seed-to-roster raw evidence handoff regressions passed.');
+
+ // An explicitly marked retailer edition is not a conflicting literary
+// title. A genuinely different subtitle/title still requires review.
+assert.equal(comparableDetectiveIdentityTitle('Second Novel (B&n Exclusive)', requestedSeries),
+  comparableDetectiveIdentityTitle('Second Novel (Fixture Saga, Book 2)', requestedSeries));
+assert.notEqual(comparableDetectiveIdentityTitle('Second Novel (Different Story)', requestedSeries),
+  comparableDetectiveIdentityTitle('Second Novel', requestedSeries));
+assert.notEqual(comparableDetectiveIdentityTitle('Different Novel (B&N Exclusive)', requestedSeries),
+  comparableDetectiveIdentityTitle('Second Novel', requestedSeries));
+const retailEdition = fixtureRecord('hardcover', { title: 'Second Novel (B&N Exclusive)', isbn13: sharedIsbn });
+const retailOther = fixtureRecord('google-books', { title: 'Second Novel (Fixture Saga, Book 2)',
+  seriesName: 'Other Saga', isbn13: sharedIsbn, structured: false, claims: [] });
+const retailRoster = assembleDetectiveCandidates(requestedSeries, fixtureAuthor, [retailEdition, retailOther], [ownedAnchor]);
+const retailRow = retailRoster.candidates.find((candidate) => candidate.seriesName === requestedSeries);
+assert.ok(retailRow);
+assert.equal(retailRow.evidenceDisputed, false);
+assert.equal(canPersistDetectiveMembership(retailRow), false);
+assert.equal(reportedDetectiveOrder(retailRow)?.position, 2);
+const genuineDispute = assembleDetectiveCandidates(requestedSeries, fixtureAuthor, [
+  fixtureRecord('hardcover', { isbn13: sharedIsbn }),
+  fixtureRecord('google-books', { title: 'Different Novel', isbn13: sharedIsbn }),
+], [ownedAnchor]);
+assert.ok(genuineDispute.diagnostics.titleDisputes.length > 0);
+assert.equal(genuineDispute.candidates.every((candidate) => !canPersistDetectiveMembership(candidate)), true);
+console.log('Detective retailer edition identity and dispute diagnostics regressions passed.');

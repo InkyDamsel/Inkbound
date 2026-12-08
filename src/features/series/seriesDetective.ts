@@ -611,9 +611,20 @@ export async function findMissingSeriesBooks(
       // library state, raw descriptions, or mutation references.
       console.info('[Series Detective] roster evidence', JSON.stringify({
         seedRecords: seedRecords.length,
+        titleDisputes: assembled.diagnostics.titleDisputes,
         rows: assembled.candidates.slice(0, 20).map((candidate) => {
           const claims = candidate.membershipClaims ?? [];
           const assessment = assessDetectiveClaims(candidate.seriesName, claims, candidate.evidenceDisputed);
+          // Group repeated assertions for diagnostics only; the full original
+          // evidence is retained and evaluated above. Keep distinct series IDs
+          // distinct without exposing external record identifiers.
+          const grouped = new Map<string, { provider: string; seriesName: string; position: number | null; count: number }>();
+          for (const claim of claims) {
+            const key = JSON.stringify([claim.provider, claim.seriesName, claim.position, claim.externalSeriesId ?? null]);
+            const existing = grouped.get(key);
+            if (existing) existing.count++;
+            else grouped.set(key, { provider: claim.provider, seriesName: claim.seriesName, position: claim.position, count: 1 });
+          }
           return {
             title: candidate.work.title,
             editionTitle: candidate.edition.title,
@@ -622,7 +633,8 @@ export async function findMissingSeriesBooks(
             position: candidate.position,
             evidenceDisputed: Boolean(candidate.evidenceDisputed),
             assessment,
-            claims: claims.slice(0, 12).map(({ provider, seriesName, position }) => ({ provider, seriesName, position })),
+            claims: [...grouped.values()].slice(0, 24),
+            distinctClaimGroups: grouped.size,
             claimCount: claims.length,
           };
         }),

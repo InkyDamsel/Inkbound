@@ -2,7 +2,7 @@ import type { UserBookRecord } from '../../types';
 import type { SeriesDetectiveCandidate, SeriesDetectiveOwnedEntry, SeriesDetectiveResult } from './seriesDetective';
 import type { SeriesOverrides } from './seriesOverrides';
 import { resolveEffectiveSeriesMetadata } from './seriesLibrary';
-import { canonicalDetectiveAuthor, canonicalDetectiveSeries, detectiveEditionIsbns, detectiveObservedWorkKeys, detectiveIsbnsOverlap, comparableDetectiveTitle, detectiveKnownAuthorsCompatible, detectiveSeriesNamesCompatible, detectiveTitleSeriesHints } from './seriesDetectiveEvidence';
+import { canonicalDetectiveAuthor, canonicalDetectiveSeries, detectiveEditionIsbns, detectiveObservedWorkKeys, detectiveIsbnsOverlap, comparableDetectiveTitle, comparableDetectiveIdentityTitle, detectiveKnownAuthorsCompatible, detectiveSeriesNamesCompatible, detectiveTitleSeriesHints } from './seriesDetectiveEvidence';
 import { mergeDetectiveCandidates, detectiveCandidatesAreSameWork, type DetectiveMergeCandidate } from './seriesDetectiveMerge';
 import { assessDetectiveClaims, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
 import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, isDetectiveRosterNoise, isDetectiveSeriesTitleCandidate } from './seriesDetectiveBranding';
@@ -147,6 +147,17 @@ export function assembleDetectiveCandidates(
   seriesBooks: UserBookRecord[], overrides: SeriesOverrides = {},
 ) {
   const seen = new Map<string, SeriesDetectiveCandidate>();
+  const titleDisputes: Array<{ stage: string; left: string; right: string; leftSource: string; rightSource: string }> = [];
+  const noteTitleDispute = (stage: string, left: { work: { title: string }; edition: { source: string } },
+    right: { work: { title: string }; edition: { source: string } }) => {
+    const row = { stage, left: left.work.title, right: right.work.title,
+      leftSource: left.edition.source, rightSource: right.edition.source };
+    if (titleDisputes.length < 24 && !titleDisputes.some((entry) => JSON.stringify(entry) === JSON.stringify(row))) {
+      titleDisputes.push(row);
+    }
+  };
+  const noteMergeDispute = (left: DetectiveMergeCandidate, right: DetectiveMergeCandidate) =>
+    noteTitleDispute('merge', left, right);
   // Position is ordering metadata, never work identity. Providers frequently
   // omit or misreport it, so pruning to one candidate per position can delete
   // legitimate sibling works. Merge/dedupe by work identity and ISBN only.
@@ -161,7 +172,7 @@ export function assembleDetectiveCandidates(
   // Do not allow boxed sets or adaptations to strengthen unrelated novels.
   const ownedAnchorRecords = providerCandidates.filter(isOwnedAnchor);
   const eligibleProviderCandidates = providerCandidates.filter((candidate) => !isNoise(candidate));
-  const mergedProviderCandidates = mergeDetectiveCandidates(eligibleProviderCandidates)
+  const mergedProviderCandidates = mergeDetectiveCandidates(eligibleProviderCandidates, noteMergeDispute)
     .filter((candidate) => !isNoise(candidate));
 
   const addCandidate = (candidate: SeriesDetectiveCandidate) => {
@@ -189,7 +200,9 @@ export function assembleDetectiveCandidates(
     const targetKey = isbnMatch?.[0] ?? key;
     const current = seen.get(targetKey);
     const conflictingTitles = Boolean(current
-      && comparableDetectiveTitle(current.work.title, current.seriesName) !== titleKey);
+      && comparableDetectiveIdentityTitle(current.work.title, current.seriesName)
+        !== comparableDetectiveIdentityTitle(candidate.work.title, candidate.seriesName));
+    if (current && conflictingTitles) noteTitleDispute('roster-dedup', current, candidate);
     const proposed = conflictingTitles ? { ...candidate, verification: 'review' as const } : candidate;
     if (!current || (current.verification !== 'verified' && proposed.verification === 'verified')
       || (current.verification === proposed.verification && !current.edition.coverUrl && proposed.edition.coverUrl)) {
@@ -216,6 +229,7 @@ export function assembleDetectiveCandidates(
     rejectedAuthor: 0,
     rejectedEvidence: 0,
     admitted: 0,
+    titleDisputes,
     providerCounts: Object.fromEntries(
       ['google-books', 'open-library', 'hardcover', 'penguin-random-house']
         .map((provider) => [provider, providerCandidates.filter((candidate) => candidate.provider === provider).length]),
@@ -250,7 +264,7 @@ export function assembleDetectiveCandidates(
 
   // Collected editions that the reader owns remain visible with their own
   // catalog metadata, but are never offered as missing installments.
-  for (const candidate of mergeDetectiveCandidates(ownedAnchorRecords.filter(isNoise))) {
+  for (const candidate of mergeDetectiveCandidates(ownedAnchorRecords.filter(isNoise), noteMergeDispute)) {
     addCandidate({
       work: candidate.work, edition: candidate.edition, seriesName, position: null,
       verification: 'review', membershipClaims: candidate.membershipClaims,
@@ -316,9 +330,12 @@ export function assembleDetectiveCandidates(
     // Group separation must not conceal different titles attached to an
     // identical edition or observed provider work ID. Keep those conflicts
     // distinct from harmless membership in another series or reading order.
-    const evidenceDisputed = related.some((other) => other.evidenceDisputed
-      || ((sharedEdition(other) || sharedWorkIdentity(other))
-        && comparableDetectiveTitle(other.work.title, seriesName) !== comparableDetectiveTitle(candidate.work.title, seriesName)));
+    const identityConflicts = related.filter((other) =>
+      (sharedEdition(other) || sharedWorkIdentity(other))
+      && comparableDetectiveIdentityTitle(other.work.title, seriesName)
+        !== comparableDetectiveIdentityTitle(candidate.work.title, seriesName));
+    identityConflicts.forEach((other) => noteTitleDispute('shared-identifier', candidate, other));
+    const evidenceDisputed = related.some((other) => other.evidenceDisputed) || identityConflicts.length > 0;
     const confidence = assessDetectiveClaims(resolvedSeriesName, membershipClaims, evidenceDisputed);
     const independentlyCorroborated = confidence.membershipVerified;
     const anchoredSeriesIdentity = sharesAnchoredSeriesId(membershipClaims, resolvedSeriesName);

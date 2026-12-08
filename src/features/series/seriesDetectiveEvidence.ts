@@ -61,6 +61,12 @@ export const comparableDetectiveTitle = (value?: string, seriesName?: string): s
   return normalizeDetectiveText(title);
 };
 
+/** Explicit retailer edition labels are not alternate literary titles.
+ * Use only at dispute comparisons after work/edition identity has been
+ * established. Do not broaden the search or ownership matching rules. */
+export const comparableDetectiveIdentityTitle = (value?: string, seriesName?: string): string =>
+  comparableDetectiveTitle(value?.replace(/\s*[\[(]\s*(?:b\s*&\s*n|barnes\s*&\s*noble)\s+exclusive(?:\s+edition)?\s*[\])]/gi, ''), seriesName);
+
 export const canonicalDetectiveAuthor = (value?: string): string => {
   const raw = typeof value === 'string' ? value.trim() : '';
   if (!raw) return '';

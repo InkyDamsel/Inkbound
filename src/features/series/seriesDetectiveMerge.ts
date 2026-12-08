@@ -219,6 +219,7 @@ const mergeWork = (
 
 export const mergeDetectiveCandidates = (
   candidates: DetectiveMergeCandidate[],
+  onTitleDispute?: (left: DetectiveMergeCandidate, right: DetectiveMergeCandidate) => void,
 ): DetectiveMergeCandidate[] => {
   const merged: DetectiveMergeCandidate[] = [];
 
@@ -286,6 +287,9 @@ export const mergeDetectiveCandidates = (
     }
 
     const series = mergeSeries(current, incoming);
+    if (comparableWorkTitle(current.work.title) !== comparableWorkTitle(incoming.work.title)) {
+      onTitleDispute?.(current, incoming);
+    }
     merged[workIndex] = {
       work: mergeWork(current.work, incoming.work, currentEditions),
       edition: chosenEdition,
