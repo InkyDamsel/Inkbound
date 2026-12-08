@@ -84,7 +84,10 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
           const metadata = resolveEffectiveSeriesMetadata(candidate, requestOverrides);
           return Boolean(metadata && detectiveSeriesNamesCompatible(metadata.name, seriesToInvestigate.name));
         });
-        const seriesBookIds = scopedBooks.map((candidate) => candidate.id);
+        // The selected library book is the investigation anchor even before
+        // its series metadata is saved. This is read-only lookup context,
+        // not a membership assertion or permission to update the book.
+        const seriesBookIds = [...new Set([currentBook.id, ...scopedBooks.map((candidate) => candidate.id)])];
         const seriesAuthors = [...new Set(scopedBooks.map((candidate) => candidate.work.author.trim()).filter(Boolean))];
         // Match the Series tab's "Various authors" convention for shared worlds.
         const author = seriesAuthors.length > 1 ? '' : (seriesAuthors[0] || currentBook.work.author);

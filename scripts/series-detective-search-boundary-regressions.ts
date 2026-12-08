@@ -396,6 +396,9 @@ assert.match(detectiveMutationSource, /!canPersistDetectiveMembership\(candidate
 assert.match(detectiveMutationSource, /resolveDetectiveOwnership\(candidate, books, overrides\)/);
 assert.match(detectiveMutationSource, /existing\?\.source === 'manual'/);
 assert.match(detectiveMutationSource, /verifiedDetectiveWritePosition\(candidate\)/);
+assert.match(detectiveLookupSource, /const seriesBookIds = \[\.\.\.new Set\(\[currentBook\.id, \.\.\.scopedBooks\.map\(\(candidate\) => candidate\.id\)\]\)\]/);
+assert.match(detectiveLookupSource, /findMissingSeriesBooks\([\s\S]*?controller\.signal,\s*seriesBookIds,/);
+assert.match(detectiveEngineSource, /scopedSeriesBookIds\.has\(book\.id\)/);
 assert.match(detectiveLookupSource, /detail: \{ bookId: book.id, candidateRef: match.writeCandidate.candidateRef \}/);
 assert.match(detectiveRosterSource, /candidateRef: entry.candidate!.candidateRef!/);
 assert.match(detectiveRosterSource, /detail: \{ candidateRefs \}/);
