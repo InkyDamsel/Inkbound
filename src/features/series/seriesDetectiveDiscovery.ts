@@ -144,7 +144,7 @@ export const classifySeriesCandidates = (
  * not trusted candidates; this is also the entry point for fixture tests. */
 export function assembleDetectiveCandidates(
   seriesName: string, author: string, providerCandidates: DetectiveMergeCandidate[],
-  seriesBooks: UserBookRecord[], overrides: SeriesOverrides = {},
+  seriesBooks: UserBookRecord[], overrides: SeriesOverrides = {}, strictCatalogChoice = false,
 ) {
   const seen = new Map<string, SeriesDetectiveCandidate>();
   const titleDisputes: Array<{ stage: string; left: string; right: string; leftSource: string; rightSource: string }> = [];
@@ -248,8 +248,10 @@ export function assembleDetectiveCandidates(
     ...(candidate.seriesStructured && candidate.seriesName ? [candidate.seriesName] : []),
   ]);
   const hasRequestedAnchor = anchorHints.some((name) => detectiveSeriesNamesCompatible(name, seriesName));
-  const anchoredSeriesAliases = new Set(anchorHints.filter((name) =>
-    !hasRequestedAnchor || detectiveSeriesNamesCompatible(name, seriesName)).map(canonicalDetectiveSeries));
+  const anchoredSeriesAliases = new Set(strictCatalogChoice
+    ? [canonicalDetectiveSeries(seriesName)]
+    : anchorHints.filter((name) =>
+      !hasRequestedAnchor || detectiveSeriesNamesCompatible(name, seriesName)).map(canonicalDetectiveSeries));
   const sharesAnchoredSeriesId = (claims: readonly DetectiveMembershipClaim[], name: string) =>
     claims.some((claim) => Boolean(claim.externalSeriesId)
       && detectiveSeriesNamesCompatible(claim.seriesName, name)
@@ -264,7 +266,8 @@ export function assembleDetectiveCandidates(
 
   // Collected editions that the reader owns remain visible with their own
   // catalog metadata, but are never offered as missing installments.
-  for (const candidate of mergeDetectiveCandidates(ownedAnchorRecords.filter(isNoise), noteMergeDispute)) {
+  for (const candidate of mergeDetectiveCandidates(ownedAnchorRecords.filter((candidate) => isNoise(candidate) && (!strictCatalogChoice
+    || candidate.membershipClaims?.some((claim) => detectiveSeriesNamesCompatible(claim.seriesName, seriesName)))), noteMergeDispute)) {
     addCandidate({
       work: candidate.work, edition: candidate.edition, seriesName, position: null,
       verification: 'review', membershipClaims: candidate.membershipClaims,

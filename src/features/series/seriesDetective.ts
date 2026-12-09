@@ -508,7 +508,7 @@ export async function findMissingSeriesBooks(
   if (choice.kind === 'invalid') throw new DOMException('Series choice expired. Retry discovery.', 'AbortError');
   const ordinaryHandoff = hardcoverAuthorReuse.take(signal, author, seriesName, seriesBookIds ?? []);
   const seedHandoff = choice.kind === 'selected' ? choice.result : ordinaryHandoff;
-  const reusedHardcoverAuthor = choice.kind === 'selected' && !author.trim() ? undefined : seedHandoff?.authorCatalog;
+  const reusedHardcoverAuthor = seedHandoff?.authorCatalog;
   // An entry point is a hint, not a limit on discovery. Include every owned
   // installment carrying the same verified series identity as additional
   // anchors, even when the library grouped authors into separate clusters.
@@ -649,7 +649,11 @@ export async function findMissingSeriesBooks(
     // copy the seed's verification decision or opaque write reference.
     // Provider counts above describe roster retrieval, not this handoff.
     const seedRecords = seedHandoff?.seedRecords ?? [];
-    const assembled = assembleDetectiveCandidates(seriesName, author, [...providerCandidates, ...seedRecords], seriesBooks, overrides);
+    // Explicit catalog choices must never fall back to the custom/renamed
+    // collection alias expansion when the selected label is missing upstream.
+    const assembled = choice.kind === 'selected'
+      ? assembleDetectiveCandidates(seriesName, author, [...providerCandidates, ...seedRecords], seriesBooks, overrides, true)
+      : assembleDetectiveCandidates(seriesName, author, [...providerCandidates, ...seedRecords], seriesBooks, overrides);
     if (import.meta.env.DEV) {
       console.info('[Series Detective] discovery diagnostics', { seriesName, ...assembled.diagnostics });
       // Bounded catalog-only evidence summary; no credentials, reader IDs,
@@ -692,6 +696,7 @@ export async function findMissingSeriesBooks(
   // pagination/completeness signals. Ownership is classified against the live
   // library for each request.
   const discovered = await discoverCandidates().finally(() => scope.dispose());
+  if (choice.kind === 'selected' && !choice.isCurrent()) throw new DOMException('Series choice expired. Retry discovery.', 'AbortError');
   // An ambiguous seed is an exploration, not permission to write. Even
   // independently corroborated roster rows issue no opaque save reference.
   const candidates = discovered.map((candidate) => choice.kind === 'selected'

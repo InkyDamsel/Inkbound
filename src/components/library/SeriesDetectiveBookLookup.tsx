@@ -75,7 +75,7 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
       && !controller.signal.aborted && contextRef.current === requestContext;
     chooseRef.current = null; setAlternatives([]);
     setLoading(true); setError(''); setMatch(null); setResult(null); setAttempted(true); setApplied(false);
-    const loadRoster = async (seriesToInvestigate: { name: string } | null) => {
+    const loadRoster = async (seriesToInvestigate: { name: string } | null, explicitChoice = false) => {
       if (seriesToInvestigate && library) {
         const scopedBooks = library.filter((candidate) => {
           const metadata = resolveEffectiveSeriesMetadata(candidate, requestOverrides);
@@ -87,7 +87,7 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
         const seriesBookIds = [...new Set([currentBook.id, ...scopedBooks.map((candidate) => candidate.id)])];
         const seriesAuthors = [...new Set(scopedBooks.map((candidate) => candidate.work.author.trim()).filter(Boolean))];
         // Match the Series tab's "Various authors" convention for shared worlds.
-        const author = seriesAuthors.length > 1 ? '' : (seriesAuthors[0] || currentBook.work.author);
+        const author = explicitChoice ? currentBook.work.author : seriesAuthors.length > 1 ? '' : (seriesAuthors[0] || currentBook.work.author);
         const missing = await findMissingSeriesBooks(
           seriesToInvestigate.name,
           author,
@@ -117,7 +117,7 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
           if (!isCurrentRequest() || savedSeriesRef.current || !choices.includes(choice)) return;
           chooseRef.current = null;
           setAlternatives([]); setMatch(choice); setResult(null); setError(''); setLoading(true);
-          finish(loadRoster(choice));
+          finish(loadRoster(choice, true));
         };
         return;
       }
