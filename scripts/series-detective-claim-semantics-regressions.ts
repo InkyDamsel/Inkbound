@@ -6,7 +6,7 @@ import {
   selectDetectiveBookMembership, selectReportedDetectiveBookMembership, selectDetectiveSeedEvidence, reportedDetectiveOrder, verifiedDetectiveWritePosition,
   type DetectiveMembershipClaim,
 } from '../src/features/series/seriesDetectiveClaims';
-import { assembleDetectiveCandidates } from '../src/features/series/seriesDetectiveDiscovery';
+import { assembleDetectiveCandidates, describeDetectiveMembershipPreviews } from '../src/features/series/seriesDetectiveDiscovery';
 import { comparableDetectiveIdentityTitle } from '../src/features/series/seriesDetectiveEvidence';
 import { directDetectiveDiscoveryOrder, detectiveDiscoveryTitle } from '../src/features/series/seriesDetectiveClaims';
 import { createDetectiveChoiceHandoff } from '../src/features/series/seriesDetectiveAuthorReuse';
@@ -400,3 +400,30 @@ const absentChosenLabel = assembleDetectiveCandidates('Absent Catalog Label', fi
   [hardcover, sameProviderOther, unrelatedRosterRecord], [seedBook], {}, true).candidates;
 assert.equal(absentChosenLabel.length, 0, 'Explicit choice must not relabel an unrelated anchored catalog series');
 console.log('Detective multiple-membership choice and read-only handoff regressions passed.');
+
+// The reader sees catalog evidence for each membership without selecting it.
+// Other-order branding and structured flags alone cannot leak into a chosen roster.
+const otherOrderBranded = fixtureRecord('hardcover', { title: 'Other Order Novel', subtitle: 'Other Saga', workId: 'other-order-only', position: 3 });
+const strictlyScoped = assembleDetectiveCandidates('Other Saga', fixtureAuthor,
+  [hardcover, sameProviderOther, otherOrderBranded], [seedBook], {}, true).candidates;
+assert.ok(strictlyScoped.some((row) => row.work.title === 'Second Novel'));
+assert.ok(strictlyScoped.every((row) => row.work.title !== 'Other Order Novel'));
+const nextOriginal = fixtureRecord('hardcover', { title: 'Third Novel', workId: 'third', position: 3 });
+const nextOther = fixtureRecord('hardcover', { title: 'Other Reading Order Novel', workId: 'fourth', seriesName: 'Other Saga', seriesId: 'other-series', position: 2 });
+const comparisonRecords = [hardcover, sameProviderOther, nextOriginal, nextOther, otherOrderBranded];
+const comparisonBefore = JSON.stringify([comparisonRecords, seedBook]);
+const compared = describeDetectiveMembershipPreviews(sameProviderChoices, comparisonRecords, seedBook);
+assert.deepEqual(compared.map((choice) => choice.name), sameProviderChoices.map((choice) => choice.name));
+assert.ok(compared.every((choice) => choice.preview && !choice.writeCandidate && choice.position === null));
+const originalPreview = compared.find((choice) => choice.name === requestedSeries)!.preview!;
+const otherPreview = compared.find((choice) => choice.name === 'Other Saga')!.preview!;
+assert.ok(originalPreview.rows.some((row) => row.title === 'Third Novel' && row.position === 3));
+assert.ok(originalPreview.rows.every((row) => row.title !== 'Other Reading Order Novel'));
+assert.ok(otherPreview.rows.some((row) => row.title === 'Other Reading Order Novel' && row.position === 2));
+assert.ok(otherPreview.rows.every((row) => row.title !== 'Third Novel' && row.title !== 'Other Order Novel'));
+assert.equal(JSON.stringify([comparisonRecords, seedBook]), comparisonBefore);
+assert.ok(compared.every((choice) => choice.preview!.rows.every((row) => !Object.hasOwn(row, 'candidateRef'))));
+assert.equal(isDetectiveRosterNoise(fixtureRecord('hardcover', { title: 'A Fixture Saga Collection: First Novel / Second Novel / Third Novel - Alternate Title' }), requestedSeries), true);
+assert.equal(isDetectiveRosterNoise(fixtureRecord('hardcover', { title: 'The Collection: A Novel' }), requestedSeries), false);
+assert.equal(isDetectiveRosterNoise(fixtureRecord('hardcover', { title: 'First Novel / Second Novel' }), requestedSeries), false);
+console.log('Detective automatic membership comparison and strict catalog scope regressions passed.');

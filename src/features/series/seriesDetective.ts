@@ -39,7 +39,7 @@ import { selectDetectiveBookMembership, selectReportedDetectiveBookMembership, s
 import { mapWithConcurrency, planQuickDetectiveQueries } from './seriesDetectiveQueryPlan';
 import { createDetectiveRequestScope, type DetectiveRequestFailure } from './seriesDetectiveRequestScope';
 import { hasExplicitDetectiveSeriesBrand } from './seriesDetectiveBranding';
-import { assembleDetectiveCandidates, classifySeriesCandidates } from './seriesDetectiveDiscovery';
+import { assembleDetectiveCandidates, classifySeriesCandidates, describeDetectiveMembershipPreviews } from './seriesDetectiveDiscovery';
 import { createDetectiveCandidateRegistry, projectDetectiveRosterCandidates } from './seriesDetectiveCandidateRegistry';
 import { createDetectiveAuthorReuse, createDetectiveChoiceHandoff } from './seriesDetectiveAuthorReuse';
 export { classifySeriesCandidates, findLibraryBookForCandidate, resolveDetectiveOwnership } from './seriesDetectiveDiscovery';
@@ -102,6 +102,11 @@ export interface SeriesDetectiveMatch {
   /** A catalog-reported series is a discovery hint, not write authority. */
   reportedBy?: import('./seriesDetectiveCatalogTypes').SeriesDetectiveSource[];
   reportedPosition?: number;
+  /** Bounded, read-only comparison of catalog records already retrieved. */
+  preview?: {
+    candidateCount: number;
+    rows: Array<{ title: string; position: number | null; source: string; disputed: boolean; verifiedOrder: boolean }>;
+  };
   /** Display evidence from verified seed detection; saving requires its issued reference. */
   writeCandidate?: SeriesDetectiveCandidate;
 }
@@ -330,7 +335,7 @@ export async function detectSeriesForBook(
     signal, book.work.author, book.id, alternatives.map((choice) => choice.name),
     { authorCatalog: hardcoverAuthor, seedRecords: selectDetectiveSeedEvidence(providerCandidates, book) },
   );
-  if (offered) onAlternatives?.(alternatives);
+  if (offered) onAlternatives?.(describeDetectiveMembershipPreviews(alternatives, providerCandidates, book));
   if (import.meta.env.DEV) {
     const catalogStatus = (result: SeriesDetectiveCatalogResponse) => ({
       status: result.providerStatus ?? 'not-reported', errorCode: result.providerErrorCode, groups: result.groups.length,

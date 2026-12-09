@@ -155,15 +155,28 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
       {savedSeries && <p className="mt-3 text-sm">Saved series: <strong className="text-[#e5c158]">{savedSeries.name}</strong> · {savedSeries.position === null ? 'Order not recorded' : `Book ${savedSeries.position}`} <span className="text-xs text-stone-400">(from your library)</span></p>}
       {attempted && !loading && !error && !match && !savedSeries && !alternatives.length && <div className="mt-3 space-y-1"><p className="font-semibold">No verified series match returned</p><p className="text-xs text-stone-400">This does not mean the book is standalone. The catalog data may be missing, unavailable, or insufficient to verify a match. No book metadata was changed.</p></div>}
       {!loading && !error && !savedSeries && alternatives.length > 1 && <div className="mt-4 space-y-3">
-        <p className="font-semibold">Multiple series memberships reported</p>
-        <p className="text-xs text-stone-300">Choose which catalog series to explore. These names may represent different reading orders or alternate catalog labels. No series will be saved from this investigation.</p>
-        {alternatives.map((choice) => <button type="button" key={choice.name}
-          className="block w-full rounded-xl border border-[#c5a059]/40 bg-[#150d1b] p-3 text-left hover:border-[#c5a059] focus-visible:outline focus-visible:outline-[#e5c158]"
-          onClick={() => chooseRef.current?.(choice)}>
-          <span className="block font-serif text-base text-[#f3dbad]">{choice.name}</span>
-          <span className="mt-1 block text-xs text-stone-300">{choice.reportedPosition !== undefined ? `Reported book ${choice.reportedPosition} · ` : ''}Reported by {choice.reportedBy?.join(', ')}</span>
-          <span className="mt-1 block text-xs text-[#e5c158]">Explore series</span>
-        </button>)}
+        <p className="font-semibold">Catalogs report that this book belongs to a series</p>
+        <p className="text-xs text-stone-300">More than one series name or reading order was found. Detective compared the available catalog records below. These may be alternate names or different reading orders; the primary series and their relationship are not yet confirmed. You do not need to know the series name to compare them.</p>
+        {alternatives.map((choice) => <div key={choice.name}
+          className="rounded-xl border border-[#c5a059]/40 bg-[#150d1b] p-3">
+          <p className="font-serif text-base text-[#f3dbad]">{choice.name}</p>
+          <p className="mt-1 text-xs text-stone-300">{choice.reportedPosition !== undefined ? `Your book: reported book ${choice.reportedPosition} · ` : 'Your book: order not confirmed · '}Reported by {choice.reportedBy?.join(', ')}</p>
+          {choice.preview ? <div className="mt-3 space-y-1">
+            <p className="text-xs font-semibold text-stone-200">Books reported under this name</p>
+            {choice.preview.rows.length ? <ul className="space-y-1">
+              {choice.preview.rows.map((row, index) => <li key={index} className="text-xs text-stone-300">
+                <span className="font-semibold text-[#e5c158]">{row.position === null ? 'Order unknown' : row.verifiedOrder ? `Book ${row.position}` : `Reported book ${row.position}`}</span>
+                {' · '}{row.title}
+                {row.disputed && <span className="text-amber-200"> · edition identity needs review</span>}
+                {row.source && <span className="text-stone-400"> · {row.source}</span>}
+              </li>)}
+            </ul> : <p className="text-xs text-stone-400">No other catalog candidates could be assembled from the initial lookup.</p>}
+            <p className="text-xs text-stone-400">Initial catalog preview: {choice.preview.rows.length} of {choice.preview.candidateCount} candidate rows. May contain alternate editions; not a complete series.</p>
+          </div> : <p className="mt-2 text-xs text-stone-400">Preview not compared within this lookup's limit.</p>}
+          <button type="button" className="mt-3 rounded-lg border border-[#c5a059]/60 px-3 py-2 text-xs font-semibold text-[#e5c158] hover:bg-[#c5a059]/10"
+            onClick={() => chooseRef.current?.(choice)}>Investigate this reading order further</button>
+        </div>)}
+        <p className="text-xs text-stone-400">Preview only. No series metadata will be saved from this investigation.</p>
       </div>}
       {attempted && !loading && !error && savedSeries && <p className="mt-2 text-xs text-stone-400">Discovery uses your saved series as its starting point. Your saved series information remains unchanged.</p>}
       {result?.providerReports && <div role="status" className="mt-3 rounded-xl border border-amber-400/30 p-3 text-xs text-amber-100"><p className="font-semibold">Catalog coverage is incomplete.</p><p className="mt-1">{result.providerReports.map((report) => `${report.provider}: ${report.status}${report.errorCode ? ` (${report.errorCode})` : ''}${report.workCount !== undefined ? ` — ${report.workCount} work records, ${report.membershipWorkCount ?? 0} with explicit membership` : ''}`).join(' · ')}</p></div>}

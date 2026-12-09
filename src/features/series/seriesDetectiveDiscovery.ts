@@ -1,10 +1,10 @@
 import type { UserBookRecord } from '../../types';
-import type { SeriesDetectiveCandidate, SeriesDetectiveOwnedEntry, SeriesDetectiveResult } from './seriesDetective';
+import type { SeriesDetectiveCandidate, SeriesDetectiveOwnedEntry, SeriesDetectiveResult, SeriesDetectiveMatch } from './seriesDetective';
 import type { SeriesOverrides } from './seriesOverrides';
 import { resolveEffectiveSeriesMetadata } from './seriesLibrary';
 import { canonicalDetectiveAuthor, canonicalDetectiveSeries, detectiveEditionIsbns, detectiveObservedWorkKeys, detectiveIsbnsOverlap, comparableDetectiveTitle, comparableDetectiveIdentityTitle, detectiveKnownAuthorsCompatible, detectiveSeriesNamesCompatible, detectiveTitleSeriesHints } from './seriesDetectiveEvidence';
 import { mergeDetectiveCandidates, detectiveCandidatesAreSameWork, type DetectiveMergeCandidate } from './seriesDetectiveMerge';
-import { assessDetectiveClaims, directDetectiveDiscoveryOrder, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
+import { assessDetectiveClaims, directDetectiveDiscoveryOrder, reportedDetectiveOrder, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
 import { hasExplicitDetectiveSeriesBrand, classifyDetectiveSeriesAdmission, isDetectiveRosterNoise, isDetectiveCombinedTitle, isDetectiveSeriesTitleCandidate } from './seriesDetectiveBranding';
 
 const safeDetectiveTrim = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
@@ -299,6 +299,14 @@ export function assembleDetectiveCandidates(
     const resolvedSeriesName = primaryIsRelevant ? primarySeriesName
       : (candidate.membershipClaims ?? []).find((claim) =>
         anchoredSeriesAliases.has(canonicalDetectiveSeries(claim.seriesName)))?.seriesName ?? primarySeriesName;
+    // For an explicitly selected catalog membership, weaker branding or a
+    // claim about another reading order cannot admit a row. Keep all raw
+    // claims intact for conflict assessment and other membership previews.
+    if (strictCatalogChoice && !(candidate.membershipClaims ?? []).some((claim) =>
+      detectiveSeriesNamesCompatible(claim.seriesName, seriesName))) {
+      diagnostics.rejectedEvidence += 1;
+      return;
+    }
     const titleHints = detectiveTitleSeriesHints(candidate.work.title, candidate.edition.title, candidate.work.subtitle, candidate.edition.subtitle);
     const anchoredMembership = Boolean(resolvedSeriesName
       && ((candidate.membershipClaims ?? []).some((claim) => detectiveSeriesNamesCompatible(claim.seriesName, resolvedSeriesName))
@@ -418,4 +426,45 @@ export function assembleDetectiveCandidates(
     return discoveryOrder ? { ...candidate, discoveryOrder } : candidate;
   });
   return { candidates: discoveryCandidates, diagnostics: { ...diagnostics, uniqueWorks: candidates.length } };
+}
+
+/** Compare the already retrieved seed catalog, not guessed aliases or new
+ * provider requests. Preview rows are catalog candidates, not an exhaustive
+ * work list. Matching names/positions do not establish series equivalence.
+ * No candidate objects or mutation references leave this projection. */
+export function describeDetectiveMembershipPreviews(
+  alternatives: readonly SeriesDetectiveMatch[],
+  records: DetectiveMergeCandidate[],
+  book: UserBookRecord,
+): SeriesDetectiveMatch[] {
+  const comparisonLimit = 6;
+  const rowLimit = 12;
+  return alternatives.map((alternative, index) => {
+    // Copy only the public read-only membership summary, even if a caller
+    // accidentally supplies a verified seed match.
+    const { name, discoveryAuthor, reportedBy, reportedPosition } = alternative;
+    const choice: SeriesDetectiveMatch = { name, discoveryAuthor, reportedBy, reportedPosition, position: null };
+    if (index >= comparisonLimit) return choice;
+    const assembled = assembleDetectiveCandidates(name, book.work.author, records, [book], {}, true);
+    const rows = assembled.candidates.filter((candidate) =>
+      candidate.membershipClaims?.some((claim) => detectiveSeriesNamesCompatible(claim.seriesName, name)))
+      .map((candidate) => {
+        const reported = candidate.evidenceDisputed ? candidate.discoveryOrder : reportedDetectiveOrder(candidate);
+        return {
+          title: candidate.work.title,
+          position: candidate.position ?? reported?.position ?? null,
+          source: reported?.source ?? [...new Set((candidate.membershipClaims ?? [])
+            .filter((claim) => detectiveSeriesNamesCompatible(claim.seriesName, name))
+            .map((claim) => claim.provider))].sort().join(', '),
+          disputed: Boolean(candidate.evidenceDisputed),
+          verifiedOrder: candidate.position !== null,
+        };
+      }).sort((left, right) => {
+        if (left.position !== null && right.position !== null && left.position !== right.position) return left.position - right.position;
+        if (left.position !== null && right.position === null) return -1;
+        if (left.position === null && right.position !== null) return 1;
+        return left.title.localeCompare(right.title);
+      });
+    return { ...choice, preview: { candidateCount: rows.length, rows: rows.slice(0, rowLimit) } };
+  });
 }
