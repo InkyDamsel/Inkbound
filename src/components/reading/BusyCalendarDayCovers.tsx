@@ -22,6 +22,6 @@ export function BusyCalendarDayCovers({ total, covers }: { total: number; covers
         </span>
       ))}
     </span>
-    <span title={`${total - visible.length} more books read`} aria-hidden="true" className="absolute right-1 top-1 z-30 hidden max-w-[55%] truncate rounded-full bg-black/75 px-1 py-0.5 text-[8px] font-bold text-white sm:block">+{total - visible.length}</span>
+    <span title={`${total - visible.length} more books read`} aria-hidden="true" className="absolute right-1 top-1 z-30 hidden max-w-[calc(100%_-_1.75rem)] truncate rounded-full bg-black/75 px-1 py-0.5 text-[9px] font-bold leading-4 text-white sm:block">+{total - visible.length}</span>
   </>;
 }

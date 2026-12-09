@@ -24,4 +24,7 @@ assert.ok(screen.includes('<ShareReadingCalendar month={visibleMonth} books={boo
 assert.ok(screen.includes('onClick={() => setSelectedDate(date)}'));
 assert.ok(screen.includes('!busyDay && visibleBooks.length > 0'));
 assert.ok(screen.includes('selectedSessionBooks.map'));
+assert.ok(screen.includes("busyDay ? 'sm:absolute sm:left-1 sm:top-0.5' : ''"), 'Reserve the top row only on crowded desktop cells');
+assert.ok(screen.includes("busyDay ? 'max-w-[calc(100%_-_0.75rem)] truncate' : ''"), 'Keep busy-day duration inside its footer');
+assert.ok(renderToStaticMarkup(React.createElement(BusyCalendarDayCovers, { total: 8, covers })).includes('max-w-[calc(100%_-_1.75rem)]'));
 console.log('Interactive calendar busy-day cover preview regressions passed.');
