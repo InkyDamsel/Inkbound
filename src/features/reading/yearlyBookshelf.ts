@@ -54,7 +54,7 @@ export function yearlyShelfCanvasLayout(count: number) {
   const columns = Math.min(32, Math.max(8, Math.ceil(Math.sqrt(count * 1.2))));
   const rows = Math.max(3, Math.ceil(count / columns));
   const slotWidth = columns <= 12 ? 120 : 94;
-  const rowHeight = columns <= 12 ? 172 : 125;
+  const rowHeight = columns <= 12 ? 172 : 124;
   const margin = 48, header = 180, footer = 84;
   return { columns, rows, slotWidth, rowHeight, margin, header, footer,
     width: margin * 2 + columns * slotWidth, height: header + rows * rowHeight + footer };

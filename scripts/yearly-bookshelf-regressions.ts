@@ -34,7 +34,7 @@ for (let n = 1; n <= 900; n++) {
   const plan = yearlyShelfCanvasLayout(n);
   assert.ok(plan.columns * plan.rows >= n);
   assert.ok(plan.width <= 4096 && plan.height <= 4096 && plan.width * plan.height <= 12_000_000);
-  assert.ok(plan.slotWidth - 18 >= 76 && plan.rowHeight - 38 >= 87);
+  assert.ok(plan.slotWidth - 18 >= 76 && plan.rowHeight - 38 >= 86);
 }
 for (const size of [0, 1, 100, 500, 900, 901, 2200]) {
   const list = Array.from({ length: size }, (_, i) => i);

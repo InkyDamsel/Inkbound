@@ -13,6 +13,8 @@ import {
 import { localDateKey } from '../features/reading/sessionAnalytics';
 import { exportRuntimeBinaryFile, shareRuntimeBinaryFile } from '../platform/runtimeExport';
 import { fetchRuntimeMediaDataUrl } from '../platform/runtimeMedia';
+import { yearlyShelfYears, yearlyShelfSnapshot, yearlyShelfExportParts } from '../features/reading/yearlyBookshelf';
+import { createYearlyShelfPng } from '../features/reading/yearlyBookshelfExport';
 
 interface BookshelfThroughTimeScreenProps {
   books: UserBookRecord[];
@@ -24,6 +26,8 @@ type ShelfTheme = 'quiet-library' | 'cozy-evening' | 'midnight-study';
 
 interface ShelfPreferences {
   month: string;
+  view?: 'monthly' | 'yearly';
+  year?: string;
   theme: ShelfTheme;
   showRatings: boolean;
   showRereads?: boolean;
@@ -110,14 +114,27 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
     highlightNew: true,
   });
   const [shelfPage, setShelfPage] = useState(0);
+  const [exportPart, setExportPart] = useState(0);
+  const [exporting, setExporting] = useState(false);
   const [shareMessage, setShareMessage] = useState<string | null>(null);
 
   const selectedMonth = availableMonths.includes(preferences.month)
     ? preferences.month
     : availableMonths[availableMonths.length - 1];
   const selectedIndex = Math.max(0, availableMonths.indexOf(selectedMonth));
-  const shelfBooks = finishedBooks.filter((book) => readingMonthKey(book.dateFinished) === selectedMonth);
-  const booksFinishedThisMonth = shelfBooks;
+  const yearly = preferences.view === 'yearly';
+  const currentYear = localDateKey().slice(0, 4);
+  const availableYears = useMemo(() => yearlyShelfYears(books, currentYear), [books, currentYear]);
+  const shelfYear = preferences.year && availableYears.includes(preferences.year) ? preferences.year : currentYear;
+  const yearSnapshot = useMemo(() => yearlyShelfSnapshot(books, shelfYear), [books, shelfYear]);
+  const booksFinishedThisMonth = finishedBooks.filter((book) => readingMonthKey(book.dateFinished) === selectedMonth);
+  const shelfBooks = yearly ? yearSnapshot.entries.map((entry) => entry.book) : booksFinishedThisMonth;
+  const yearCounts = new Map(yearSnapshot.entries.map((entry) => [entry.book.id, entry.count]));
+  const exportParts = yearlyShelfExportParts(yearSnapshot.entries);
+  const safeExportPart = Math.min(exportPart, Math.max(0, exportParts.length - 1));
+  const periodLabel = yearly ? shelfYear : monthLabel(selectedMonth);
+  const totalFinished = yearly ? yearSnapshot.totalReads : shelfBooks.length;
+  const readCount = (book: UserBookRecord) => yearly ? (yearCounts.get(book.id) ?? 0) : getEffectiveRereadCount(book) + 1;
   const shelfRowCount = Math.max(MINIMUM_SHELF_ROWS, Math.ceil(shelfBooks.length / BOOKS_PER_SHELF));
   const shelfPageCount = Math.max(1, Math.ceil(shelfRowCount / SHELVES_PER_PAGE));
   const safeShelfPage = Math.min(shelfPage, shelfPageCount - 1);
@@ -128,7 +145,7 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
   const monthEnd = `${selectedMonth}-${String(new Date(selectedYear, selectedMonthNumber, 0).getDate()).padStart(2, '0')}`;
   // Match Reading Wrapped: report pages read during this calendar month using
   // the canonical session/history calculation, not full edition page counts.
-  const totalPages = getEffectivePagesReadForPeriod(books, sessions, monthStart, monthEnd);
+  const totalPages = getEffectivePagesReadForPeriod(books, sessions, yearly ? `${shelfYear}-01-01` : monthStart, yearly ? `${shelfYear}-12-31` : monthEnd);
   const averageRating = getAverageBookRating(shelfBooks) ?? 0;
   const highlightNew = preferences.highlightNew !== false;
   const showRereads = preferences.showRereads !== false;
@@ -136,7 +153,9 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
 
   useEffect(() => {
     setShelfPage(0);
-  }, [selectedMonth]);
+    setExportPart(0);
+    setShareMessage(null);
+  }, [selectedMonth, shelfYear, yearly]);
 
   const updatePreference = <K extends keyof ShelfPreferences>(key: K, value: ShelfPreferences[K]) => {
     setPreferences((current) => ({ ...current, [key]: value }));
@@ -148,6 +167,18 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
   };
 
   const createShelfPng = async () => {
+    if (yearly) {
+      const palettes: Record<ShelfTheme, { top: string; bottom: string; wood: string; accent: string }> = {
+        'quiet-library': { top: '#302923', bottom: '#171411', wood: '#68432f', accent: '#c5a059' },
+        'cozy-evening': { top: '#5a3929', bottom: '#211713', wood: '#7d4c31', accent: '#d29a6d' },
+        'midnight-study': { top: '#26283a', bottom: '#101119', wood: '#42352f', accent: '#d2ae68' },
+      };
+      return createYearlyShelfPng({ entries: exportParts[safeExportPart] ?? [], year: shelfYear,
+        totalReads: totalFinished, totalTitles: shelfBooks.length, part: safeExportPart, partCount: exportParts.length,
+        palette: palettes[preferences.theme], backgroundUrl: themeBackgroundImage,
+        showRatings: preferences.showRatings, showRereads,
+        stats: preferences.showStats ? { pages: totalPages, averageRating } : undefined });
+    }
     const width = 1600;
     const rowHeight = 225;
     const headerHeight = 235;
@@ -315,35 +346,39 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
       canvas.toBlob((result) => result ? resolve(result) : reject(new Error('Could not create the shelf PNG.')), 'image/png', 1);
     });
     const slug = selectedMonth.replace(/[^0-9-]+/g, '');
-    return { filename: `inkbound-reading-shelf-${slug}.png`, blob };
+    return { filename: `inkbound-reading-shelf-${slug}.png`, blob, fallbackCount: 0 };
   };
 
   const shareShelf = async () => {
+    if (exporting) return;
+    setExporting(true);
     setShareMessage(null);
     try {
-      const { filename, blob } = await createShelfPng();
+      const { filename, blob, fallbackCount } = await createShelfPng();
       const result = await shareRuntimeBinaryFile({
         filename,
         mimeType: 'image/png',
         contents: blob,
-        title: `My ${monthLabel(selectedMonth)} Inkbound shelf`,
-        text: `I finished ${shelfBooks.length} ${shelfBooks.length === 1 ? 'book' : 'books'} in ${monthLabel(selectedMonth)}. Made with Inkbound.`,
+        title: `My ${periodLabel} Inkbound shelf`,
+        text: `I finished ${totalFinished} ${totalFinished === 1 ? 'book' : 'books'} in ${periodLabel}. Made with Inkbound.`,
       });
-      setShareMessage(result === 'shared' ? 'Share sheet opened.' : 'Sharing is unavailable here, so the shelf was saved instead.');
+      setShareMessage((result === 'shared' ? 'Share sheet opened.' : 'Sharing is unavailable here, so the shelf was saved instead.') + (fallbackCount ? ` ${fallbackCount} unavailable covers were represented by title cards.` : ''));
     } catch (error) {
       setShareMessage(error instanceof Error ? error.message : 'Sharing was cancelled.');
-    }
+    } finally { setExporting(false); }
   };
 
   const saveShelf = async () => {
+    if (exporting) return;
+    setExporting(true);
     setShareMessage(null);
     try {
-      const { filename, blob } = await createShelfPng();
+      const { filename, blob, fallbackCount } = await createShelfPng();
       await exportRuntimeBinaryFile({ filename, mimeType: 'image/png', contents: blob });
-      setShareMessage('Shelf image saved.');
+      setShareMessage('Shelf image saved.' + (fallbackCount ? ` ${fallbackCount} unavailable covers were represented by title cards.` : ''));
     } catch (error) {
       setShareMessage(error instanceof Error ? error.message : 'Could not save the shelf image.');
-    }
+    } finally { setExporting(false); }
   };
 
   return (
@@ -354,21 +389,33 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
             <span className="inkbound-eyebrow">A living record of your reading year</span>
             <h2 className="mt-2 font-serif text-3xl text-[var(--ink-ivory)] sm:text-4xl">Bookshelf Through Time</h2>
             <p className="mt-3 text-sm leading-7 text-[var(--ink-muted)] sm:text-base">
-              Move through the months and see the books you finished in each part of your reading year.
+              {yearly ? 'Celebrate the stories you completed across an entire year.' : 'Move through the months and see the books you finished in each part of your reading year.'}
             </p>
           </div>
           <div className="flex min-w-0 w-full flex-wrap items-center gap-2 xl:w-auto">
-            <button type="button" onClick={() => void shareShelf()} disabled={shelfBooks.length === 0} className="quiet-shelf-primary-action min-h-11 shrink-0 justify-center disabled:opacity-40"><Share2 className="h-4 w-4" /> Share Shelf</button>
-            <button type="button" onClick={() => void saveShelf()} disabled={shelfBooks.length === 0} className="quiet-shelf-secondary-action min-h-11 shrink-0 justify-center disabled:opacity-40" aria-label="Save shelf PNG"><Download className="h-4 w-4" /> Save PNG</button>
+            <div role="group" aria-label="Shelf period" className="flex rounded-xl border border-[var(--ink-border-subtle)] p-1">
+              {(['monthly', 'yearly'] as const).map((view) => <button key={view} type="button" disabled={exporting} aria-pressed={(yearly ? 'yearly' : 'monthly') === view}
+                onClick={() => updatePreference('view', view)} className={`min-h-10 rounded-lg px-3 text-sm font-semibold ${(yearly ? 'yearly' : 'monthly') === view ? 'bg-[var(--ink-gold)] text-black' : 'text-[var(--ink-muted)]'}`}>{view === 'monthly' ? 'Monthly' : 'Yearly'}</button>)}
+            </div>
+            <button type="button" onClick={() => void shareShelf()} disabled={exporting || shelfBooks.length === 0} className="quiet-shelf-primary-action min-h-11 shrink-0 justify-center disabled:opacity-40"><Share2 className="h-4 w-4" /> Share Shelf</button>
+            <button type="button" onClick={() => void saveShelf()} disabled={exporting || shelfBooks.length === 0} className="quiet-shelf-secondary-action min-h-11 shrink-0 justify-center disabled:opacity-40" aria-label="Save shelf PNG"><Download className="h-4 w-4" /> Save PNG</button>
+            {yearly ? <label className="flex min-w-32 flex-col gap-1 rounded-xl border border-[var(--ink-border-subtle)] bg-[var(--ink-surface-soft)] px-3 py-2 text-xs text-[var(--ink-muted)]">Year
+              <select aria-label="Shelf year" disabled={exporting} value={shelfYear} onChange={(event) => updatePreference('year', event.target.value)} className="bg-[var(--ink-surface-soft)] text-base font-semibold text-[var(--ink-ivory)]">
+                {availableYears.map((year) => <option key={year} value={year}>{year}</option>)}
+              </select>
+            </label> : <>
             <button type="button" onClick={() => moveMonth(-1)} disabled={selectedIndex <= 0} className="quiet-shelf-icon-button shrink-0 disabled:opacity-30" aria-label="Previous month"><ChevronLeft /></button>
             <div className="min-w-0 flex-1 rounded-xl border border-[var(--ink-border-subtle)] bg-[var(--ink-surface-soft)] px-3 py-2 text-center xl:min-w-48 xl:flex-none xl:px-4">
               <span className="block text-[10px] uppercase tracking-wider text-[var(--ink-muted)] sm:text-xs">Shelf snapshot</span>
               <strong className="block truncate font-serif text-base text-[var(--ink-ivory)] sm:text-lg">{monthLabel(selectedMonth)}</strong>
             </div>
             <button type="button" onClick={() => moveMonth(1)} disabled={selectedIndex >= availableMonths.length - 1} className="quiet-shelf-icon-button shrink-0 disabled:opacity-30" aria-label="Next month"><ChevronRight /></button>
+            </>}
+            {yearly && exportParts.length > 1 && <label className="w-full text-xs text-[var(--ink-muted)]">Large shelf: save or share each numbered image to include every title. <select aria-label="Yearly shelf image part" disabled={exporting} value={safeExportPart} onChange={(event) => setExportPart(Number(event.target.value))} className="ml-2 rounded-lg border border-[var(--ink-border-subtle)] bg-[var(--ink-surface-soft)] p-2 text-[var(--ink-ivory)]">{exportParts.map((_, index) => <option key={index} value={index}>Part {index + 1} of {exportParts.length}</option>)}</select></label>}
           </div>
         </div>
       </header>
+      {exporting && <p role="status" className="px-1 text-sm text-[var(--ink-muted)]">Preparing your shelf image…</p>}
       {shareMessage && <p role="status" className="px-1 text-sm text-[var(--ink-muted)]">{shareMessage}</p>}
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_300px]">
@@ -386,16 +433,17 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
 
           <div className="relative z-10 flex min-w-0 flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0">
-              <span className="block truncate text-xs uppercase tracking-[0.24em] text-white/60">{monthLabel(selectedMonth)}</span>
+              <span className="block truncate text-xs uppercase tracking-[0.24em] text-white/60">{periodLabel}</span>
               <h3 className="mt-1 font-serif text-2xl text-white sm:text-3xl">Your Reading Shelf</h3>
-              <p className="mt-2 text-xs text-white/45">Every book here was finished in this month.</p>
+              <p className="mt-2 text-xs text-white/45">{yearly ? 'One cover per completed title, including all reading formats. Dated rereads count in the yearly total.' : 'Every book here was finished in this month.'}</p>
             </div>
             <div className="flex shrink-0 items-center gap-2 rounded-full border border-white/10 bg-black/15 px-3 py-2 text-xs text-white/60 backdrop-blur-sm">
               <Sparkles className="h-4 w-4 text-[var(--ink-gold-bright)]" />
-              <span>{shelfBooks.length.toLocaleString()} books</span>
+              <span>{yearly ? `${totalFinished.toLocaleString()} completed reads` : `${shelfBooks.length.toLocaleString()} books`}</span>
             </div>
           </div>
 
+          {yearly && shelfBooks.length === 0 && <p className="relative z-10 mt-8 rounded-xl border border-white/15 bg-black/20 p-5 text-center text-sm text-white/75">No completed books recorded for {shelfYear} yet.</p>}
           <div className="relative z-10 mt-8 space-y-7">
             {Array.from({ length: visibleShelfCount }, (_, visibleShelfIndex) => {
               const shelfIndex = pageStartShelf + visibleShelfIndex;
@@ -405,13 +453,13 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
                   <div className="overflow-x-auto overflow-y-visible overscroll-x-contain px-1 pb-1 sm:px-2">
                     <div className="bookshelf-row flex min-h-36 min-w-full w-max items-end gap-2 sm:gap-3">
                       {shelfSlice.map((book, index) => {
-                        const isNewThisMonth = readingMonthKey(book.dateFinished) === selectedMonth;
+                        const isNewThisMonth = !yearly && readingMonthKey(book.dateFinished) === selectedMonth;
                         const { height, width } = getShelfBookDimensions(book, index);
                         const edition = book.editions.find((item) => item.id === book.activeEditionId) ?? book.editions[0];
                         const coverUrl = edition?.coverUrl;
                         const fallbackGradient = edition?.coverGradient ?? 'from-[#76586d] to-[#30242d]';
                         const spineWidth = Math.max(12, Math.round(width * 0.24));
-                        const faceWidth = width - spineWidth + 1;
+                        const faceWidth = yearly ? width : width - spineWidth + 1;
 
                         return (
                           <button
@@ -423,7 +471,7 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
                             className={`group relative flex shrink-0 items-end transition-all duration-200 hover:-translate-y-2 focus-visible:-translate-y-2 ${isNewThisMonth && highlightNew ? 'drop-shadow-[0_0_10px_rgba(218,178,96,.28)]' : ''}`}
                             style={{ height, width }}
                           >
-                            <span
+                            {!yearly && <span
                               className={`relative z-20 flex h-full shrink-0 items-center justify-center overflow-hidden rounded-l-[3px] border border-white/15 bg-gradient-to-b ${fallbackGradient} shadow-lg`}
                               style={{
                                 width: spineWidth,
@@ -438,7 +486,7 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
                               <span className="max-w-[92px] -rotate-90 whitespace-nowrap text-[7px] font-semibold tracking-wide text-white drop-shadow-[0_1px_3px_rgba(0,0,0,.9)]">
                                 {book.work.title.length > 22 ? `${book.work.title.slice(0, 21)}…` : book.work.title}
                               </span>
-                            </span>
+                            </span>}
 
                             <span
                               className={`relative z-10 -ml-px block overflow-hidden rounded-r-[3px] border border-white/15 bg-gradient-to-b ${fallbackGradient} shadow-[5px_7px_14px_rgba(0,0,0,.42)] transition-transform duration-200 group-hover:translate-x-1 group-hover:-rotate-1 group-focus-visible:translate-x-1`}
@@ -448,7 +496,7 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
                                 <img
                                   src={coverUrl}
                                   alt={`Cover of ${book.work.title}`}
-                                  className="h-full w-full object-cover"
+                                  className={`h-full w-full ${yearly ? 'object-contain object-bottom' : 'object-cover'}`}
                                   loading="lazy"
                                   decoding="async"
                                   referrerPolicy="no-referrer"
@@ -463,9 +511,9 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
                               <span className="pointer-events-none absolute inset-x-0 top-0 h-1/3 bg-gradient-to-b from-white/10 to-transparent" />
                             </span>
 
-                            {((preferences.showRatings && book.rating) || (showRereads && getEffectiveRereadCount(book) > 0)) && (
+                            {((preferences.showRatings && book.rating) || (showRereads && readCount(book) > 1)) && (
                               <span className="absolute -bottom-1 right-0 z-30 rounded-md border border-white/10 bg-black/75 px-1.5 py-0.5 text-[8px] font-bold text-amber-200 shadow">
-                                {preferences.showRatings && book.rating ? `★ ${book.rating}` : ''}{preferences.showRatings && book.rating && showRereads && getEffectiveRereadCount(book) > 0 ? ' · ' : ''}{showRereads && getEffectiveRereadCount(book) > 0 ? `×${getEffectiveRereadCount(book) + 1}` : ''}
+                                {preferences.showRatings && book.rating ? `★ ${book.rating}` : ''}{preferences.showRatings && book.rating && showRereads && readCount(book) > 1 ? ' · ' : ''}{showRereads && readCount(book) > 1 ? `×${readCount(book)}` : ''}
                               </span>
                             )}
                             {isNewThisMonth && highlightNew && (
@@ -513,8 +561,8 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
 
           {preferences.showStats && (
             <div className="relative z-10 mt-8 grid grid-cols-2 gap-3 rounded-2xl border border-white/10 bg-black/20 p-4 text-center backdrop-blur-sm sm:grid-cols-4">
-              <div><strong className="block font-serif text-2xl text-white">{shelfBooks.length}</strong><span className="text-xs text-white/55">Books this month</span></div>
-              <div><strong className="block font-serif text-2xl text-white">{booksFinishedThisMonth.length}</strong><span className="text-xs text-white/55">Finished this month</span></div>
+              <div><strong className="block font-serif text-2xl text-white">{shelfBooks.length}</strong><span className="text-xs text-white/55">{yearly ? 'Titles on shelf' : 'Books this month'}</span></div>
+              <div><strong className="block font-serif text-2xl text-white">{totalFinished}</strong><span className="text-xs text-white/55">{yearly ? 'Completed reads' : 'Finished this month'}</span></div>
               <div><strong className="block font-serif text-2xl text-white">{totalPages.toLocaleString()}</strong><span className="text-xs text-white/55">Pages represented</span></div>
               <div><strong className="block font-serif text-2xl text-white">{averageRating ? averageRating.toFixed(1) : '—'}</strong><span className="text-xs text-white/55">Average rating</span></div>
             </div>
@@ -541,12 +589,12 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
             <span className="inkbound-eyebrow">Display</span>
             <label className="mt-4 flex min-h-11 items-center justify-between gap-4 text-sm text-[var(--ink-muted)]"><span className="inline-flex min-w-0 items-center gap-2"><Eye className="h-4 w-4 shrink-0" />Show ratings on books</span><input type="checkbox" checked={preferences.showRatings} onChange={(event) => updatePreference('showRatings', event.target.checked)} /></label>
             <label className="mt-3 flex min-h-11 items-center justify-between gap-4 text-sm text-[var(--ink-muted)]"><span className="inline-flex min-w-0 items-center gap-2"><Repeat2 className="h-4 w-4 shrink-0" />Show reread counts</span><input type="checkbox" checked={showRereads} onChange={(event) => updatePreference('showRereads', event.target.checked)} /></label>
-            <label className="mt-3 flex min-h-11 items-center justify-between gap-4 text-sm text-[var(--ink-muted)]"><span className="inline-flex min-w-0 items-center gap-2"><Sparkles className="h-4 w-4 shrink-0" />Highlight this month</span><input type="checkbox" checked={highlightNew} onChange={(event) => updatePreference('highlightNew', event.target.checked)} /></label>
+            {!yearly && <label className="mt-3 flex min-h-11 items-center justify-between gap-4 text-sm text-[var(--ink-muted)]"><span className="inline-flex min-w-0 items-center gap-2"><Sparkles className="h-4 w-4 shrink-0" />Highlight this month</span><input type="checkbox" checked={highlightNew} onChange={(event) => updatePreference('highlightNew', event.target.checked)} /></label>}
             <label className="mt-3 flex min-h-11 items-center justify-between gap-4 text-sm text-[var(--ink-muted)]"><span className="inline-flex min-w-0 items-center gap-2"><BookOpen className="h-4 w-4 shrink-0" />Show shelf statistics</span><input type="checkbox" checked={preferences.showStats} onChange={(event) => updatePreference('showStats', event.target.checked)} /></label>
           </section>
 
           <section className="inkbound-panel rounded-3xl p-5">
-            <div className="flex items-start gap-3"><CalendarDays className="mt-0.5 h-5 w-5 shrink-0 text-[var(--ink-gold)]" /><div className="min-w-0"><strong className="block text-sm text-[var(--ink-ivory)]">This shelf snapshot</strong><span className="mt-1 block text-xs leading-5 text-[var(--ink-muted)]">{booksFinishedThisMonth.length} {booksFinishedThisMonth.length === 1 ? 'book was' : 'books were'} finished in {monthLabel(selectedMonth)}.</span></div></div>
+            <div className="flex items-start gap-3"><CalendarDays className="mt-0.5 h-5 w-5 shrink-0 text-[var(--ink-gold)]" /><div className="min-w-0"><strong className="block text-sm text-[var(--ink-ivory)]">This shelf snapshot</strong><span className="mt-1 block text-xs leading-5 text-[var(--ink-muted)]">{yearly ? `${shelfBooks.length} titles · ${totalFinished} completed reads in ${shelfYear}.` : `${booksFinishedThisMonth.length} ${booksFinishedThisMonth.length === 1 ? 'book was' : 'books were'} finished in ${monthLabel(selectedMonth)}.`}</span></div></div>
           </section>
         </aside>
       </div>
