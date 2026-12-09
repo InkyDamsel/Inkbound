@@ -176,7 +176,7 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
       return createYearlyShelfPng({ entries: exportParts[safeExportPart] ?? [], year: shelfYear,
         totalReads: totalFinished, totalTitles: shelfBooks.length, part: safeExportPart, partCount: exportParts.length,
         palette: palettes[preferences.theme], backgroundUrl: themeBackgroundImage,
-        showRatings: preferences.showRatings, showRereads,
+        showRatings: preferences.showRatings, showRereads, getBookDimensions: getShelfBookDimensions,
         stats: preferences.showStats ? { pages: totalPages, averageRating } : undefined });
     }
     const width = 1600;
@@ -346,7 +346,7 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
       canvas.toBlob((result) => result ? resolve(result) : reject(new Error('Could not create the shelf PNG.')), 'image/png', 1);
     });
     const slug = selectedMonth.replace(/[^0-9-]+/g, '');
-    return { filename: `inkbound-reading-shelf-${slug}.png`, blob, fallbackCount: 0 };
+    return { filename: `inkbound-reading-shelf-${slug}.png`, blob };
   };
 
   const shareShelf = async () => {
@@ -354,7 +354,7 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
     setExporting(true);
     setShareMessage(null);
     try {
-      const { filename, blob, fallbackCount } = await createShelfPng();
+      const { filename, blob } = await createShelfPng();
       const result = await shareRuntimeBinaryFile({
         filename,
         mimeType: 'image/png',
@@ -362,7 +362,7 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
         title: `My ${periodLabel} Inkbound shelf`,
         text: `I finished ${totalFinished} ${totalFinished === 1 ? 'book' : 'books'} in ${periodLabel}. Made with Inkbound.`,
       });
-      setShareMessage((result === 'shared' ? 'Share sheet opened.' : 'Sharing is unavailable here, so the shelf was saved instead.') + (fallbackCount ? ` ${fallbackCount} unavailable covers were represented by title cards.` : ''));
+      setShareMessage(result === 'shared' ? 'Share sheet opened.' : 'Sharing is unavailable here, so the shelf was saved instead.');
     } catch (error) {
       setShareMessage(error instanceof Error ? error.message : 'Sharing was cancelled.');
     } finally { setExporting(false); }
@@ -373,9 +373,9 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
     setExporting(true);
     setShareMessage(null);
     try {
-      const { filename, blob, fallbackCount } = await createShelfPng();
+      const { filename, blob } = await createShelfPng();
       await exportRuntimeBinaryFile({ filename, mimeType: 'image/png', contents: blob });
-      setShareMessage('Shelf image saved.' + (fallbackCount ? ` ${fallbackCount} unavailable covers were represented by title cards.` : ''));
+      setShareMessage('Shelf image saved.');
     } catch (error) {
       setShareMessage(error instanceof Error ? error.message : 'Could not save the shelf image.');
     } finally { setExporting(false); }
@@ -435,7 +435,7 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
             <div className="min-w-0">
               <span className="block truncate text-xs uppercase tracking-[0.24em] text-white/60">{periodLabel}</span>
               <h3 className="mt-1 font-serif text-2xl text-white sm:text-3xl">Your Reading Shelf</h3>
-              <p className="mt-2 text-xs text-white/45">{yearly ? 'One cover per completed title, including all reading formats. Dated rereads count in the yearly total.' : 'Every book here was finished in this month.'}</p>
+              <p className="mt-2 text-xs text-white/45">{yearly ? 'Every book here was finished in this year.' : 'Every book here was finished in this month.'}</p>
             </div>
             <div className="flex shrink-0 items-center gap-2 rounded-full border border-white/10 bg-black/15 px-3 py-2 text-xs text-white/60 backdrop-blur-sm">
               <Sparkles className="h-4 w-4 text-[var(--ink-gold-bright)]" />
@@ -453,13 +453,13 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
                   <div className="overflow-x-auto overflow-y-visible overscroll-x-contain px-1 pb-1 sm:px-2">
                     <div className="bookshelf-row flex min-h-36 min-w-full w-max items-end gap-2 sm:gap-3">
                       {shelfSlice.map((book, index) => {
-                        const isNewThisMonth = !yearly && readingMonthKey(book.dateFinished) === selectedMonth;
+                        const isNewInPeriod = yearly || readingMonthKey(book.dateFinished) === selectedMonth;
                         const { height, width } = getShelfBookDimensions(book, index);
                         const edition = book.editions.find((item) => item.id === book.activeEditionId) ?? book.editions[0];
                         const coverUrl = edition?.coverUrl;
                         const fallbackGradient = edition?.coverGradient ?? 'from-[#76586d] to-[#30242d]';
                         const spineWidth = Math.max(12, Math.round(width * 0.24));
-                        const faceWidth = yearly ? width : width - spineWidth + 1;
+                        const faceWidth = width - spineWidth + 1;
 
                         return (
                           <button
@@ -468,10 +468,10 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
                             onClick={() => onSelectBook(book)}
                             title={`${book.work.title} by ${book.work.author}`}
                             aria-label={`Open ${book.work.title} by ${book.work.author}`}
-                            className={`group relative flex shrink-0 items-end transition-all duration-200 hover:-translate-y-2 focus-visible:-translate-y-2 ${isNewThisMonth && highlightNew ? 'drop-shadow-[0_0_10px_rgba(218,178,96,.28)]' : ''}`}
+                            className={`group relative flex shrink-0 items-end transition-all duration-200 hover:-translate-y-2 focus-visible:-translate-y-2 ${isNewInPeriod && highlightNew ? 'drop-shadow-[0_0_10px_rgba(218,178,96,.28)]' : ''}`}
                             style={{ height, width }}
                           >
-                            {!yearly && <span
+                            <span
                               className={`relative z-20 flex h-full shrink-0 items-center justify-center overflow-hidden rounded-l-[3px] border border-white/15 bg-gradient-to-b ${fallbackGradient} shadow-lg`}
                               style={{
                                 width: spineWidth,
@@ -486,7 +486,7 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
                               <span className="max-w-[92px] -rotate-90 whitespace-nowrap text-[7px] font-semibold tracking-wide text-white drop-shadow-[0_1px_3px_rgba(0,0,0,.9)]">
                                 {book.work.title.length > 22 ? `${book.work.title.slice(0, 21)}…` : book.work.title}
                               </span>
-                            </span>}
+                            </span>
 
                             <span
                               className={`relative z-10 -ml-px block overflow-hidden rounded-r-[3px] border border-white/15 bg-gradient-to-b ${fallbackGradient} shadow-[5px_7px_14px_rgba(0,0,0,.42)] transition-transform duration-200 group-hover:translate-x-1 group-hover:-rotate-1 group-focus-visible:translate-x-1`}
@@ -496,7 +496,7 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
                                 <img
                                   src={coverUrl}
                                   alt={`Cover of ${book.work.title}`}
-                                  className={`h-full w-full ${yearly ? 'object-contain object-bottom' : 'object-cover'}`}
+                                  className="h-full w-full object-cover"
                                   loading="lazy"
                                   decoding="async"
                                   referrerPolicy="no-referrer"
@@ -516,8 +516,8 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
                                 {preferences.showRatings && book.rating ? `★ ${book.rating}` : ''}{preferences.showRatings && book.rating && showRereads && readCount(book) > 1 ? ' · ' : ''}{showRereads && readCount(book) > 1 ? `×${readCount(book)}` : ''}
                               </span>
                             )}
-                            {isNewThisMonth && highlightNew && (
-                              <span className="absolute -top-2 right-0 z-30 inline-flex h-4 w-4 items-center justify-center rounded-full border border-white/50 bg-[var(--ink-gold-bright)] text-[8px] font-black text-[#281b13] shadow-[0_0_12px_rgba(218,178,96,.55)]" title="Finished this month">+</span>
+                            {isNewInPeriod && highlightNew && (
+                              <span className="absolute -top-2 right-0 z-30 inline-flex h-4 w-4 items-center justify-center rounded-full border border-white/50 bg-[var(--ink-gold-bright)] text-[8px] font-black text-[#281b13] shadow-[0_0_12px_rgba(218,178,96,.55)]" title={yearly ? "Finished this year" : "Finished this month"}>+</span>
                             )}
                           </button>
                         );
@@ -589,7 +589,7 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
             <span className="inkbound-eyebrow">Display</span>
             <label className="mt-4 flex min-h-11 items-center justify-between gap-4 text-sm text-[var(--ink-muted)]"><span className="inline-flex min-w-0 items-center gap-2"><Eye className="h-4 w-4 shrink-0" />Show ratings on books</span><input type="checkbox" checked={preferences.showRatings} onChange={(event) => updatePreference('showRatings', event.target.checked)} /></label>
             <label className="mt-3 flex min-h-11 items-center justify-between gap-4 text-sm text-[var(--ink-muted)]"><span className="inline-flex min-w-0 items-center gap-2"><Repeat2 className="h-4 w-4 shrink-0" />Show reread counts</span><input type="checkbox" checked={showRereads} onChange={(event) => updatePreference('showRereads', event.target.checked)} /></label>
-            {!yearly && <label className="mt-3 flex min-h-11 items-center justify-between gap-4 text-sm text-[var(--ink-muted)]"><span className="inline-flex min-w-0 items-center gap-2"><Sparkles className="h-4 w-4 shrink-0" />Highlight this month</span><input type="checkbox" checked={highlightNew} onChange={(event) => updatePreference('highlightNew', event.target.checked)} /></label>}
+            <label className="mt-3 flex min-h-11 items-center justify-between gap-4 text-sm text-[var(--ink-muted)]"><span className="inline-flex min-w-0 items-center gap-2"><Sparkles className="h-4 w-4 shrink-0" />{yearly ? 'Highlight this year' : 'Highlight this month'}</span><input type="checkbox" checked={highlightNew} onChange={(event) => updatePreference('highlightNew', event.target.checked)} /></label>
             <label className="mt-3 flex min-h-11 items-center justify-between gap-4 text-sm text-[var(--ink-muted)]"><span className="inline-flex min-w-0 items-center gap-2"><BookOpen className="h-4 w-4 shrink-0" />Show shelf statistics</span><input type="checkbox" checked={preferences.showStats} onChange={(event) => updatePreference('showStats', event.target.checked)} /></label>
           </section>
 

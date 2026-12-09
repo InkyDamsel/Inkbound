@@ -49,15 +49,19 @@ export function yearlyShelfExportParts<T>(entries: readonly T[]): T[][] {
     entries.slice(index * YEARLY_EXPORT_PART_SIZE, (index + 1) * YEARLY_EXPORT_PART_SIZE));
 }
 
-export function yearlyShelfCanvasLayout(count: number) {
+/** Same logical shelf geometry as Monthly. Increase columns for larger
+ * collections, then scale the entire composition uniformly to bound memory. */
+export function yearlyShelfCanvasLayout(count: number, showStats = true) {
   if (!Number.isInteger(count) || count < 1 || count > YEARLY_EXPORT_PART_SIZE) throw new RangeError('Invalid yearly shelf image size.');
-  const columns = Math.min(32, Math.max(8, Math.ceil(Math.sqrt(count * 1.2))));
+  const columns = Math.min(40, Math.max(12, Math.ceil(Math.sqrt(count * 1.8))));
   const rows = Math.max(3, Math.ceil(count / columns));
-  const slotWidth = columns <= 12 ? 120 : 94;
-  const rowHeight = columns <= 12 ? 172 : 124;
-  const margin = 48, header = 180, footer = 84;
-  return { columns, rows, slotWidth, rowHeight, margin, header, footer,
-    width: margin * 2 + columns * slotWidth, height: header + rows * rowHeight + footer };
+  const slotWidth = 1456 / 12, rowHeight = 225;
+  const margin = 72, header = 235, footer = showStats ? 145 : 55;
+  const logicalWidth = Math.round(margin * 2 + columns * slotWidth);
+  const logicalHeight = header + rows * rowHeight + footer;
+  const scale = Math.min(1, 4096 / logicalWidth, 4096 / logicalHeight, Math.sqrt(12_000_000 / (logicalWidth * logicalHeight)));
+  return { columns, rows, slotWidth: (logicalWidth - margin * 2) / columns, rowHeight, margin, header, footer,
+    logicalWidth, logicalHeight, scale, width: Math.floor(logicalWidth * scale), height: Math.floor(logicalHeight * scale) };
 }
 
 export function fitShelfCover(imageWidth: number, imageHeight: number, boxWidth: number, boxHeight: number) {
