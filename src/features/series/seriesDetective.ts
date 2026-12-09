@@ -35,13 +35,13 @@ import { openLibraryContextCandidates } from './seriesDetectiveOpenLibraryCandid
 import {
   type DetectiveMergeCandidate,
 } from './seriesDetectiveMerge';
-import { selectDetectiveBookMembership, selectReportedDetectiveBookMembership, selectDetectiveSeedEvidence, describeDetectiveSeedEvidence, assessDetectiveClaims, membershipClaim, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
+import { selectDetectiveBookMembership, selectReportedDetectiveBookMembership, selectDetectiveSeedEvidence, selectDetectiveSeriesAlternatives, describeDetectiveSeedEvidence, assessDetectiveClaims, membershipClaim, type DetectiveMembershipClaim } from './seriesDetectiveClaims';
 import { mapWithConcurrency, planQuickDetectiveQueries } from './seriesDetectiveQueryPlan';
 import { createDetectiveRequestScope, type DetectiveRequestFailure } from './seriesDetectiveRequestScope';
 import { hasExplicitDetectiveSeriesBrand } from './seriesDetectiveBranding';
 import { assembleDetectiveCandidates, classifySeriesCandidates } from './seriesDetectiveDiscovery';
 import { createDetectiveCandidateRegistry } from './seriesDetectiveCandidateRegistry';
-import { createDetectiveAuthorReuse } from './seriesDetectiveAuthorReuse';
+import { createDetectiveAuthorReuse, createDetectiveChoiceHandoff } from './seriesDetectiveAuthorReuse';
 export { classifySeriesCandidates, findLibraryBookForCandidate, resolveDetectiveOwnership } from './seriesDetectiveDiscovery';
 
 // Only this engine can retain evidence in the live registry. UI events select
@@ -52,12 +52,14 @@ interface DetectiveSeedHandoff {
   seedRecords: DetectiveMergeCandidate[];
 }
 let hardcoverAuthorReuse = createDetectiveAuthorReuse<DetectiveSeedHandoff>();
+const choiceHandoff = createDetectiveChoiceHandoff<DetectiveSeedHandoff>();
 export const resolveDetectiveAddReferences = (references: unknown) =>
   detectiveCandidateRegistry.resolveAdds(references);
 export const resolveDetectiveUpdateReferences = (requests: unknown) =>
   detectiveCandidateRegistry.resolveUpdates(requests);
 export const clearDetectiveCandidateReferences = () => {
   detectiveCandidateRegistry.clear();
+  choiceHandoff.clear();
   hardcoverAuthorReuse = createDetectiveAuthorReuse<DetectiveSeedHandoff>();
 };
 
@@ -257,11 +259,13 @@ const safeDetectiveSearch = async (
 export async function detectSeriesForBook(
   book: UserBookRecord,
   signal?: AbortSignal,
+  onAlternatives?: (choices: SeriesDetectiveMatch[]) => void,
 ): Promise<SeriesDetectiveMatch | null> {
   // Capture the registry generation before requests start, so an account
   // change cannot authorize an older request that happens to finish later.
   const retainedCandidates = detectiveCandidateRegistry.begin(signal);
   const authorReuse = hardcoverAuthorReuse;
+  const rememberChoices = choiceHandoff.begin();
   authorReuse.forget(signal);
   const { workQuery, identifiers } = buildSeriesDetectionQueries(book);
   const scope = createDetectiveRequestScope(signal);
@@ -321,13 +325,20 @@ export async function detectSeriesForBook(
 
   const match = selectDetectiveBookMembership(providerCandidates, book)
     ?? selectReportedDetectiveBookMembership(providerCandidates, book);
+  const alternatives = !match ? selectDetectiveSeriesAlternatives(providerCandidates, book) : [];
+  const offered = alternatives.length > 1 && Boolean(onAlternatives) && rememberChoices(
+    signal, book.work.author, book.id, alternatives.map((choice) => choice.name),
+    { authorCatalog: hardcoverAuthor, seedRecords: selectDetectiveSeedEvidence(providerCandidates, book) },
+  );
+  if (offered) onAlternatives?.(alternatives);
   if (import.meta.env.DEV) {
     const catalogStatus = (result: SeriesDetectiveCatalogResponse) => ({
       status: result.providerStatus ?? 'not-reported', errorCode: result.providerErrorCode, groups: result.groups.length,
     });
     console.info('[Series Detective] seed evidence', JSON.stringify({
       title: book.work.title,
-      outcome: match?.writeCandidate ? 'verified' : match ? 'catalog-reported' : 'no-match',
+      outcome: match?.writeCandidate ? 'verified' : match ? 'catalog-reported' : offered ? 'multiple-catalog-memberships' : 'no-match',
+      alternatives: offered ? alternatives.map((choice) => choice.name) : [],
       series: match?.name,
       providerResults: {
         hardcoverExact: catalogStatus(hardcoverExact), hardcoverAuthor: catalogStatus(hardcoverAuthor),
@@ -493,8 +504,11 @@ export async function findMissingSeriesBooks(
   const scopedSeriesBookIds = new Set(seriesBookIds ?? []);
   // Reuse only the exact author query already completed in this same
   // investigation; a new retry/controller always issues its own lookup.
-  const seedHandoff = hardcoverAuthorReuse.take(signal, author, seriesName, seriesBookIds ?? []);
-  const reusedHardcoverAuthor = seedHandoff?.authorCatalog;
+  const choice = choiceHandoff.take(signal, author, seriesName, seriesBookIds ?? []);
+  if (choice.kind === 'invalid') throw new DOMException('Series choice expired. Retry discovery.', 'AbortError');
+  const ordinaryHandoff = hardcoverAuthorReuse.take(signal, author, seriesName, seriesBookIds ?? []);
+  const seedHandoff = choice.kind === 'selected' ? choice.result : ordinaryHandoff;
+  const reusedHardcoverAuthor = choice.kind === 'selected' && !author.trim() ? undefined : seedHandoff?.authorCatalog;
   // An entry point is a hint, not a limit on discovery. Include every owned
   // installment carrying the same verified series identity as additional
   // anchors, even when the library grouped authors into separate clusters.
@@ -678,7 +692,11 @@ export async function findMissingSeriesBooks(
   // pagination/completeness signals. Ownership is classified against the live
   // library for each request.
   const discovered = await discoverCandidates().finally(() => scope.dispose());
-  const candidates = discovered.map((candidate) => retainedCandidates.retain(candidate));
+  // An ambiguous seed is an exploration, not permission to write. Even
+  // independently corroborated roster rows issue no opaque save reference.
+  const candidates = discovered.map((candidate) => choice.kind === 'selected'
+    ? { ...candidate, candidateRef: undefined }
+    : retainedCandidates.retain(candidate));
   const result = classifySeriesCandidates(seriesName, candidates, libraryBooks, overrides);
   result.providerReports = providerReports;
   result.completeness = providerReports.every((report) => report.status === 'unavailable' || report.status === 'timed-out' || report.status === 'rate-limited')

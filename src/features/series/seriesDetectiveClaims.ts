@@ -181,6 +181,35 @@ export function selectReportedDetectiveBookMembership(candidates: readonly Detec
     reportedPosition: !confidence.positionConflict && positions.length === 1 ? positions[0] : undefined };
 }
 
+/** Separate discovery choices for exact-title/known-author records. Multiple
+ * names never make the existing single-match selectors writable. Do not
+ * collapse IDs, infer aliases or treat repeated claims as corroboration. */
+export function selectDetectiveSeriesAlternatives(candidates: readonly DetectiveMergeCandidate[], book: UserBookRecord): SeriesDetectiveMatch[] {
+  const exact = selectDetectiveSeedEvidence(candidates, book);
+  const claims = exact.flatMap((record) => record.membershipClaims ?? []);
+  const names = new Map<string, string>();
+  for (const claim of claims) {
+    const key = canonicalDetectiveSeries(claim.seriesName);
+    if (key && !names.has(key)) names.set(key, claim.seriesName);
+  }
+  if (names.size < 2) return [];
+  const alternatives: SeriesDetectiveMatch[] = [];
+  for (const name of names.values()) {
+    const confidence = assessDetectiveClaims(name, claims, exact.some((record) => record.evidenceDisputed));
+    if (confidence.conflicting) continue;
+    const matching = exact.flatMap((record) => (record.membershipClaims ?? []).filter((claim) =>
+      claim.provider === record.provider && detectiveSeriesNamesCompatible(claim.seriesName, name)));
+    const reportedBy = [...new Set(matching.map((claim) => claim.provider))].sort();
+    if (!reportedBy.length) continue;
+    const positions = [...new Set(matching.flatMap((claim) =>
+      typeof claim.position === 'number' && Number.isFinite(claim.position) && claim.position >= 0 ? [claim.position] : []))];
+    alternatives.push({ name, position: null, discoveryAuthor: book.work.author, reportedBy,
+      reportedPosition: !confidence.positionConflict && positions.length === 1 ? positions[0] : undefined });
+  }
+  // Never silently choose the remaining label if other identities conflict.
+  return alternatives.length > 1 ? alternatives.sort((a, b) => a.name.localeCompare(b.name)) : [];
+}
+
 /** Read-only presentation. Never promote a reported number to candidate.position.
  * Conflicting structured assertions are not replaced by a title hint. */
 export function reportedDetectiveOrder(candidate: import('./seriesDetective').SeriesDetectiveCandidate): {

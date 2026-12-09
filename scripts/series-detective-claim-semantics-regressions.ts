@@ -9,7 +9,8 @@ import {
 import { assembleDetectiveCandidates } from '../src/features/series/seriesDetectiveDiscovery';
 import { comparableDetectiveIdentityTitle } from '../src/features/series/seriesDetectiveEvidence';
 import { directDetectiveDiscoveryOrder, detectiveDiscoveryTitle } from '../src/features/series/seriesDetectiveClaims';
-import { describeDetectiveSeedEvidence } from '../src/features/series/seriesDetectiveClaims';
+import { createDetectiveChoiceHandoff } from '../src/features/series/seriesDetectiveAuthorReuse';
+import { selectDetectiveSeriesAlternatives, describeDetectiveSeedEvidence } from '../src/features/series/seriesDetectiveClaims';
 import { isDetectiveRosterNoise, isDetectiveCombinedTitle } from '../src/features/series/seriesDetectiveBranding';
 import { buildSeriesRoster } from '../src/features/series/seriesDetectiveRoster';
 import { classifySeriesCandidates } from '../src/features/series/seriesDetectiveDiscovery';
@@ -340,3 +341,45 @@ for (const title of ['Second Novel (Fixture Saga, Book 2)', 'The Collection', 'A
   assert.equal(isDetectiveRosterNoise(fixtureRecord('hardcover', { title }), requestedSeries), false, title);
 }
 console.log('Detective seed evidence and counted bundle regressions passed.');
+
+// Multiple exact memberships offer only attributed, read-only choices.
+const crossProviderChoices = selectDetectiveSeriesAlternatives([hardcover, realOtherMembership], seedBook);
+assert.equal(crossProviderChoices.length, 2);
+assert.deepEqual(crossProviderChoices.map((choice) => choice.name), ['Fixture Saga', 'Other Saga']);
+assert.deepEqual(crossProviderChoices.map((choice) => choice.reportedBy), [['hardcover'], ['google-books']]);
+assert.deepEqual(crossProviderChoices.map((choice) => choice.reportedPosition), [2, 9]);
+assert.ok(crossProviderChoices.every((choice) => choice.position === null && !choice.writeCandidate));
+const sameProviderOther = fixtureRecord('hardcover', { seriesName: 'Other Saga', seriesId: 'other-series', position: 1 });
+const sameProviderChoices = selectDetectiveSeriesAlternatives([hardcover, sameProviderOther], seedBook);
+assert.equal(sameProviderChoices.length, 2);
+assert.ok(sameProviderChoices.every((choice) => choice.reportedBy?.length === 1 && !choice.writeCandidate));
+assert.deepEqual(selectDetectiveSeriesAlternatives([hardcover], seedBook), []);
+assert.deepEqual(selectDetectiveSeriesAlternatives([hardcover, { ...sameProviderOther, work: { ...sameProviderOther.work, authors: ['Unrelated Author'] } }], seedBook), []);
+assert.deepEqual(selectDetectiveSeriesAlternatives([hardcover, fixtureRecord('hardcover', { seriesId: 'conflicting-id' }), sameProviderOther], seedBook), []);
+assert.equal(selectDetectiveBookMembership([hardcover, sameProviderOther], seedBook), null);
+assert.equal(selectReportedDetectiveBookMembership([hardcover, sameProviderOther], seedBook), null);
+const choiceStore = createDetectiveChoiceHandoff<string>();
+const choiceSignal = new AbortController();
+assert.equal(choiceStore.begin()(choiceSignal.signal, fixtureAuthor, seedBook.id, ['Fixture Saga', 'Other Saga'], 'raw seed'), true);
+assert.deepEqual(choiceStore.take(choiceSignal.signal, fixtureAuthor, 'Other Saga', [seedBook.id]), { kind: 'selected', result: 'raw seed' });
+assert.deepEqual(choiceStore.take(choiceSignal.signal, fixtureAuthor, 'Fixture Saga', [seedBook.id]), { kind: 'invalid' });
+const wrongChoice = new AbortController();
+choiceStore.begin()(wrongChoice.signal, fixtureAuthor, seedBook.id, ['Fixture Saga', 'Other Saga'], 'raw seed');
+assert.deepEqual(choiceStore.take(wrongChoice.signal, fixtureAuthor, 'Unrelated Series', [seedBook.id]), { kind: 'invalid' });
+const wrongBook = new AbortController();
+choiceStore.begin()(wrongBook.signal, fixtureAuthor, seedBook.id, ['Fixture Saga', 'Other Saga'], 'raw seed');
+assert.deepEqual(choiceStore.take(wrongBook.signal, fixtureAuthor, 'Other Saga', ['different-book']), { kind: 'invalid' });
+const cancelledChoice = new AbortController();
+choiceStore.begin()(cancelledChoice.signal, fixtureAuthor, seedBook.id, ['Fixture Saga', 'Other Saga'], 'raw seed');
+cancelledChoice.abort();
+assert.deepEqual(choiceStore.take(cancelledChoice.signal, fixtureAuthor, 'Other Saga', [seedBook.id]), { kind: 'invalid' });
+const retiredChoice = new AbortController();
+const lateChoice = new AbortController();
+const rememberBeforeClear = choiceStore.begin();
+rememberBeforeClear(retiredChoice.signal, fixtureAuthor, seedBook.id, ['Fixture Saga', 'Other Saga'], 'raw seed');
+choiceStore.clear();
+assert.equal(rememberBeforeClear(lateChoice.signal, fixtureAuthor, seedBook.id, ['Fixture Saga', 'Other Saga'], 'raw seed'), false);
+assert.deepEqual(choiceStore.take(retiredChoice.signal, fixtureAuthor, 'Other Saga', [seedBook.id]), { kind: 'invalid' });
+assert.deepEqual(choiceStore.take(lateChoice.signal, fixtureAuthor, 'Other Saga', [seedBook.id]), { kind: 'invalid' });
+assert.deepEqual(choiceStore.take(new AbortController().signal, fixtureAuthor, 'Other Saga', [seedBook.id]), { kind: 'ordinary' });
+console.log('Detective multiple-membership choice and read-only handoff regressions passed.');

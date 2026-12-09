@@ -22,6 +22,8 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [match, setMatch] = useState<SeriesDetectiveMatch | null>(null);
+  const [alternatives, setAlternatives] = useState<SeriesDetectiveMatch[]>([]);
+  const chooseRef = useRef<((choice: SeriesDetectiveMatch) => void) | null>(null);
   const [result, setResult] = useState<SeriesDetectiveResult | null>(null);
   const [attempted, setAttempted] = useState(false);
   const [applied, setApplied] = useState(false);
@@ -50,6 +52,7 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
     controllerRef.current?.abort();
     controllerRef.current = null;
     runCountRef.current = 0;
+    chooseRef.current = null; setAlternatives([]);
     setOpen(false); setMatch(null); setResult(null); setAttempted(false); setError(''); setApplied(false); setLoading(false);
     return () => {
       controllerRef.current?.abort();
@@ -70,15 +73,9 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
     const requestOverrides = overridesRef.current;
     const isCurrentRequest = () => controllerRef.current === controller
       && !controller.signal.aborted && contextRef.current === requestContext;
+    chooseRef.current = null; setAlternatives([]);
     setLoading(true); setError(''); setMatch(null); setResult(null); setAttempted(true); setApplied(false);
-    void (async () => {
-      // The Series tab and Book Details must share the same series-first
-      // discovery path. A catalog guess for an individual edition must never
-      // override the reader's canonical series identity.
-      const found = saved ? null : await detectSeriesForBook(currentBook, controller.signal);
-      if (!isCurrentRequest()) return;
-      setMatch(found);
-      const seriesToInvestigate = saved ?? found;
+    const loadRoster = async (seriesToInvestigate: { name: string } | null) => {
       if (seriesToInvestigate && library) {
         const scopedBooks = library.filter((candidate) => {
           const metadata = resolveEffectiveSeriesMetadata(candidate, requestOverrides);
@@ -101,9 +98,31 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
         );
         if (isCurrentRequest()) setResult(missing);
       }
-    })().catch((reason: unknown) => {
-      if (isCurrentRequest()) setError(reason instanceof Error ? reason.message : 'Series discovery failed.');
-    }).finally(() => { if (isCurrentRequest()) setLoading(false); });
+    };
+    const finish = (request: Promise<void>) => {
+      void request.catch((reason: unknown) => {
+        if (isCurrentRequest()) setError(reason instanceof Error ? reason.message : 'Series discovery failed.');
+      }).finally(() => { if (isCurrentRequest()) setLoading(false); });
+    };
+    finish((async () => {
+      // Saved/manual series remain authoritative. Multiple catalog labels
+      // are separate read-only choices, never automatically selected.
+      let choices: SeriesDetectiveMatch[] = [];
+      const found = saved ? null : await detectSeriesForBook(currentBook, controller.signal, (offered) => { choices = offered; });
+      if (!isCurrentRequest()) return;
+      setMatch(found);
+      if (!saved && !found && choices.length > 1) {
+        setAlternatives(choices);
+        chooseRef.current = (choice) => {
+          if (!isCurrentRequest() || savedSeriesRef.current || !choices.includes(choice)) return;
+          chooseRef.current = null;
+          setAlternatives([]); setMatch(choice); setResult(null); setError(''); setLoading(true);
+          finish(loadRoster(choice));
+        };
+        return;
+      }
+      await loadRoster(saved ?? found);
+    })());
   };
 
   // Re-classify against the live library so "Add Book" moves a row to
@@ -134,7 +153,18 @@ export const SeriesDetectiveBookLookup: React.FC<Props> = ({ book, libraryBooks 
       {loading && <p role="status" className="mt-3">Checking available catalog evidence…</p>}
       {error && <p role="alert" className="mt-3 text-rose-300">Discovery request failed: {error}</p>}
       {savedSeries && <p className="mt-3 text-sm">Saved series: <strong className="text-[#e5c158]">{savedSeries.name}</strong> · {savedSeries.position === null ? 'Order not recorded' : `Book ${savedSeries.position}`} <span className="text-xs text-stone-400">(from your library)</span></p>}
-      {attempted && !loading && !error && !match && !savedSeries && <div className="mt-3 space-y-1"><p className="font-semibold">No verified series match returned</p><p className="text-xs text-stone-400">This does not mean the book is standalone. The catalog data may be missing, unavailable, or insufficient to verify a match. No book metadata was changed.</p></div>}
+      {attempted && !loading && !error && !match && !savedSeries && !alternatives.length && <div className="mt-3 space-y-1"><p className="font-semibold">No verified series match returned</p><p className="text-xs text-stone-400">This does not mean the book is standalone. The catalog data may be missing, unavailable, or insufficient to verify a match. No book metadata was changed.</p></div>}
+      {!loading && !error && !savedSeries && alternatives.length > 1 && <div className="mt-4 space-y-3">
+        <p className="font-semibold">Multiple series memberships reported</p>
+        <p className="text-xs text-stone-300">Choose which catalog series to explore. These names may represent different reading orders or alternate catalog labels. No series will be saved from this investigation.</p>
+        {alternatives.map((choice) => <button type="button" key={choice.name}
+          className="block w-full rounded-xl border border-[#c5a059]/40 bg-[#150d1b] p-3 text-left hover:border-[#c5a059] focus-visible:outline focus-visible:outline-[#e5c158]"
+          onClick={() => chooseRef.current?.(choice)}>
+          <span className="block font-serif text-base text-[#f3dbad]">{choice.name}</span>
+          <span className="mt-1 block text-xs text-stone-300">{choice.reportedPosition !== undefined ? `Reported book ${choice.reportedPosition} · ` : ''}Reported by {choice.reportedBy?.join(', ')}</span>
+          <span className="mt-1 block text-xs text-[#e5c158]">Explore series</span>
+        </button>)}
+      </div>}
       {attempted && !loading && !error && savedSeries && <p className="mt-2 text-xs text-stone-400">Discovery uses your saved series as its starting point. Your saved series information remains unchanged.</p>}
       {result?.providerReports && <div role="status" className="mt-3 rounded-xl border border-amber-400/30 p-3 text-xs text-amber-100"><p className="font-semibold">Catalog coverage is incomplete.</p><p className="mt-1">{result.providerReports.map((report) => `${report.provider}: ${report.status}${report.errorCode ? ` (${report.errorCode})` : ''}${report.workCount !== undefined ? ` — ${report.workCount} work records, ${report.membershipWorkCount ?? 0} with explicit membership` : ''}`).join(' · ')}</p></div>}
       {match && !savedSeries && <div className="mt-3 space-y-2">
