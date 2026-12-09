@@ -13,7 +13,7 @@ import {
 import { localDateKey } from '../features/reading/sessionAnalytics';
 import { exportRuntimeBinaryFile, shareRuntimeBinaryFile } from '../platform/runtimeExport';
 import { fetchRuntimeMediaDataUrl } from '../platform/runtimeMedia';
-import { yearlyShelfYears, yearlyShelfSnapshot, yearlyShelfExportParts } from '../features/reading/yearlyBookshelf';
+import { yearlyShelfYears, yearlyShelfSnapshot, yearlyShelfExportParts, YEARLY_SHAREABLE_PART_SIZE, type YearlyShelfExportMode } from '../features/reading/yearlyBookshelf';
 import { createYearlyShelfPng } from '../features/reading/yearlyBookshelfExport';
 
 interface BookshelfThroughTimeScreenProps {
@@ -115,6 +115,7 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
   });
   const [shelfPage, setShelfPage] = useState(0);
   const [exportPart, setExportPart] = useState(0);
+  const [yearlyExportMode, setYearlyExportMode] = useState<YearlyShelfExportMode>('pages');
   const [exporting, setExporting] = useState(false);
   const [shareMessage, setShareMessage] = useState<string | null>(null);
 
@@ -130,8 +131,9 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
   const booksFinishedThisMonth = finishedBooks.filter((book) => readingMonthKey(book.dateFinished) === selectedMonth);
   const shelfBooks = yearly ? yearSnapshot.entries.map((entry) => entry.book) : booksFinishedThisMonth;
   const yearCounts = new Map(yearSnapshot.entries.map((entry) => [entry.book.id, entry.count]));
-  const exportParts = yearlyShelfExportParts(yearSnapshot.entries);
+  const exportParts = yearlyShelfExportParts(yearSnapshot.entries, yearlyExportMode);
   const safeExportPart = Math.min(exportPart, Math.max(0, exportParts.length - 1));
+  const exportPartStart = exportParts.slice(0, safeExportPart).reduce((sum, part) => sum + part.length, 0);
   const periodLabel = yearly ? shelfYear : monthLabel(selectedMonth);
   const totalFinished = yearly ? yearSnapshot.totalReads : shelfBooks.length;
   const readCount = (book: UserBookRecord) => yearly ? (yearCounts.get(book.id) ?? 0) : getEffectiveRereadCount(book) + 1;
@@ -175,6 +177,7 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
       };
       return createYearlyShelfPng({ entries: exportParts[safeExportPart] ?? [], year: shelfYear,
         totalReads: totalFinished, totalTitles: shelfBooks.length, part: safeExportPart, partCount: exportParts.length,
+        partStart: exportPartStart, mode: yearlyExportMode,
         palette: palettes[preferences.theme], backgroundUrl: themeBackgroundImage,
         showRatings: preferences.showRatings, showRereads, getBookDimensions: getShelfBookDimensions,
         stats: preferences.showStats ? { pages: totalPages, averageRating } : undefined });
@@ -411,7 +414,20 @@ export const BookshelfThroughTimeScreen: React.FC<BookshelfThroughTimeScreenProp
             </div>
             <button type="button" onClick={() => moveMonth(1)} disabled={selectedIndex >= availableMonths.length - 1} className="quiet-shelf-icon-button shrink-0 disabled:opacity-30" aria-label="Next month"><ChevronRight /></button>
             </>}
-            {yearly && exportParts.length > 1 && <label className="w-full text-xs text-[var(--ink-muted)]">Large shelf: save or share each numbered image to include every title. <select aria-label="Yearly shelf image part" disabled={exporting} value={safeExportPart} onChange={(event) => setExportPart(Number(event.target.value))} className="ml-2 rounded-lg border border-[var(--ink-border-subtle)] bg-[var(--ink-surface-soft)] p-2 text-[var(--ink-ivory)]">{exportParts.map((_, index) => <option key={index} value={index}>Part {index + 1} of {exportParts.length}</option>)}</select></label>}
+            {yearly && shelfBooks.length > YEARLY_SHAREABLE_PART_SIZE && <div className="flex w-full flex-wrap items-center gap-2 text-xs text-[var(--ink-muted)]">
+              <label className="flex items-center gap-2">Export layout
+                <select aria-label="Yearly shelf export layout" disabled={exporting} value={yearlyExportMode} onChange={(event) => { setYearlyExportMode(event.target.value as YearlyShelfExportMode); setExportPart(0); setShareMessage(null); }} className="rounded-lg border border-[var(--ink-border-subtle)] bg-[var(--ink-surface-soft)] p-2 text-[var(--ink-ivory)]">
+                  <option value="pages">Shareable pages</option>
+                  <option value="full">Full shelf</option>
+                </select>
+              </label>
+              {exportParts.length > 1 && <label className="flex items-center gap-2">Image
+                <select aria-label="Yearly shelf image part" disabled={exporting} value={safeExportPart} onChange={(event) => { setExportPart(Number(event.target.value)); setShareMessage(null); }} className="rounded-lg border border-[var(--ink-border-subtle)] bg-[var(--ink-surface-soft)] p-2 text-[var(--ink-ivory)]">
+                  {exportParts.map((part, index) => <option key={index} value={index}>Part {index + 1} of {exportParts.length} ({part.length} titles)</option>)}
+                </select>
+              </label>}
+              {exportParts.length > 1 && <span className="w-full">Save or share each numbered image to include every title.</span>}
+            </div>}
           </div>
         </div>
       </header>

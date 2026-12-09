@@ -41,19 +41,33 @@ export function yearlyShelfSnapshot(books: readonly UserBookRecord[], year: stri
   return { entries, totalReads: entries.reduce((total, entry) => total + entry.count, 0) };
 }
 
-// Up to 900 titles per image. Above that, explicit numbered parts preserve
-// every title without oversized canvases or unreadably tiny covers.
+// Preserve the full-shelf option, but default to more readable shareable
+// pages for larger collections. Both modes balance the parts, avoiding a
+// nearly empty final image. Neither mode discards or duplicates any title.
 export const YEARLY_EXPORT_PART_SIZE = 900;
-export function yearlyShelfExportParts<T>(entries: readonly T[]): T[][] {
-  return Array.from({ length: Math.ceil(entries.length / YEARLY_EXPORT_PART_SIZE) }, (_, index) =>
-    entries.slice(index * YEARLY_EXPORT_PART_SIZE, (index + 1) * YEARLY_EXPORT_PART_SIZE));
+export const YEARLY_SHAREABLE_PART_SIZE = 120;
+export type YearlyShelfExportMode = 'pages' | 'full';
+
+export function yearlyShelfExportParts<T>(entries: readonly T[], mode: YearlyShelfExportMode = 'pages'): T[][] {
+  const limit = mode === 'full' ? YEARLY_EXPORT_PART_SIZE : YEARLY_SHAREABLE_PART_SIZE;
+  const partCount = Math.ceil(entries.length / limit);
+  if (partCount === 0) return [];
+  const baseSize = Math.floor(entries.length / partCount);
+  const remainder = entries.length % partCount;
+  let start = 0;
+  return Array.from({ length: partCount }, (_, index) => {
+    const end = start + baseSize + (index < remainder ? 1 : 0);
+    const part = entries.slice(start, end);
+    start = end;
+    return part;
+  });
 }
 
 /** Same logical shelf geometry as Monthly. Increase columns for larger
  * collections, then scale the entire composition uniformly to bound memory. */
-export function yearlyShelfCanvasLayout(count: number, showStats = true) {
+export function yearlyShelfCanvasLayout(count: number, showStats = true, mode: YearlyShelfExportMode = 'full') {
   if (!Number.isInteger(count) || count < 1 || count > YEARLY_EXPORT_PART_SIZE) throw new RangeError('Invalid yearly shelf image size.');
-  const columns = Math.min(40, Math.max(12, Math.ceil(Math.sqrt(count * 1.8))));
+  const columns = mode === 'pages' ? 12 : Math.min(40, Math.max(12, Math.ceil(Math.sqrt(count * 1.8))));
   const rows = Math.max(3, Math.ceil(count / columns));
   const slotWidth = 1456 / 12, rowHeight = 225;
   const margin = 72, header = 235, footer = showStats ? 145 : 55;

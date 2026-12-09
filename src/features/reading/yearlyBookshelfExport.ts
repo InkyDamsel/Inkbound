@@ -1,5 +1,5 @@
 import type { UserBookRecord } from '../../types';
-import type { YearlyShelfEntry } from './yearlyBookshelf';
+import type { YearlyShelfEntry, YearlyShelfExportMode } from './yearlyBookshelf';
 import { yearlyShelfCanvasLayout, fitShelfCover } from './yearlyBookshelf';
 import { getActiveEdition } from './bookReadingState';
 import { fetchRuntimeMediaDataUrl } from '../../platform/runtimeMedia';
@@ -11,6 +11,8 @@ interface Options {
   totalTitles: number;
   part: number;
   partCount: number;
+  partStart: number;
+  mode: YearlyShelfExportMode;
   palette: { top: string; bottom: string; wood: string; accent: string };
   backgroundUrl: string;
   showRatings: boolean;
@@ -53,7 +55,7 @@ function drawFallback(context: CanvasRenderingContext2D, book: UserBookRecord, x
 
 export async function createYearlyShelfPng(options: Options) {
   const { entries, year, totalReads, totalTitles, part, partCount, palette } = options;
-  const { logicalWidth: width, logicalHeight: height, width: pixelWidth, height: pixelHeight, scale, columns, rows, slotWidth, rowHeight, margin, header } = yearlyShelfCanvasLayout(entries.length, Boolean(options.stats));
+  const { logicalWidth: width, logicalHeight: height, width: pixelWidth, height: pixelHeight, scale, columns, rows, slotWidth, rowHeight, margin, header } = yearlyShelfCanvasLayout(entries.length, Boolean(options.stats), options.mode);
   const canvas = document.createElement('canvas');
   canvas.width = pixelWidth;
   canvas.height = pixelHeight;
@@ -87,7 +89,7 @@ export async function createYearlyShelfPng(options: Options) {
     context.fillText('Your Reading Shelf', margin, 142);
     context.fillStyle = 'rgba(255,255,255,.58)';
     context.font = '22px Arial, sans-serif';
-    context.fillText('Every book here was finished in this year.', margin, 184);
+    context.fillText(partCount > 1 ? `Titles ${options.partStart + 1}–${options.partStart + entries.length} of ${totalTitles.toLocaleString()} · Finished this year.` : 'Every book here was finished in this year.', margin, 184);
     context.fillStyle = palette.accent;
     context.font = '700 22px Arial, sans-serif';
     context.textAlign = 'right';
@@ -149,8 +151,8 @@ export async function createYearlyShelfPng(options: Options) {
       context.fillStyle = 'rgba(0,0,0,.28)';
       context.fillRect(margin, statsY, width - margin * 2, 82);
       const stats = [
-        [String(totalTitles), 'Titles on shelf'],
-        [String(totalReads), 'Completed reads'],
+        [String(totalTitles), partCount > 1 ? 'Titles this year' : 'Titles on shelf'],
+        [String(totalReads), partCount > 1 ? 'Reads this year' : 'Completed reads'],
         [options.stats.pages.toLocaleString(), 'Pages read'],
         [options.stats.averageRating ? options.stats.averageRating.toFixed(1) : '—', 'Average rating'],
       ];
@@ -175,7 +177,7 @@ export async function createYearlyShelfPng(options: Options) {
     const blob = await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob((result) => result ? resolve(result) : reject(new Error('Could not create yearly shelf PNG.')), 'image/png', 1);
     });
-    const suffix = partCount > 1 ? `-part-${part + 1}-of-${partCount}` : '';
+    const suffix = partCount > 1 ? `-${options.mode === 'pages' ? 'page' : 'part'}-${part + 1}-of-${partCount}` : '';
     return { filename: `inkbound-reading-shelf-${year}${suffix}.png`, blob };
   } finally {
     canvas.width = 0;

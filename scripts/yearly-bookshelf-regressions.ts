@@ -46,9 +46,25 @@ assert.equal(yearlyShelfCanvasLayout(24, false).height, 235 + 3 * 225 + 55);
 assert.equal(monthlyGeometry.scale, 1);
 for (const size of [0, 1, 100, 500, 900, 901, 2200]) {
   const list = Array.from({ length: size }, (_, i) => i);
-  const parts = yearlyShelfExportParts(list);
-  assert.deepEqual(parts.flat(), list);
-  assert.ok(parts.every(part => part.length > 0 && part.length <= 900));
+  for (const mode of ['pages', 'full'] as const) {
+    const parts = yearlyShelfExportParts(list, mode);
+    assert.deepEqual(parts.flat(), list);
+    assert.ok(parts.every(part => part.length > 0 && part.length <= (mode === 'pages' ? 120 : 900)));
+    if (parts.length) assert.ok(Math.max(...parts.map(part => part.length)) - Math.min(...parts.map(part => part.length)) <= 1);
+  }
+}
+const fiveHundred = Array.from({ length: 500 }, (_, i) => i);
+assert.deepEqual(yearlyShelfExportParts(fiveHundred).map(part => part.length), [100, 100, 100, 100, 100]);
+assert.deepEqual(yearlyShelfExportParts(fiveHundred, 'full').map(part => part.length), [500]);
+const nineHundredFive = Array.from({ length: 905 }, (_, i) => i);
+assert.deepEqual(yearlyShelfExportParts(nineHundredFive, 'full').map(part => part.length), [453, 452]);
+assert.deepEqual(yearlyShelfExportParts(nineHundredFive).map(part => part.length), [114, 113, 113, 113, 113, 113, 113, 113]);
+for (let n = 1; n <= 120; n++) {
+  const plan = yearlyShelfCanvasLayout(n, true, 'pages');
+  assert.equal(plan.columns, 12);
+  assert.equal(plan.width, 1600);
+  assert.equal(plan.scale, 1);
+  assert.ok(plan.rows * plan.columns >= n && plan.height <= 4096);
 }
 assert.deepEqual(fitShelfCover(600, 900, 100, 120), { width: 80, height: 120 });
 assert.deepEqual(fitShelfCover(600, 600, 100, 120), { width: 100, height: 100 });
