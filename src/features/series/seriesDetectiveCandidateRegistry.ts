@@ -22,6 +22,22 @@ const freezeSnapshot = (value: unknown, visited = new WeakSet<object>()): void =
   Object.freeze(value);
 };
 
+/** Project roster results without granting new references in an explicitly
+ * read-only investigation. The engine alone supplies its retain capability.
+ * Strip any incoming reference without modifying the original record. */
+export function projectDetectiveRosterCandidates(
+  candidates: readonly SeriesDetectiveCandidate[],
+  retain: (candidate: SeriesDetectiveCandidate) => SeriesDetectiveCandidate,
+  readOnly: boolean,
+): SeriesDetectiveCandidate[] {
+  return candidates.map((candidate) => {
+    if (!readOnly) return retain(candidate);
+    const clean = { ...candidate };
+    delete clean.candidateRef;
+    return clean;
+  });
+}
+
 /**
  * Each factory creates an isolated registry. The engine keeps its production
  * instance private: UI code receives references, never its retain capability.

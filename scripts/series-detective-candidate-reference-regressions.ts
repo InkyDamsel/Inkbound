@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { UserBookRecord } from '../src/types';
 import type { SeriesDetectiveCandidate } from '../src/features/series/seriesDetective';
-import { createDetectiveCandidateRegistry } from '../src/features/series/seriesDetectiveCandidateRegistry';
+import { createDetectiveCandidateRegistry, projectDetectiveRosterCandidates } from '../src/features/series/seriesDetectiveCandidateRegistry';
 import { canPersistDetectiveMembership, membershipClaim, verifiedDetectiveWritePosition } from '../src/features/series/seriesDetectiveClaims';
 import { resolveDetectiveOwnership } from '../src/features/series/seriesDetectiveDiscovery';
 import { planDetectiveSeriesUpdates } from '../src/features/series/seriesDetectiveMutations';
@@ -219,4 +219,29 @@ try {
   else Reflect.deleteProperty(globalThis, 'crypto');
 }
 
+// Exercise the actual engine's roster projection, not a copy of its logic.
+const rosterRegistry = createDetectiveCandidateRegistry();
+const rosterScope = rosterRegistry.begin();
+const rosterFixture = { ...fixture(), candidateRef: 'untrusted-roster-reference' };
+let retainCalls = 0;
+const retainRoster = (candidate: SeriesDetectiveCandidate) => {
+  retainCalls++;
+  return rosterScope.retain(candidate);
+};
+const readOnlyRoster = projectDetectiveRosterCandidates([rosterFixture], retainRoster, true);
+assert.equal(retainCalls, 0, 'Read-only roster must never call the retain capability');
+assert.equal(Object.hasOwn(readOnlyRoster[0], 'candidateRef'), false);
+assert.equal(rosterFixture.candidateRef, 'untrusted-roster-reference');
+assert.equal(readOnlyRoster[0].verification, 'verified', 'Read-only projection preserves catalog assessment');
+assert.deepEqual(readOnlyRoster[0].membershipClaims, rosterFixture.membershipClaims);
+assert.equal(rosterRegistry.resolveAdds([readOnlyRoster[0].candidateRef]), null);
+assert.equal(rosterRegistry.resolveUpdates([{ bookId: 'target-book', candidateRef: readOnlyRoster[0].candidateRef }]), null);
+const ordinaryRoster = projectDetectiveRosterCandidates([rosterFixture, { ...fixture(), verification: 'review' }], retainRoster, false);
+assert.equal(retainCalls, 2);
+assert.ok(ordinaryRoster[0].candidateRef);
+assert.notEqual(ordinaryRoster[0].candidateRef, rosterFixture.candidateRef);
+assert.equal(ordinaryRoster[1].candidateRef, undefined);
+assert.equal(rosterRegistry.resolveAdds([ordinaryRoster[0].candidateRef])?.length, 1);
+assert.equal(rosterRegistry.resolveAdds([rosterFixture.candidateRef]), null);
+console.log('Detective read-only roster reference issuance regressions passed.');
 console.log('Detective opaque candidate references and retained-evidence mutation regressions passed.');

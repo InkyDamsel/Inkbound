@@ -40,7 +40,7 @@ import { mapWithConcurrency, planQuickDetectiveQueries } from './seriesDetective
 import { createDetectiveRequestScope, type DetectiveRequestFailure } from './seriesDetectiveRequestScope';
 import { hasExplicitDetectiveSeriesBrand } from './seriesDetectiveBranding';
 import { assembleDetectiveCandidates, classifySeriesCandidates } from './seriesDetectiveDiscovery';
-import { createDetectiveCandidateRegistry } from './seriesDetectiveCandidateRegistry';
+import { createDetectiveCandidateRegistry, projectDetectiveRosterCandidates } from './seriesDetectiveCandidateRegistry';
 import { createDetectiveAuthorReuse, createDetectiveChoiceHandoff } from './seriesDetectiveAuthorReuse';
 export { classifySeriesCandidates, findLibraryBookForCandidate, resolveDetectiveOwnership } from './seriesDetectiveDiscovery';
 
@@ -699,9 +699,7 @@ export async function findMissingSeriesBooks(
   if (choice.kind === 'selected' && !choice.isCurrent()) throw new DOMException('Series choice expired. Retry discovery.', 'AbortError');
   // An ambiguous seed is an exploration, not permission to write. Even
   // independently corroborated roster rows issue no opaque save reference.
-  const candidates = discovered.map((candidate) => choice.kind === 'selected'
-    ? { ...candidate, candidateRef: undefined }
-    : retainedCandidates.retain(candidate));
+  const candidates = projectDetectiveRosterCandidates(discovered, retainedCandidates.retain, choice.kind === 'selected');
   const result = classifySeriesCandidates(seriesName, candidates, libraryBooks, overrides);
   result.providerReports = providerReports;
   result.completeness = providerReports.every((report) => report.status === 'unavailable' || report.status === 'timed-out' || report.status === 'rate-limited')

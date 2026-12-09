@@ -415,7 +415,9 @@ assert.match(appSource, /clearDetectiveCandidateReferences\(\);[\s\S]*\}, \[owne
 assert.match(detectiveEngineSource, /const detectiveCandidateRegistry = createDetectiveCandidateRegistry\(\)/);
 assert.doesNotMatch(detectiveEngineSource, /export (?:const|let|var) detectiveCandidateRegistry/);
 assert.match(detectiveEngineSource, /retainedCandidates.retain\(match.writeCandidate, book.id\)/);
-assert.match(detectiveEngineSource, /discovered.map\(\(candidate\) => retainedCandidates.retain\(candidate\)\)/);
+// Keep the engine-to-registry wiring check; behavioral issuance tests in
+// candidate-reference regressions exercise both sides of this projection.
+assert.match(detectiveEngineSource, /projectDetectiveRosterCandidates\(discovered, retainedCandidates\.retain, choice\.kind === 'selected'\)/);
 console.log('Detective existing-book mutation boundary guards passed.');
 
 
