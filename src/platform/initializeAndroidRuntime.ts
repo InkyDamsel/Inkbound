@@ -14,6 +14,7 @@ import {
 import { httpsCallable } from 'firebase/functions';
 import { auth, functions } from '../lib/firebase';
 import { configureRuntimeAuthentication } from './runtimeAuthentication';
+import { createNativeGoogleCredentialRequest } from './nativeGoogleCredentialRequest';
 import { configureRuntimeExport } from './runtimeExport';
 import { configureRuntimeLifecycle } from './runtimeLifecycle';
 import { configureRuntimeMedia } from './runtimeMedia';
@@ -81,10 +82,14 @@ const shareCachedFile = async (uri: string, title?: string, text?: string) => {
   });
 };
 
-const requestNativeGoogleCredential = async () => FirebaseAuthentication.signInWithGoogle({
-  skipNativeAuth: true,
-  useCredentialManager: true,
-});
+// Keep the native picker single-flight. A timed-out credential response must
+// never be forwarded to Firebase JS Auth or to account reauthentication.
+const requestNativeGoogleCredential = createNativeGoogleCredentialRequest(
+  () => FirebaseAuthentication.signInWithGoogle({
+    skipNativeAuth: true,
+    useCredentialManager: true,
+  }),
+);
 
 const requestNativeAppleCredential = async () => FirebaseAuthentication.signInWithApple({
   skipNativeAuth: true,

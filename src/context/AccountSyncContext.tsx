@@ -124,6 +124,10 @@ function friendlyAuthMessage(error: unknown, fallback: string): string {
   if (code.includes('auth/popup-blocked')) return 'Your browser blocked the Google sign-in window. Allow pop-ups for Inkbound and try again.';
   if (code.includes('auth/operation-not-allowed')) return 'This sign-in provider is temporarily unavailable. Please use another sign-in method for now.';
 
+  if (code === 'inkbound/native-google-timeout' || code === 'inkbound/native-google-pending') {
+    return 'Google sign-in did not return control. Close any Google account picker. If it is stuck, close and reopen Inkbound before trying again.';
+  }
+
   // Android/Google sign-in can surface terse native status codes (for example
   // "10:") instead of a useful Firebase error. Never expose those raw provider
   // strings in the UI; translate known configuration failures and use a safe
