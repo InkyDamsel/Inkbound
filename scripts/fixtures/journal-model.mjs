@@ -56,3 +56,8 @@ export function createBookPage(id){return {id,title:"Book journal",template:"boo
 export function linkBook(page,bookId){if(page.template!=="book-journal"||!(bookId===null||typeof bookId==="string"&&bookId.length>0))return page;return {...page,bookId}}
 
 export function editBookJournalField(page,field,value){const limits={text:4000,characters:1000,favoriteQuote:1500,notes:4000};if(page.template!=="book-journal"||!Object.hasOwn(limits,field)||typeof value!=="string"||value.length>limits[field])return page;return {...page,[field]:value}}
+
+// Explicit owner action only; never infer journal removal from missing data.
+export function removeJournal(journals,id){
+ return journals.some(j=>j.id===id)?journals.filter(j=>j.id!==id):journals;
+}

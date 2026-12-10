@@ -82,3 +82,18 @@ assert.deepEqual(loadFixture(bAdapter,'book-test',original).snapshot,mixed);
 assert.throws(()=>validateSnapshot({...mixed,journals:[{...original,pages:[{...written,characters:42}]}]}),/Invalid book journal/);
 assert.equal(validateSnapshot(saved),saved);
 console.log('Journal book entry: 14 checks passed.');
+
+import {removeJournal} from './fixtures/journal-model.mjs';
+const twoJournals=[original,{...original,id:'other'}];
+const deleted=removeJournal(twoJournals,'j');
+assert.equal(twoJournals.length,2);
+assert.deepEqual(deleted,[twoJournals[1]]);
+assert.equal(removeJournal(twoJournals,'missing'),twoJournals);
+assert.deepEqual(removeJournal([original],'j'),[]);
+const deletedSnapshot={version:1,journals:deleted,remembered:{j:'p'}};
+const delStore=new Map(),delAdapter={getItem:k=>delStore.get(k)??null,setItem:(k,v)=>delStore.set(k,v)};
+const delRaw=saveFixture(delAdapter,'delete-test',null,deletedSnapshot);
+assert.deepEqual(loadFixture(delAdapter,'delete-test',original).snapshot.journals,deleted);
+saveFixture(delAdapter,'delete-test',delRaw,{...deletedSnapshot,journals:twoJournals});
+assert.deepEqual(loadFixture(delAdapter,'delete-test',original).snapshot.journals,twoJournals);
+console.log('Journal deletion and restoration: 6 checks passed.');
