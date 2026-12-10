@@ -34,3 +34,18 @@ export function nextPageId(pages,activeId,direction,single=false){
 export function createNotePage(id,title="Reading reflections"){
  return {id,title,template:"reflection",templateVersion:1,goal:36,colors:{},text:""};
 }
+
+// View preferences are in-memory for the fixture, independent of journal content.
+export function resumePageId(pages,rememberedId){
+ return pages.find(p=>p.id===rememberedId)?.id ?? pages[0]?.id ?? null;
+}
+export function toggleBookmark(page){return {...page,bookmarked:!page.bookmarked}}
+export function setPaper(page,paper){
+ return ['lined','dotted','blank'].includes(paper)?{...page,paper}:page;
+}
+export function createTemplatePage(id,kind){
+ if(kind==='reflection')return createNotePage(id);
+ if(kind==='blank')return {...createNotePage(id,'Untitled page'),paper:'blank'};
+ if(kind==='tracker')return createPage(id,'A year of stories');
+ throw new RangeError('Unknown journal template');
+}

@@ -24,3 +24,17 @@ assert.equal(nextPageId(pages,'s',-1),'p');
 assert.equal(nextPageId([],null,1),null);
 assert.equal(createNotePage('t').text,'');
 console.log('Journal spread model: 7 checks passed.');
+
+import {resumePageId,toggleBookmark,setPaper,createTemplatePage} from './fixtures/journal-model.mjs';
+assert.equal(resumePageId(pages,'r'),'r');
+assert.equal(resumePageId(pages,'missing'),'p');
+assert.equal(resumePageId([],null),null);
+assert.equal(toggleBookmark(pages[1]).bookmarked,true);
+assert.equal(toggleBookmark(toggleBookmark(pages[1])).bookmarked,false);
+assert.equal(pages[1].bookmarked,undefined);
+assert.equal(setPaper(pages[1],'dotted').paper,'dotted');
+assert.equal(setPaper(pages[1],'invalid'),pages[1]);
+assert.equal(createTemplatePage('blank','blank').paper,'blank');
+assert.equal(createTemplatePage('tracker','tracker').template,'coloring-shelf');
+assert.throws(()=>createTemplatePage('x','invalid'),RangeError);
+console.log('Journal personalization model: 11 checks passed.');
