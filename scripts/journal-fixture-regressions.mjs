@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {createJournal,editPage,setGoal,colorSlot,countColors,movePage,duplicatePage,removePage} from './fixtures/journal-model.mjs';
+const original=createJournal('j',2026,'Test','gothic','p');
+const colored=editPage(original,'p',p=>colorSlot(p,20,'#123456'));
+assert.equal(countColors(original.pages[0]),0);
+const reduced=editPage(colored,'p',p=>setGoal(p,12));
+assert.equal(countColors(reduced.pages[0]),0);
+assert.equal(countColors(setGoal(reduced.pages[0],36)),1);
+const copy=duplicatePage(colored,'p','q');
+assert.notEqual(copy.pages[0].colors,copy.pages[1].colors);
+assert.equal(movePage(copy,'q',-1).pages[0].id,'q');
+assert.equal(removePage(copy,'q').pages.length,1);
+assert.equal(colorSlot(original.pages[0],99,'#123456'),original.pages[0]);
+assert.equal(setGoal(original.pages[0],0),original.pages[0]);
+console.log('Journal fixture model: 8 checks passed.');
