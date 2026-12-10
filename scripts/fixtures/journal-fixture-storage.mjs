@@ -7,8 +7,9 @@ export function validateSnapshot(s){
   if(!j||typeof j.id!=='string'||!j.id||ids.has(j.id)||typeof j.title!=='string'||!Number.isInteger(j.year)||j.year<1900||j.year>2100||!['gothic','academia'].includes(j.theme)||!Array.isArray(j.pages))throw Error('Invalid journal record');
   ids.add(j.id);const pids=new Set();
   for(const p of j.pages){
-   if(!p||typeof p.id!=='string'||!p.id||pids.has(p.id)||typeof p.title!=='string'||p.templateVersion!==1||!['coloring-shelf','reflection'].includes(p.template)||!Number.isInteger(p.goal)||p.goal<6||p.goal>120||!p.colors||typeof p.colors!=='object'||Array.isArray(p.colors))throw Error('Invalid journal page');
+   if(!p||typeof p.id!=='string'||!p.id||pids.has(p.id)||typeof p.title!=='string'||p.templateVersion!==1||!['coloring-shelf','reflection','book-journal'].includes(p.template)||!Number.isInteger(p.goal)||p.goal<6||p.goal>120||!p.colors||typeof p.colors!=='object'||Array.isArray(p.colors))throw Error('Invalid journal page');
    pids.add(p.id);
+   if(p.template==='book-journal'&&(!(p.bookId===null||typeof p.bookId==='string'&&p.bookId.length>0)||!['text','characters','favoriteQuote','notes'].every(k=>typeof p[k]==='string')||p.text.length>4000||p.characters.length>1000||p.favoriteQuote.length>1500||p.notes.length>4000))throw Error('Invalid book journal entry');
    for(const [k,v] of Object.entries(p.colors))if(!/^(0|[1-9]\d*)$/.test(k)||Number(k)>=120||typeof v!=='string'||!/^#[0-9a-f]{6}$/i.test(v))throw Error('Invalid journal color');
    if(p.text!==undefined&&typeof p.text!=='string'||p.bookmarked!==undefined&&typeof p.bookmarked!=='boolean'||p.paper!==undefined&&!['lined','dotted','blank'].includes(p.paper)||p.font!==undefined&&!['serif','classic','sans'].includes(p.font)||p.ink!==undefined&&(typeof p.ink!=='string'||!/^#[0-9a-f]{6}$/i.test(p.ink)))throw Error('Invalid journal customization');
   }

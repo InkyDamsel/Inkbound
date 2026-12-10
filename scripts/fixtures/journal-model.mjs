@@ -47,5 +47,12 @@ export function createTemplatePage(id,kind){
  if(kind==='reflection')return createNotePage(id);
  if(kind==='blank')return {...createNotePage(id,'Untitled page'),paper:'blank'};
  if(kind==='tracker')return createPage(id,'A year of stories');
+ if(kind==='book')return createBookPage(id);
  throw new RangeError('Unknown journal template');
 }
+
+export function createBookPage(id){return {id,title:"Book journal",template:"book-journal",templateVersion:1,goal:36,colors:{},bookId:null,text:"",characters:"",favoriteQuote:"",notes:""}}
+
+export function linkBook(page,bookId){if(page.template!=="book-journal"||!(bookId===null||typeof bookId==="string"&&bookId.length>0))return page;return {...page,bookId}}
+
+export function editBookJournalField(page,field,value){const limits={text:4000,characters:1000,favoriteQuote:1500,notes:4000};if(page.template!=="book-journal"||!Object.hasOwn(limits,field)||typeof value!=="string"||value.length>limits[field])return page;return {...page,[field]:value}}

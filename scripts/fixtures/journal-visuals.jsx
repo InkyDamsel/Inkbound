@@ -1,12 +1,14 @@
 import React,{useState,useEffect,useRef} from 'react';
 import {createRoot} from 'react-dom/client';
-import {createPage,createJournal,createNotePage,editPage,setGoal,colorSlot,countColors,movePage,duplicatePage,removePage,spreadFor,nextPageId,resumePageId,toggleBookmark,setPaper,createTemplatePage} from './journal-model.mjs';
+import {createPage,createJournal,createNotePage,editPage,setGoal,colorSlot,countColors,movePage,duplicatePage,removePage,spreadFor,nextPageId,resumePageId,toggleBookmark,setPaper,createTemplatePage,linkBook,editBookJournalField} from './journal-model.mjs';
 import './journal-visuals.css';
+import {demoBooks,getDemoBook} from './journal-demo-books.mjs';
 import {FIXTURE_KEY,loadFixture,saveFixture} from './journal-fixture-storage.mjs';
 if(!import.meta.env.DEV || ['VITE_FIREBASE_API_KEY','VITE_FIREBASE_PROJECT_ID','VITE_FIREBASE_AUTH_DOMAIN','VITE_FIREBASE_APP_ID'].some(k=>Boolean(import.meta.env[k]))) throw new Error('Journal fixture requires development mode with Firebase configuration disabled.');
 const themes={gothic:{label:'Midnight Library',palette:['#573c64','#395269','#a67649','#577064','#914a55','#bdac81']},academia:{label:'Old Library',palette:['#7e4737','#47614b','#a47a47','#374d63','#80665a','#bda68a']}};
 const uid=()=>crypto.randomUUID();
 const templates=[
+ {id:'book',title:'Book journal',description:'A book record with your own thoughts and favorite moments.'},
  {id:'reflection',title:'Reading reflections',description:'Lined pages for thoughts, quotes and memories.'},
  {id:'tracker',title:'Reading tracker',description:'A numbered, colorable reading challenge.'},
  {id:'blank',title:'Blank page',description:'An unruled page for your own words.'}
@@ -15,14 +17,25 @@ const fonts={serif:'Georgia, serif',classic:'Palatino, Georgia, serif',sans:'sys
 const starter=createJournal('demo',2026,'Between the Pages','gothic','page-demo');
 starter.pages[0]={...starter.pages[0],title:'A year of stories',goal:36,colors:{0:'#573c64',1:'#395269',4:'#a67649',7:'#577064',8:'#914a55',12:'#bdac81',15:'#395269'}};
 starter.pages.push({...createNotePage('reflection-demo','Between the lines'),text:'Some stories stay with us long after the last page.\n\nThis year, I want to make more time for the books that make me forget the world outside.'});
+function formatDate(value){return value?new Date(value+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):'Not recorded'}
+function BookJournal({page,update,activate}){
+ const book=getDemoBook(page.bookId);
+ const select=e=>{const id=e.target.value||null;if(id===page.bookId)return;if(page.bookId&&[page.text,page.characters,page.favoriteQuote,page.notes].some(Boolean)&&!confirm('Change the linked book? Your journal writing will be kept.'))return;activate();update(p=>linkBook(p,id))};
+ const fields=[['text','My reflections','What stayed with you?',4000],['characters','Favorite characters','Names, moments, reasons…',1000],['favoriteQuote','A quote to remember','Write a favorite passage…',1500],['notes','Notes in the margins','Anything else worth keeping…',4000]];
+ return <div className="book-entry">
+ <label className="book-select">Choose a book from the demo library<select aria-label="Choose a demo book" value={page.bookId||''} onChange={select}><option value="">Choose a book</option>{page.bookId&&!book&&<option value={page.bookId}>Previously linked book (unavailable)</option>}{demoBooks.map(b=><option key={b.id} value={b.id}>{b.title} — {b.author}</option>)}</select></label>
+ {book?<><div className="book-record"><div className="book-cover" style={{background:book.cover}} aria-label={'Decorative sample cover for '+book.title}><span>FICTIONAL EDITION</span><strong>{book.title}</strong><small>{book.author}</small></div><div className="book-facts"><h3>{book.title}</h3><p>{book.author}</p><div className="book-rating" aria-label={book.rating===null?'Not rated':book.rating+' out of 5 stars'}>{book.rating===null?'Not rated':<><span aria-hidden="true">{'★'.repeat(Math.floor(book.rating))}{book.rating%1?'½':''}</span> <small>{book.rating}/5</small></>}</div><dl><div><dt>Started</dt><dd>{formatDate(book.start)}</dd></div><div><dt>Finished</dt><dd>{formatDate(book.finish)}</dd></div><div><dt>Format</dt><dd>{book.format}</dd></div></dl></div></div>{(book.review||book.quote)&&<details className="library-excerpts"><summary>From your library · read only</summary>{book.review&&<p><strong>Review:</strong> {book.review}</p>}{book.quote&&<p><strong>Saved quote:</strong> “{book.quote}”</p>}</details>}</>:<p className="book-unlinked">{page.bookId?'The linked book is unavailable. Your writing remains here.':'Choose a book above to bring its reading details into this page.'}</p>}
+ <div className="book-writing">{fields.map(([key,label,placeholder,max])=><label key={key}>{label}<textarea aria-label={label} placeholder={placeholder} value={page[key]} maxLength={max} onFocus={activate} onChange={e=>update(p=>editBookJournalField(p,key,e.target.value))} style={{fontFamily:fonts[page.font]||fonts.serif}} className={'entry-writing paper-'+(page.paper||'lined')} rows={key==='text'?4:2}/></label>)}</div><p className="entry-footnote">Library details are read-only. Your writing belongs to this journal page.</p>
+ </div>
+}
 function Page({page,index,journal,active,activate,update,color}){
- const tracking=page.template==='coloring-shelf';
+ const tracking=page.template==='coloring-shelf',bookEntry=page.template==='book-journal';
  return <article className={'leaf '+(active?'active':'')} aria-label={'Journal page '+(index+1)}>
  <div className="leaf-inner">
  <button type="button" className={"ribbon "+(page.bookmarked?"marked":"")} aria-label={(page.bookmarked?"Remove bookmark from page ":"Bookmark page ")+(index+1)} aria-pressed={Boolean(page.bookmarked)} onClick={()=>update(toggleBookmark)} title={page.bookmarked?"Remove bookmark":"Bookmark this page"}/>
  <div className="running-head"><span>{journal.title||'My journal'}</span><span>{journal.year}</span></div>
- <div className="page-heading"><div className="kicker">{tracking?'READING CHALLENGE':'PERSONAL REFLECTIONS'}</div><h2>{page.title||'Untitled page'}</h2><div className="rule"><span>◆</span></div></div>
- {tracking?<><p className="page-intro">One small mark for every story you make your own.</p><div className="tracker"><strong>{countColors(page)}</strong><span>of {page.goal} colored</span></div><div className="slots">{Array.from({length:page.goal},(_,n)=><button type="button" key={n} className={'slot '+(page.colors[n]?'filled':'')} style={page.colors[n]?{background:page.colors[n]}:undefined} onClick={()=>{activate();update(p=>colorSlot(p,n,color))}} aria-label={'Color slot '+(n+1)+(page.colors[n]?' (colored)':'')}><span>{String(n+1).padStart(2,'0')}</span></button>)}</div><p className="page-note">A creative record, separate from your reading history.</p></>:<><p className="page-intro">Thoughts, favorite moments, and things worth remembering.</p><textarea className={'writing paper-'+(page.paper||'lined')} style={{fontFamily:fonts[page.font]||fonts.serif}} aria-label={page.title||'Reading reflections'} placeholder="Begin writing here…" value={page.text||''} maxLength={4000} onFocus={activate} onChange={e=>update(p=>({...p,text:e.target.value}))}/></>}
+ <div className="page-heading"><div className="kicker">{tracking?'READING CHALLENGE':bookEntry?'A BOOK REMEMBERED':'PERSONAL REFLECTIONS'}</div><h2>{page.title||'Untitled page'}</h2><div className="rule"><span>◆</span></div></div>
+ {tracking?<><p className="page-intro">One small mark for every story you make your own.</p><div className="tracker"><strong>{countColors(page)}</strong><span>of {page.goal} colored</span></div><div className="slots">{Array.from({length:page.goal},(_,n)=><button type="button" key={n} className={'slot '+(page.colors[n]?'filled':'')} style={page.colors[n]?{background:page.colors[n]}:undefined} onClick={()=>{activate();update(p=>colorSlot(p,n,color))}} aria-label={'Color slot '+(n+1)+(page.colors[n]?' (colored)':'')}><span>{String(n+1).padStart(2,'0')}</span></button>)}</div><p className="page-note">A creative record, separate from your reading history.</p></>:bookEntry?<BookJournal page={page} update={update} activate={activate}/>:<><p className="page-intro">Thoughts, favorite moments, and things worth remembering.</p><textarea className={'writing paper-'+(page.paper||'lined')} style={{fontFamily:fonts[page.font]||fonts.serif}} aria-label={page.title||'Reading reflections'} placeholder="Begin writing here…" value={page.text||''} maxLength={4000} onFocus={activate} onChange={e=>update(p=>({...p,text:e.target.value}))}/></>}
  <div className="leaf-footer"><button className="edit-leaf" type="button" onClick={activate}>{active?'Editing this page':'Edit page'}</button><span>{String(index+1).padStart(2,'0')}</span></div>
  </div></article>
 }
