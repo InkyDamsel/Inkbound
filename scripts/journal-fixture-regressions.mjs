@@ -13,3 +13,14 @@ assert.equal(removePage(copy,'q').pages.length,1);
 assert.equal(colorSlot(original.pages[0],99,'#123456'),original.pages[0]);
 assert.equal(setGoal(original.pages[0],0),original.pages[0]);
 console.log('Journal fixture model: 8 checks passed.');
+
+import {spreadFor,nextPageId,createNotePage} from './fixtures/journal-model.mjs';
+const pages=[original.pages[0],createNotePage('r'),createNotePage('s')];
+assert.deepEqual(spreadFor(pages,'r').map(p=>p.id),['p','r']);
+assert.deepEqual(spreadFor(pages,'s').map(p=>p.id),['s']);
+assert.deepEqual(spreadFor(pages,'r',true).map(p=>p.id),['r']);
+assert.equal(nextPageId(pages,'r',1),'s');
+assert.equal(nextPageId(pages,'s',-1),'p');
+assert.equal(nextPageId([],null,1),null);
+assert.equal(createNotePage('t').text,'');
+console.log('Journal spread model: 7 checks passed.');

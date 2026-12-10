@@ -16,3 +16,21 @@ export function movePage(journal,id,direction){const i=journal.pages.findIndex(p
 export function duplicatePage(journal,id,newId){const i=journal.pages.findIndex(p=>p.id===id);if(i<0||journal.pages.some(p=>p.id===newId))return journal;const page=journal.pages[i],pages=[...journal.pages];pages.splice(i+1,0,{...page,id:newId,title:page.title+" copy",colors:{...page.colors}});return {...journal,pages}}
 
 export function removePage(journal,id){return {...journal,pages:journal.pages.filter(p=>p.id!==id)}}
+
+// Facing pages are derived from stable page IDs, never stored as separate data.
+export function spreadFor(pages,activeId,single=false){
+ if(!pages.length)return [];
+ const i=Math.max(0,pages.findIndex(p=>p.id===activeId));
+ const start=single?i:Math.floor(i/2)*2;
+ return pages.slice(start,start+(single?1:2));
+}
+export function nextPageId(pages,activeId,direction,single=false){
+ if(!pages.length)return null;
+ const i=Math.max(0,pages.findIndex(p=>p.id===activeId));
+ const start=single?i:Math.floor(i/2)*2;
+ const target=start+direction*(single?1:2);
+ return pages[Math.min(pages.length-1,Math.max(0,target))].id;
+}
+export function createNotePage(id,title="Reading reflections"){
+ return {id,title,template:"reflection",templateVersion:1,goal:36,colors:{},text:""};
+}
