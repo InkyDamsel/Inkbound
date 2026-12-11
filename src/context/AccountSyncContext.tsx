@@ -38,6 +38,7 @@ import {
   syncPendingStateKey,
 } from '../features/sync/storageKeys';
 import { appCheck, auth, functions, isFirebaseConfigured } from '../lib/firebase';
+import { friendlyAuthMessage } from '../platform/authErrorMessage';
 import { prepareRuntimeAuthPersistence, runtimeSupportsAppleSignIn, signInRuntimeWithApple, signInRuntimeWithGoogle } from '../platform/runtimeAuthentication';
 import { getRuntimeStorage, readRuntimeValue, removeRuntimeValue, writeRuntimeValue } from '../platform/runtimeStorage';
 
@@ -106,44 +107,6 @@ function clearSignedInDataFromDevice(uid: string, verifiedReferenceRaw?: string 
   removeRuntimeValue(`inkbound_sync_baseline_${uid}_v1`);
 }
 
-function friendlyAuthMessage(error: unknown, fallback: string): string {
-  const code = typeof error === 'object' && error && 'code' in error ? String((error as { code?: unknown }).code ?? '') : '';
-  const rawMessage = error instanceof Error ? error.message.trim() : '';
-  const normalized = `${code} ${rawMessage}`.toLowerCase();
-
-  if (code.includes('auth/email-already-in-use')) return 'That email already belongs to an Inkbound account. Sign in instead. If you originally used Google, sign in with Google and add an email login from your account settings.';
-  if (code.includes('auth/invalid-credential') || code.includes('auth/wrong-password')) return 'The email or password is incorrect.';
-  if (code.includes('auth/user-not-found')) return 'No Inkbound account was found for that email.';
-  if (code.includes('auth/weak-password')) return 'Choose a stronger password with at least 6 characters.';
-  if (code.includes('auth/invalid-email')) return 'Enter a valid email address.';
-  if (code.includes('auth/too-many-requests')) return 'Too many attempts. Wait a moment and try again.';
-  if (code.includes('auth/provider-already-linked')) return 'Email sign-in is already connected to this account.';
-  if (code.includes('auth/credential-already-in-use')) return 'That email login already belongs to another account.';
-  if (code.includes('auth/unauthorized-domain')) return 'Google sign-in is not enabled for this Inkbound web address yet. Please use email sign-in for now.';
-  if (code.includes('auth/popup-closed-by-user')) return 'Google sign-in was closed before it finished.';
-  if (code.includes('auth/popup-blocked')) return 'Your browser blocked the Google sign-in window. Allow pop-ups for Inkbound and try again.';
-  if (code.includes('auth/operation-not-allowed')) return 'This sign-in provider is temporarily unavailable. Please use another sign-in method for now.';
-
-  if (code === 'inkbound/native-google-timeout' || code === 'inkbound/native-google-pending') {
-    return 'Google sign-in did not return control. Close any Google account picker. If it is stuck, close and reopen Inkbound before trying again.';
-  }
-
-  // Android/Google sign-in can surface terse native status codes (for example
-  // "10:") instead of a useful Firebase error. Never expose those raw provider
-  // strings in the UI; translate known configuration failures and use a safe
-  // Inkbound message for everything else.
-  if (/^10\s*:?.*$/i.test(rawMessage) || normalized.includes('developer_error') || normalized.includes('developer error')) {
-    return 'Google sign-in is not available in this version of Inkbound. Install the latest beta from Google Play and try again.';
-  }
-  if (normalized.includes('network') || normalized.includes('offline')) {
-    return 'Inkbound could not reach Google sign-in. Check your internet connection and try again.';
-  }
-  if (normalized.includes('cancel') || normalized.includes('canceled')) {
-    return 'Google sign-in was canceled.';
-  }
-
-  return fallback;
-}
 async function requestBrandedVerificationEmail(): Promise<void> {
   const current = auth?.currentUser;
   if (!current) throw new Error('Sign in before requesting an email verification link.');
@@ -206,9 +169,9 @@ export const AccountSyncProvider: React.FC<React.PropsWithChildren> = ({ childre
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, []);
   useEffect(() => { if (!auth) return undefined; const unsubscribe = onAuthStateChanged(auth, (nextUser) => { setUser(nextUser); setIsAuthReady(true); }, (error) => { console.error('Inkbound Firebase auth state restoration failed.', error); setStatus('error'); setMessage(friendlyAuthMessage(error, 'Inkbound could not sign you back in. Please try again.')); setIsAuthReady(true); }); void prepareRuntimeAuthPersistence(auth).catch((error) => { console.error('Inkbound Firebase auth persistence setup failed.', error); setStatus('error'); setMessage(friendlyAuthMessage(error, 'Inkbound could not keep you signed in on this device.')); }); return unsubscribe; }, []);
-  const signInWithGoogle = async () => { if (!auth) { setStatus('error'); setMessage('Sign-in is not available right now.'); return; } try { setStatus('working'); setMessage('Opening Google sign-in...'); await prepareRuntimeAuthPersistence(auth); await signInRuntimeWithGoogle(auth); setStatus('success'); setMessage('Google account connected. Inkbound will remember this account on this device until you sign out.'); } catch (error) { console.error('Inkbound Google sign-in failed.', error); setStatus('error'); setMessage(friendlyAuthMessage(error, 'Google sign-in could not be completed. Please try again.')); } };
-  const signInWithApple = async () => { if (!auth) { setStatus('error'); setMessage('Sign-in is not available right now.'); return; } try { setStatus('working'); setMessage('Opening Sign in with Apple...'); await prepareRuntimeAuthPersistence(auth); await signInRuntimeWithApple(auth); setStatus('success'); setMessage('Apple account connected. Inkbound will remember this account on this device until you sign out.'); } catch (error) { console.error('Inkbound Apple sign-in failed.', error); setStatus('error'); setMessage(friendlyAuthMessage(error, 'Sign in with Apple could not be completed. Please try again.')); } };
-  const signInWithEmail = async (email: string, password: string) => { if (!auth) return; try { setStatus('working'); setMessage('Signing in...'); await prepareRuntimeAuthPersistence(auth); await signInWithEmailAndPassword(auth, email.trim(), password); setStatus('success'); setMessage('Signed in. Your Inkbound library and reading history are being restored on this device.'); } catch (error) { console.error('Inkbound email sign-in failed.', error); setStatus('error'); setMessage(friendlyAuthMessage(error, 'Email sign-in failed.')); } };
+  const signInWithGoogle = async () => { if (!auth) { setStatus('error'); setMessage('Sign-in is not available right now.'); return; } try { setStatus('working'); setMessage('Opening Google sign-in...'); await prepareRuntimeAuthPersistence(auth); await signInRuntimeWithGoogle(auth); setStatus('success'); setMessage('Google account connected. Inkbound will remember this account on this device until you sign out.'); } catch (error) { console.error('Inkbound Google sign-in failed.', error); setStatus('error'); setMessage(friendlyAuthMessage(error, 'Google sign-in could not be completed. Please try again.', 'google')); } };
+  const signInWithApple = async () => { if (!auth) { setStatus('error'); setMessage('Sign-in is not available right now.'); return; } try { setStatus('working'); setMessage('Opening Sign in with Apple...'); await prepareRuntimeAuthPersistence(auth); await signInRuntimeWithApple(auth); setStatus('success'); setMessage('Apple account connected. Inkbound will remember this account on this device until you sign out.'); } catch (error) { console.error('Inkbound Apple sign-in failed.', error); setStatus('error'); setMessage(friendlyAuthMessage(error, 'Sign in with Apple could not be completed. Please try again.', 'apple')); } };
+  const signInWithEmail = async (email: string, password: string) => { if (!auth) return; try { setStatus('working'); setMessage('Signing in...'); await prepareRuntimeAuthPersistence(auth); await signInWithEmailAndPassword(auth, email.trim(), password); setStatus('success'); setMessage('Signed in. Your Inkbound library and reading history are being restored on this device.'); } catch (error) { console.error('Inkbound email sign-in failed.', error); setStatus('error'); setMessage(friendlyAuthMessage(error, 'Email sign-in failed.', 'email')); } };
   const createEmailAccount = async (email: string, password: string) => { if (!auth) return; try { setStatus('working'); setMessage('Creating your Inkbound account...'); await prepareRuntimeAuthPersistence(auth); await createUserWithEmailAndPassword(auth, email.trim(), password); await requestBrandedVerificationEmail(); setStatus('success'); setMessage('Account created. Check your inbox to verify your email. Your library and reading history will follow this account across devices.'); } catch (error) { console.error('Inkbound account creation failed.', error); setStatus('error'); setMessage(friendlyAuthMessage(error, 'Inkbound could not create the account.')); } };
   const sendPasswordReset = async (email: string) => { try { setStatus('working'); setMessage('Sending password reset email...'); await requestBrandedPasswordResetEmail(email); setStatus('success'); setMessage('If an Inkbound account uses that email, a password reset message is on its way.'); } catch (error) { setStatus('error'); setMessage(friendlyAuthMessage(error, 'Inkbound could not send the reset email.')); } };
   const linkEmailPassword = async (email: string, password: string) => { if (!auth?.currentUser) { setStatus('error'); setMessage('Sign in first before adding an email login.'); return; } try { setStatus('working'); setMessage('Adding email sign-in to this Inkbound account...'); const credential = EmailAuthProvider.credential(email.trim(), password); const result = await linkWithCredential(auth.currentUser, credential); if (!result.user.emailVerified) await requestBrandedVerificationEmail(); setUser({ ...result.user } as User); setStatus('success'); setMessage('Email sign-in added to this same Inkbound account. Check your inbox to verify the email.'); } catch (error) { setStatus('error'); setMessage(friendlyAuthMessage(error, 'Inkbound could not add email sign-in.')); } };
