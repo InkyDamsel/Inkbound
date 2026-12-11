@@ -14,8 +14,7 @@ import {
   restoreRuntimePremium,
 } from '../platform/runtimePremiumPurchase';
 
-const supportDeveloperUrl = import.meta.env.VITE_SUPPORT_DEVELOPER_URL?.trim();
-const OWNER_EMAILS = new Set(['blackdame494@gmail.com', 'inkbound@inkydameinteractive.com']);
+const supportDeveloperUrl = PRODUCT_POLICY.premium.supportDeveloperUrl;
 
 export const UpgradeModal: React.FC = () => {
   const { isUpgradeModalOpen, closeUpgradeModal, userPlan, trialAvailable, trialEligibilityKnown, entitlementLoading } = useUserPlan();
@@ -36,15 +35,9 @@ export const UpgradeModal: React.FC = () => {
 
   if (!isUpgradeModalOpen || userPlan === 'premium') return null;
 
-  const ownerEmail = user?.email?.toLowerCase() ?? '';
-  const sandboxBillingRequested = typeof window !== 'undefined'
-    && new URLSearchParams(window.location.search).get('billingTest') === '1';
-  const sandboxBillingTest = !PRODUCT_POLICY.premium.subscriptionsOpen
-    && OWNER_EMAILS.has(ownerEmail)
-    && sandboxBillingRequested;
   const showPurchaseOptions = canShowRuntimePremiumPurchaseOptions();
   const subscriptionsAvailable = showPurchaseOptions
-    && (PRODUCT_POLICY.premium.subscriptionsOpen || sandboxBillingTest)
+    && PRODUCT_POLICY.premium.subscriptionsOpen
     && canPurchaseRuntimePremium();
   const restoreAvailable = PRODUCT_POLICY.premium.subscriptionsOpen && canRestoreRuntimePremium();
 
@@ -117,7 +110,6 @@ export const UpgradeModal: React.FC = () => {
           <span className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--ink-mauve)]/30 bg-[var(--ink-mauve)]/10 px-3 py-1 text-xs font-bold uppercase tracking-wider text-[var(--ink-mauve)]"><Sparkles className="h-3.5 w-3.5" /> Inkbound Premium</span>
           <h2 id="upgrade-modal-title" className="mx-auto max-w-2xl pr-8 font-serif text-2xl font-bold text-[var(--ink-ivory)] sm:pr-0 sm:text-3xl">Preserve more of your reading life</h2>
           <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-[var(--ink-muted)]">Your library stays unlimited on Free. Premium unlocks Inkbound's deeper reflection, historical insights, creative recaps, and advanced library tools.</p>
-          {sandboxBillingTest && <div className="mx-auto mt-4 max-w-xl rounded-xl border border-amber-300/30 bg-amber-300/10 px-4 py-3 text-left text-xs font-semibold text-amber-100">Owner-only Stripe Sandbox test mode is active. No real payment will be charged.</div>}
         </div>
 
         <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:space-y-8 sm:px-8 sm:py-8">
@@ -145,29 +137,25 @@ export const UpgradeModal: React.FC = () => {
             <><div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col justify-between rounded-2xl border border-[var(--ink-border-subtle)] bg-[var(--ink-surface-soft)] p-5">
               <div><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)]">Monthly</span><div className="mt-1 flex flex-wrap items-baseline gap-1"><span className="font-serif text-3xl font-bold text-[var(--ink-ivory)]">${PRODUCT_POLICY.premium.plannedMonthlyPrice.toFixed(2)}</span><span className="text-xs text-[var(--ink-muted)]">/ month</span></div><p className="mt-2 text-xs text-[var(--ink-muted)]">Flexible monthly billing. Cancel anytime.</p></div>
-              {subscriptionsAvailable ? <button type="button" disabled={billingPlan !== null} onClick={() => void beginPurchase('monthly')} className="quiet-shelf-primary-action mt-4 justify-center disabled:opacity-50">{billingPlan === 'monthly' ? 'Opening checkout…' : sandboxBillingTest ? 'Test monthly checkout' : 'Choose monthly'}</button> : <p className="mt-4 text-[11px] font-semibold text-[var(--ink-mauve)]">Planned launch pricing</p>}
+              {subscriptionsAvailable ? <button type="button" disabled={billingPlan !== null} onClick={() => void beginPurchase('monthly')} className="quiet-shelf-primary-action mt-4 justify-center disabled:opacity-50">{billingPlan === 'monthly' ? 'Opening checkout…' : 'Choose monthly'}</button> : <p className="mt-4 text-[11px] font-semibold text-[var(--ink-mauve)]">Planned launch pricing</p>}
             </div>
             <div className="relative flex flex-col justify-between rounded-2xl border-2 border-[var(--ink-mauve)] bg-[var(--ink-surface-soft)] p-5 shadow-xl">
               <span className="absolute -top-3 right-4 rounded-full bg-[var(--ink-mauve)] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--ink-surface)]">Best Value</span>
               <div><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-mauve)]">Annual</span><div className="mt-1 flex flex-wrap items-baseline gap-1"><span className="font-serif text-3xl font-bold text-[var(--ink-ivory)]">${PRODUCT_POLICY.premium.plannedAnnualPrice.toFixed(2)}</span><span className="text-xs text-[var(--ink-muted)]">/ year</span></div><p className="mt-2 text-xs text-[var(--ink-muted)]">About $5/month and roughly 28% less than paying monthly.</p></div>
-              {subscriptionsAvailable ? <button type="button" disabled={billingPlan !== null} onClick={() => void beginPurchase('annual')} className="quiet-shelf-primary-action mt-4 justify-center disabled:opacity-50">{billingPlan === 'annual' ? 'Opening checkout…' : sandboxBillingTest ? 'Test annual checkout' : 'Choose annual'}</button> : <p className="mt-4 text-[11px] font-semibold text-[var(--ink-mauve)]">Planned launch pricing</p>}
+              {subscriptionsAvailable ? <button type="button" disabled={billingPlan !== null} onClick={() => void beginPurchase('annual')} className="quiet-shelf-primary-action mt-4 justify-center disabled:opacity-50">{billingPlan === 'annual' ? 'Opening checkout…' : 'Choose annual'}</button> : <p className="mt-4 text-[11px] font-semibold text-[var(--ink-mauve)]">Planned launch pricing</p>}
             </div>
           </div></>
           )}
           {restoreAvailable && <div className="flex justify-center"><button type="button" disabled={billingPlan !== null} onClick={() => void restorePurchase()} className="quiet-shelf-secondary-action justify-center disabled:opacity-50"><RotateCcw className="h-4 w-4" /> {billingPlan === 'restore' ? 'Restoring…' : 'Restore Google Play purchase'}</button></div>}
           {billingError && <div role="alert" className="rounded-xl border border-red-400/30 bg-red-950/20 px-4 py-3 text-sm text-red-200">{billingError}</div>}
 
-          {!!showPurchaseOptions && (<div className="rounded-2xl border border-[var(--ink-gold)]/30 bg-[var(--ink-gold)]/5 p-5">
+          {!!supportDeveloperUrl && showPurchaseOptions && (<div className="rounded-2xl border border-[var(--ink-gold)]/30 bg-[var(--ink-gold)]/5 p-5">
             <div className="flex items-start gap-3">
               <HeartHandshake className="mt-0.5 h-5 w-5 shrink-0 text-[var(--ink-gold)]" />
               <div className="min-w-0 flex-1">
                 <h3 className="font-serif text-xl text-[var(--ink-ivory)]">Support the developer</h3>
                 <p className="mt-1 text-sm leading-6 text-[var(--ink-muted)]">Want to help Inkbound keep growing without starting a subscription? You can make a one-time contribution instead. Supporting the developer does not change your plan or unlock Premium features.</p>
-                {supportDeveloperUrl ? (
-                  <a href={supportDeveloperUrl} target="_blank" rel="noreferrer" className="quiet-shelf-secondary-action mt-4 inline-flex justify-center"><HeartHandshake className="h-4 w-4" /> Support Inkbound</a>
-                ) : (
-                  <button type="button" disabled className="quiet-shelf-secondary-action mt-4 justify-center opacity-50"><HeartHandshake className="h-4 w-4" /> Support link coming soon</button>
-                )}
+                <a href={supportDeveloperUrl} target="_blank" rel="noopener noreferrer" className="quiet-shelf-secondary-action mt-4 inline-flex justify-center"><HeartHandshake className="h-4 w-4" /> Support Inkbound</a>
               </div>
             </div>
           </div>)}
@@ -182,7 +170,7 @@ export const UpgradeModal: React.FC = () => {
 
           <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="text-center text-xs text-[var(--ink-muted)] sm:text-left">Current account: <span className="font-bold uppercase text-[var(--ink-mauve)]">{userPlan} Plan</span></div>
-            <p className="text-center text-xs text-[var(--ink-muted)] sm:text-right">{sandboxBillingTest ? 'Owner-only Stripe Sandbox testing is active.' : PRODUCT_POLICY.premium.subscriptionsOpen ? 'Premium subscriptions are available.' : 'Premium subscriptions are not open yet. The prices above are planned launch pricing.'}</p>
+            <p className="text-center text-xs text-[var(--ink-muted)] sm:text-right">{PRODUCT_POLICY.premium.subscriptionsOpen ? 'Premium subscriptions are available.' : 'Premium subscriptions are not open yet. The prices above are planned launch pricing.'}</p>
           </div>
         </div>
       </section>

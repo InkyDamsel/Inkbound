@@ -1,3 +1,6 @@
+import { isNativeRuntime } from '../platform/runtimePlatform';
+import { WEB_SUPPORT_DEVELOPER_URL, webBillingIsOpen } from './billingReleasePolicy';
+
 export type FeatureTier = 'free' | 'premium';
 export type ProductFeature =
   | 'batchEdit'
@@ -32,7 +35,12 @@ const featurePolicy: Record<ProductFeature, FeatureTier> = {
   completeExport: 'free',
 };
 
-const subscriptionsOpen = import.meta.env.VITE_PREMIUM_SUBSCRIPTIONS_OPEN === 'true';
+// Native builds are stamped before any runtime code runs. Keep the public
+// Stripe support link out of native artifacts even if local web env is reused.
+const nativeBuild = import.meta.env?.VITE_RUNTIME_TARGET === 'android' || import.meta.env?.VITE_RUNTIME_TARGET === 'ios';
+const nativeRuntime = nativeBuild || isNativeRuntime();
+const subscriptionsOpen = webBillingIsOpen(import.meta.env?.PROD === true, nativeRuntime, import.meta.env?.VITE_PREMIUM_SUBSCRIPTIONS_OPEN);
+const supportDeveloperUrl = nativeBuild ? undefined : nativeRuntime ? undefined : WEB_SUPPORT_DEVELOPER_URL;
 
 export const PRODUCT_POLICY = {
   library: {
@@ -42,6 +50,7 @@ export const PRODUCT_POLICY = {
   },
   premium: {
     subscriptionsOpen,
+    supportDeveloperUrl,
     plannedMonthlyPrice: 6.99,
     plannedAnnualPrice: 59.99,
     trialDays: 7,

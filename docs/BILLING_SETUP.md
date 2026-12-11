@@ -79,21 +79,13 @@ The client sends a SHA-256 hash of the Firebase UID as Play's `obfuscatedAccount
 
 Verified purchase tokens are stored only in the server-only `billingSubscriptions` collection. Firestore rules do not expose that collection to clients.
 
-## 4. Open subscriptions only after both providers work
+## 4. Web subscriptions are live; native purchases remain closed
 
-Keep this in the production env while wiring/testing:
+The permanent source-controlled web release policy is in `src/config/billingReleasePolicy.ts` and `src/config/productPolicy.ts`. Production web builds show both recurring plans and the canonical one-time support link without shell variables or ignored env files. The old VITE_PREMIUM_SUBSCRIPTIONS_OPEN flag is a local web development opt-in only. Android/iOS purchases stay closed even if that flag is true. Reopening native purchases requires a separate reviewed release.
 
-```text
-VITE_PREMIUM_SUBSCRIPTIONS_OPEN=false
-```
+The Stripe server-side checkout gate in INKBOUND_STRIPE_CONFIG remains authoritative. Never modify a secret or deploy Functions just to build Hosting. Keep the billing hotfix in the release lineage; a stale backend deploy could undo the safeguards. Use `npm run firebase:deploy:web` from the verified current release branch; Hosting predeploy independently checks the built billing controls and support URL. Do not use the old divergent main or an unmerged feature worktree for release.
 
-When Stripe live checkout/webhook and Google Play monthly/annual purchase + restore are both verified, set:
-
-```text
-VITE_PREMIUM_SUBSCRIPTIONS_OPEN=true
-```
-
-Then rebuild/redeploy web and rebuild Android. This is a compile-time release switch, so changing the env alone does not alter an already-built Android bundle.
+No payment details or secret keys are in the client policy. The support link is public, one-time, and not an entitlement grant. No additional test payment is necessary for a UI smoke test.
 
 ## Required release tests
 
