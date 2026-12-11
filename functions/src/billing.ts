@@ -1,9 +1,9 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import { playStatus, playExpiryMillis, playPaidAccess, playAccountMatches } from './playBillingPolicy.js';
+import { playStatus, playExpiryMillis, playPaidAccess, playAccountMatches, playCheckoutAllowed } from './playBillingPolicy.js';
 import { stripeCheckoutAllowed, subscriptionBlocksCheckout, stripeTerminal, stripePlanExpiry, stripeAccessProjection, stripeEventOwnsSubscription } from './stripeBillingPolicy.js';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { FieldValue, Timestamp, getFirestore } from 'firebase-admin/firestore';
-import { defineBoolean, defineSecret } from 'firebase-functions/params';
+import { defineBoolean, defineSecret, defineString } from 'firebase-functions/params';
 import { onMessagePublished } from 'firebase-functions/v2/pubsub';
 import { CallableRequest, HttpsError, onCall, onRequest } from 'firebase-functions/v2/https';
 
@@ -15,6 +15,7 @@ const PLAY_PRODUCT_ID = 'inkbound_premium';
 const PUBLIC_APP_URL = 'https://inkbound.inkydameinteractive.com';
 const PLAY_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const playCheckoutEnabled = defineBoolean('INKBOUND_PLAY_CHECKOUT_ENABLED', { default: false });
+const playCheckoutTestEmail = defineString('INKBOUND_PLAY_CHECKOUT_TEST_EMAIL', { default: '' });
 const playAttemptRef = (uid: string) => db.doc(`billingSubscriptions/play_checkout_${sha256(uid)}`);
 
 interface StripeConfig {
@@ -463,8 +464,8 @@ async function checkPlayCatalog(plan: string): Promise<void> {
 export const getGooglePlayCheckoutStatus = onCall(
   { invoker: 'public', enforceAppCheck: process.env.FUNCTIONS_EMULATOR !== 'true' },
   async request => {
-    requireAuthenticated(request);
-    return { open: playCheckoutEnabled.value() };
+    const auth = requireAuthenticated(request);
+    return { open: playCheckoutAllowed(playCheckoutEnabled.value(), playCheckoutTestEmail.value(), auth.token.email, auth.token.email_verified === true) };
   },
 );
 
@@ -482,7 +483,9 @@ export const beginGooglePlayCheckout = onCall(
         !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(attemptId)) {
       throw new HttpsError('invalid-argument', 'Choose a valid Premium plan and checkout identity.');
     }
-    if (!playCheckoutEnabled.value()) throw new HttpsError('failed-precondition', 'Google Play subscriptions are not open yet.');
+    if (!playCheckoutAllowed(playCheckoutEnabled.value(), playCheckoutTestEmail.value(), auth.token.email, auth.token.email_verified === true)) {
+      throw new HttpsError('failed-precondition', 'Google Play subscriptions are not open yet.');
+    }
     await checkPlayCatalog(plan);
     const config = stripeConfigValue();
     await db.runTransaction(async transaction => {
