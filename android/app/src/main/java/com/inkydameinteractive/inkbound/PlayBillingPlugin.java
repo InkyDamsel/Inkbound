@@ -56,7 +56,7 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
             return;
         }
         if (billingClient == null) {
-            call.reject("Google Play Billing is unavailable on this device.");
+            call.reject("Google Play Billing is unavailable on this device.", "PLAY_PRELAUNCH");
             return;
         }
         billingClient.startConnection(new BillingClientStateListener() {
@@ -65,7 +65,7 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
                 if (billingResult.getResponseCode() == BillingClient.BillingResponseCode.OK) {
                     action.run();
                 } else {
-                    call.reject("Google Play Billing could not connect: " + billingResult.getDebugMessage());
+                    call.reject("Google Play Billing could not connect: " + billingResult.getDebugMessage(), "PLAY_PRELAUNCH");
                 }
             }
 
@@ -87,12 +87,12 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
 
         billingClient.queryProductDetailsAsync(params, (billingResult, queryResult) -> {
             if (billingResult.getResponseCode() != BillingClient.BillingResponseCode.OK) {
-                call.reject("Google Play could not load Inkbound Premium: " + billingResult.getDebugMessage());
+                call.reject("Google Play could not load Inkbound Premium: " + billingResult.getDebugMessage(), "PLAY_PRELAUNCH");
                 return;
             }
             List<ProductDetails> details = queryResult.getProductDetailsList();
             if (details == null || details.isEmpty()) {
-                call.reject("Inkbound Premium is not available for this Google Play account yet.");
+                call.reject("Inkbound Premium is not available for this Google Play account yet.", "PLAY_PRELAUNCH");
                 return;
             }
             action.run(details.get(0));
