@@ -2,7 +2,8 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto
 import { stripeCheckoutAllowed, subscriptionBlocksCheckout, stripeTerminal, stripePlanExpiry, stripeAccessProjection, stripeEventOwnsSubscription } from './stripeBillingPolicy.js';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { FieldValue, Timestamp, getFirestore } from 'firebase-admin/firestore';
-import { defineSecret } from 'firebase-functions/params';
+import { defineBoolean, defineSecret } from 'firebase-functions/params';
+import { onMessagePublished } from 'firebase-functions/v2/pubsub';
 import { CallableRequest, HttpsError, onCall, onRequest } from 'firebase-functions/v2/https';
 
 const adminApp = getApps()[0] ?? initializeApp();
@@ -12,6 +13,8 @@ const PLAY_PACKAGE_NAME = 'com.inkydameinteractive.inkbound';
 const PLAY_PRODUCT_ID = 'inkbound_premium';
 const PUBLIC_APP_URL = 'https://inkbound.inkydameinteractive.com';
 const PLAY_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const playCheckoutEnabled = defineBoolean('INKBOUND_PLAY_CHECKOUT_ENABLED', { default: false });
+const playAttemptRef = (uid: string) => db.doc(`billingSubscriptions/play_checkout_${sha256(uid)}`);
 
 interface StripeConfig {
   secretKey: string;
@@ -232,6 +235,8 @@ async function reserveStripeCheckout(config: StripeConfig, uid: string, plan: 'm
   return db.runTransaction(async transaction => {
     const entitlement = (await transaction.get(entitlementRef)).data() ?? {};
     const oldSnapshot = await transaction.get(attemptRef);
+    const playAttempt = await transaction.get(playAttemptRef(uid));
+    if (playAttempt.exists) throw new HttpsError('failed-precondition', 'A Google Play checkout is unresolved. Restore or manage your purchase first.');
     if (subscriptionBlocksCheckout(entitlement, Date.now())) {
       throw new HttpsError('failed-precondition', 'This account already has a subscription. Manage your existing subscription first.');
     }
@@ -412,8 +417,10 @@ export const stripeBillingWebhook = onRequest(
 );
 
 async function googleAccessToken(): Promise<string> {
-  const response = await fetch('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token', {
+  const scope = encodeURIComponent('https://www.googleapis.com/auth/androidpublisher');
+  const response = await fetch('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token?scopes=' + scope, {
     headers: { 'Metadata-Flavor': 'Google' },
+    signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error(`Google metadata token request failed (${response.status}).`);
   const payload = asRecord(await response.json());
@@ -426,7 +433,7 @@ async function fetchPlaySubscription(purchaseToken: string): Promise<JsonRecord>
   const accessToken = await googleAccessToken();
   const response = await fetch(
     `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(PLAY_PACKAGE_NAME)}/purchases/subscriptionsv2/tokens/${encodeURIComponent(purchaseToken)}`,
-    { headers: { Authorization: `Bearer ${accessToken}` } },
+    { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(12_000) },
   );
   const payload = asRecord(await response.json().catch(() => ({})));
   if (!response.ok) {
@@ -434,6 +441,97 @@ async function fetchPlaySubscription(purchaseToken: string): Promise<JsonRecord>
     throw new Error(`Google Play verification failed (${response.status}).`);
   }
   return payload;
+}
+
+// Verify the actual store configuration before allowing a native charge.
+async function checkPlayCatalog(plan: string): Promise<void> {
+  const accessToken = await googleAccessToken();
+  const response = await fetch(
+    `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${PLAY_PACKAGE_NAME}/subscriptions/${PLAY_PRODUCT_ID}`,
+    { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(12_000) },
+  );
+  if (!response.ok) throw new HttpsError('unavailable', 'Google Play billing is temporarily unavailable.');
+  const product = asRecord(await response.json());
+  const plans = Array.isArray(product.basePlans) ? product.basePlans : [];
+  if (product.productId !== PLAY_PRODUCT_ID || !plans.some(value => {
+    const candidate = asRecord(value);
+    return candidate.basePlanId === plan && candidate.state === 'ACTIVE' && Boolean(candidate.autoRenewingBasePlanType);
+  })) throw new HttpsError('failed-precondition', 'This Google Play subscription plan is not available yet.');
+}
+
+export const beginGooglePlayCheckout = onCall(
+  { invoker: 'public', enforceAppCheck: process.env.FUNCTIONS_EMULATOR !== 'true', secrets: [stripeConfigSecret] },
+  async request => {
+    const auth = requireAuthenticated(request);
+    const uid = auth.uid;
+    const plan = stringValue(asRecord(request.data).plan);
+    if (!validStripeUid(uid) || !['monthly', 'annual'].includes(plan)) throw new HttpsError('invalid-argument', 'Choose a valid Premium plan.');
+    if (!playCheckoutEnabled.value()) throw new HttpsError('failed-precondition', 'Google Play subscriptions are not open yet.');
+    await checkPlayCatalog(plan);
+    const config = stripeConfigValue();
+    const attemptId = randomUUID();
+    await db.runTransaction(async transaction => {
+      const entitlement = (await transaction.get(db.doc(`entitlements/${uid}`))).data();
+      const attempt = await transaction.get(playAttemptRef(uid));
+      const stripe = await transaction.get(stripeAttemptRef(uid));
+      if (!entitlement) throw new HttpsError('failed-precondition', 'Refresh your Inkbound account before subscribing.');
+      if (attempt.exists || subscriptionBlocksCheckout(entitlement, Date.now())) {
+        throw new HttpsError('failed-precondition', 'Manage or restore your existing subscription before subscribing.');
+      }
+      if (stripe.exists) {
+        const prior = readCheckoutAttempt(stripe.data() ?? {});
+        if (prior.uid !== uid || !prior.sessionId) throw new HttpsError('failed-precondition', 'An earlier web checkout needs billing review.');
+        const session = verifiedSession(await stripeRequest(config, 'GET', `/v1/checkout/sessions/${encodeURIComponent(prior.sessionId)}`), prior, config);
+        if (session.status === 'complete') {
+          const subId = typeof session.subscription === 'string' ? session.subscription : stringValue(asRecord(session.subscription).id);
+          if (!subId || entitlement.stripeSubscriptionId !== subId || !stripeTerminal((await retrieveStripeSubscription(config, subId)).status)) {
+            throw new HttpsError('failed-precondition', 'An earlier web subscription needs billing review.');
+          }
+        } else if (session.status !== 'expired') {
+          throw new HttpsError('failed-precondition', 'Finish your earlier web checkout first.');
+        }
+        // Reconciled terminal attempt: retain evidence, mark it safe for the
+        // specific Play attempt without removing Stripe's audit record.
+      }
+      const stripeId = stringValue(entitlement.stripeSubscriptionId);
+      if (stripeId && !stripeTerminal((await retrieveStripeSubscription(config, stripeId)).status)) {
+        throw new HttpsError('failed-precondition', 'Manage your existing web subscription first.');
+      }
+      transaction.set(playAttemptRef(uid), { uid, provider: 'google_play_checkout', plan, attemptId,
+        stripeAttemptId: stringValue(stripe.data()?.attemptId), createdAt: FieldValue.serverTimestamp() });
+    });
+    return { attemptId, accountId: sha256(uid) };
+  },
+);
+
+// Cancellation releases only the matching reservation, never an entitlement.
+// Uncertain outcomes remain reserved until store recovery or support review.
+export const cancelGooglePlayCheckout = onCall(
+  { invoker: 'public', enforceAppCheck: process.env.FUNCTIONS_EMULATOR !== 'true' },
+  async request => {
+    const auth = requireAuthenticated(request);
+    const attemptId = stringValue(asRecord(request.data).attemptId);
+    if (!attemptId) throw new HttpsError('invalid-argument', 'Missing checkout identity.');
+    await db.runTransaction(async transaction => {
+      const ref = playAttemptRef(auth.uid);
+      const attempt = await transaction.get(ref);
+      if (attempt.exists && attempt.get('uid') === auth.uid && attempt.get('attemptId') === attemptId) transaction.delete(ref);
+    });
+    return { ok: true };
+  },
+);
+
+async function acknowledgePlaySubscription(token: string): Promise<void> {
+  const accessToken = await googleAccessToken();
+  const response = await fetch(
+    `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${PLAY_PACKAGE_NAME}/purchases/subscriptions/${PLAY_PRODUCT_ID}/tokens/${encodeURIComponent(token)}:acknowledge`,
+    { method: 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(12_000) },
+  );
+  if (!response.ok) {
+    // Another verified request may have acknowledged concurrently.
+    const current = await fetchPlaySubscription(token);
+    if (current.acknowledgementState !== 'ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED') throw new Error('Google Play acknowledgement could not be confirmed.');
+  }
 }
 
 function playStatus(state: string): SubscriptionStatus {
@@ -466,6 +564,8 @@ async function applyPlaySubscription(uid: string, purchaseToken: string, refresh
     const entitlementSnapshot = await transaction.get(entitlementRef);
     const tokenSnapshot = await transaction.get(tokenRef);
     const stripeAttemptSnapshot = await transaction.get(stripeAttemptRef(uid));
+    const playAttemptSnapshot = await transaction.get(playAttemptRef(uid));
+    const playAttempt = playAttemptSnapshot.data() ?? {};
     const entitlement = entitlementSnapshot.data() ?? {};
     const token = tokenSnapshot.data() ?? {};
     const stripeAttempt = stripeAttemptSnapshot.data() ?? {};
@@ -507,7 +607,8 @@ async function applyPlaySubscription(uid: string, purchaseToken: string, refresh
       }
       // A Stripe checkout can be in flight even before it appears in entitlements.
       // Fail closed on an unresolved reservation; never infer cancellation.
-      if (stripeAttemptSnapshot.exists && !(stripeAttempt.uid === uid &&
+      if (stripeAttemptSnapshot.exists && !(playAttempt.uid === uid && playAttempt.attemptId &&
+          playAttempt.stripeAttemptId === stripeAttempt.attemptId) && !(stripeAttempt.uid === uid &&
           stripeAttempt.subscriptionId && stripeAttempt.subscriptionId === entitlement.stripeSubscriptionId &&
           entitlement.subscriptionStatus === 'canceled' && !subscriptionBlocksCheckout(entitlement, now))) {
         throw new Error('An earlier Stripe checkout needs billing review.');
@@ -529,7 +630,8 @@ async function applyPlaySubscription(uid: string, purchaseToken: string, refresh
       playPurchaseTokenHash: tokenHash, billingVerifiedAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(), updatedBy: 'google_play',
     }, { merge: true });
-    return { status, expiryMillis, source };
+    if (paid && playAttemptSnapshot.exists && playAttempt.uid === uid) transaction.delete(playAttemptRef(uid));
+    return { status, expiryMillis, source, needsAcknowledgement: paid && subscription.acknowledgementState !== 'ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED' };
   });
 }
 
@@ -547,7 +649,8 @@ export async function refreshGooglePlayEntitlementForUser(uid: string, force = f
   const purchaseToken = stringValue(purchaseRecord.get('purchaseToken'));
   if (!purchaseToken || purchaseRecord.get('uid') !== uid) return;
 
-  await applyPlaySubscription(uid, purchaseToken, true);
+  const result = await applyPlaySubscription(uid, purchaseToken, true);
+  if (result.needsAcknowledgement) await acknowledgePlaySubscription(purchaseToken);
 }
 
 export const verifyGooglePlaySubscription = onCall(
@@ -560,6 +663,7 @@ export const verifyGooglePlaySubscription = onCall(
 
     try {
       const result = await applyPlaySubscription(auth.uid, purchaseToken);
+      if (result.needsAcknowledgement) await acknowledgePlaySubscription(purchaseToken);
       return {
         verified: result.source === 'subscription',
         subscriptionStatus: result.status,
@@ -569,5 +673,35 @@ export const verifyGooglePlaySubscription = onCall(
       console.error('Could not verify Google Play subscription.', error instanceof Error ? error.message : 'unknown error');
       throw new HttpsError('failed-precondition', error instanceof Error ? error.message : 'Google Play could not verify this subscription.');
     }
+  },
+);
+
+// Google Play publishes lifecycle notifications to this dedicated Pub/Sub topic.
+// Never trust notification state; retrieve canonical store state and resolve
+// ownership through an existing token or a server-created checkout reservation.
+export const googlePlaySubscriptionNotification = onMessagePublished(
+  { topic: 'inkbound-play-billing', retry: true },
+  async event => {
+    const data = asRecord(event.data.message.json);
+    if (data.packageName !== PLAY_PACKAGE_NAME) return;
+    const notice = asRecord(data.subscriptionNotification);
+    const token = stringValue(notice.purchaseToken);
+    if (!token || token.length > 4096) return;
+    const saved = await db.doc(`billingSubscriptions/${sha256(token)}`).get();
+    if (saved.exists && saved.get('supersededBy')) return;
+    const subscription = await fetchPlaySubscription(token);
+    const accountHash = stringValue(asRecord(subscription.externalAccountIdentifiers).obfuscatedExternalAccountId);
+    const linkedToken = stringValue(subscription.linkedPurchaseToken);
+    const linked = linkedToken ? await db.doc(`billingSubscriptions/${sha256(linkedToken)}`).get() : null;
+    const attempt = /^[a-f0-9]{64}$/.test(accountHash) ? await db.doc(`billingSubscriptions/play_checkout_${accountHash}`).get() : null;
+    const uid = stringValue(saved.get('uid')) || stringValue(linked?.get('uid')) || stringValue(attempt?.get('uid'));
+    if (!uid || !validStripeUid(uid) || (accountHash && accountHash !== sha256(uid))) return;
+    const state = stringValue(subscription.subscriptionState);
+    if (!saved.exists && !['SUBSCRIPTION_STATE_ACTIVE', 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD', 'SUBSCRIPTION_STATE_CANCELED'].includes(state)) {
+      // Pending and failed initial purchases never grant entitlement.
+      return;
+    }
+    const result = await applyPlaySubscription(uid, token);
+    if (result.needsAcknowledgement) await acknowledgePlaySubscription(token);
   },
 );
