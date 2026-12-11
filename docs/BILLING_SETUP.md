@@ -7,8 +7,7 @@ Inkbound has one entitlement source of truth: `entitlements/{firebaseUid}` in Fi
 - Web checkout provider: Stripe Checkout
 - Android checkout provider: Google Play Billing
 - Canonical Premium entitlement: Firebase `entitlements/{uid}`
-- Monthly price shown in Inkbound: $6.99 USD
-- Annual price shown in Inkbound: $59.99 USD
+- Web USD monthly/annual prices: $6.99 / $59.99. Android displays Google Play's localized base-plan prices.
 - Google Play subscription product ID: `inkbound_premium`
 - Google Play base plan IDs: `monthly` and `annual`
 
@@ -79,13 +78,32 @@ The client sends a SHA-256 hash of the Firebase UID as Play's `obfuscatedAccount
 
 Verified purchase tokens are stored only in the server-only `billingSubscriptions` collection. Firestore rules do not expose that collection to clients.
 
-## 4. Web subscriptions are live; native purchases remain closed
+## 4. Web checkout stays live; Android native checkout has independent gates
 
-The permanent source-controlled web release policy is in `src/config/billingReleasePolicy.ts` and `src/config/productPolicy.ts`. Production web builds show both recurring plans and the canonical one-time support link without shell variables or ignored env files. The old VITE_PREMIUM_SUBSCRIPTIONS_OPEN flag is a local web development opt-in only. Android/iOS purchases stay closed even if that flag is true. Reopening native purchases requires a separate reviewed release.
+The permanent source-controlled web release policy is in `src/config/billingReleasePolicy.ts` and `src/config/productPolicy.ts`. Production web builds show both recurring plans and the canonical one-time support link without shell variables or ignored env files. The old VITE_PREMIUM_SUBSCRIPTIONS_OPEN flag is a local web development opt-in only. iOS purchasing remains closed. Android checkout capability is compiled into the native billing candidate, never inherited from the web flag. Actual Android purchase buttons require a signed-in account, the server gate and a localized price returned by Google Play.
 
 The Stripe server-side checkout gate in INKBOUND_STRIPE_CONFIG remains authoritative. Never modify a secret or deploy Functions just to build Hosting. Keep the billing hotfix in the release lineage; a stale backend deploy could undo the safeguards. Use `npm run firebase:deploy:web` from the verified current release branch; Hosting predeploy independently checks the built billing controls and support URL. Do not use the old divergent main or an unmerged feature worktree for release.
 
 No payment details or secret keys are in the client policy. The support link is public, one-time, and not an entitlement grant. No additional test payment is necessary for a UI smoke test.
+
+## 5. Android candidate deployment and activation
+
+This is a staged release, not authorization to deploy or charge readers.
+
+- Preserve the current Android authentication release lineage; integrate the billing branch without resetting divergent main or discarding local version metadata. Use a new unused version code for the signed candidate.
+- Run `npm run test:billing-release`, `npm run lint`, `npm run functions:build`, and the existing Android release sync/build checks in one consolidated local pass. Resolve any failures before release.
+- Use the existing Cloud runtime service account with the Android Publisher scope; do not create or distribute JSON keys.
+- Configure the dedicated Pub/Sub topic `inkbound-play-billing` and allow the Google Play notification publisher `google-play-developer-notifications@system.gserviceaccount.com` to publish only to that topic. In Play Console, configure Real-time developer notifications to that fully qualified topic and verify the test notification. The trigger fetches canonical Play state rather than trusting message state.
+- Deploy only the reviewed billing callables, Stripe checkout guard, Play notification trigger and entitlement refresh callable needed for this release. Keep `INKBOUND_PLAY_CHECKOUT_ENABLED=false` until the signed candidate and test configuration are ready. This is a non-secret Functions Boolean parameter, separate from Stripe config; no Stripe secret edits required.
+- Activate both approved Play base plans for test purchase availability, register a license tester, open the native gate for the controlled candidate, verify purchase/restore and canonical Premium on the web before public rollout. Do not use a live payment card for the smoke test. Existing production builds with the old native closure do not expose checkout; verify rather than assume this for any other installed build.
+- Disable the server gate if checkout needs to be paused; restore and backend verification remain available for already purchased subscriptions.
+- A confirmed prelaunch failure or explicit store cancellation releases the matching checkout reservation. Ambiguous or pending outcomes must not be silently cleared or used to start another charge; recover the existing purchase first, or reconcile through support. Validate this lifecycle and notification delivery before release.
+
+The Android client saves a checkout UUID, selected plan and recovery phase before requesting a reservation. `beginGooglePlayCheckout` requires that UUID and replays only the same account, plan and UUID. A lost response before launch can therefore be retried without losing the reservation identity. Once a native launch has an uncertain outcome, the client restores and verifies the purchase before allowing another launch. A confirmed cancellation can safely retry releasing its reservation. These local markers never grant Premium and contain no purchase tokens.
+
+The billing regression command also exercises lost responses, restart recovery, cancellation retries, concurrent operations and account changes with fake store/server services. These checks do not replace the signed build and one controlled store purchase/restore check. Store responses without a valid expiry are rejected before changing the last verified entitlement.
+
+No production activation, iOS StoreKit implementation, successful store payment, or full native build is implied by the presence of this branch.
 
 ## Required release tests
 

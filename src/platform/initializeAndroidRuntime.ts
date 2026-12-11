@@ -8,6 +8,7 @@ import {
   EmailAuthProvider,
   GoogleAuthProvider,
   OAuthProvider,
+  onAuthStateChanged,
   reauthenticateWithCredential,
   signInWithCredential,
 } from 'firebase/auth';
@@ -19,6 +20,7 @@ import { configureRuntimeExport } from './runtimeExport';
 import { configureRuntimeLifecycle } from './runtimeLifecycle';
 import { configureRuntimeMedia } from './runtimeMedia';
 import { initializeNativeSecurityRuntime } from './runtimeNativeSecurityBootstrap';
+import { createPlayCheckout, type PlayPurchaseResult } from './playCheckout';
 import {
   PremiumBillingPlan,
   configureRuntimePremiumPurchase,
@@ -32,15 +34,8 @@ import {
   getStripeSubscriptionPortalUrl,
 } from './runtimeSubscriptionManagement';
 
-interface PlayPurchaseResult {
-  purchaseToken?: string;
-  purchased?: boolean;
-  pending?: boolean;
-  acknowledged?: boolean;
-  canceled?: boolean;
-}
-
 interface InkboundPlayBillingPlugin {
+  prices(): Promise<Partial<Record<PremiumBillingPlan, string>>>;
   purchase(options: { basePlanId: PremiumBillingPlan; obfuscatedAccountId: string }): Promise<PlayPurchaseResult>;
   restore(): Promise<{ purchases: PlayPurchaseResult[] }>;
   acknowledge(options: { purchaseToken: string }): Promise<void>;
@@ -49,6 +44,10 @@ interface InkboundPlayBillingPlugin {
 }
 
 const PlayBilling = registerPlugin<InkboundPlayBillingPlugin>('InkboundPlayBilling');
+let nativePlayCheckout: ReturnType<typeof createPlayCheckout> | undefined;
+let playRecoveryRegistered = false;
+let playRecoveryRunning = false;
+let playRecoverySecurityReady: Promise<unknown> | undefined;
 
 const sanitizeExportFilename = (filename: string) => {
   const cleaned = filename.trim().replace(/[\\/:*?"<>|]+/g, '-').replace(/^\.+/, '');
@@ -114,7 +113,7 @@ const verifyPlayPurchase = async (purchase: PlayPurchaseResult) => {
   const response = await verifySubscription({ purchaseToken });
   if (!response.data.verified) throw new Error('Google Play could not verify Inkbound Premium.');
 
-  if (!purchase.acknowledged) await PlayBilling.acknowledge({ purchaseToken });
+  // The callable acknowledges on the backend after canonical verification.
   signalPremiumEntitlementRefresh();
 };
 
@@ -232,32 +231,42 @@ export async function initializeAndroidRuntime() {
     },
   });
 
+  const playCheckout = nativePlayCheckout ??= createPlayCheckout({
+    currentUid: () => functions ? auth?.currentUser?.uid : undefined,
+    accountId: sha256Hex,
+    createAttemptId: () => crypto.randomUUID(),
+    storage: {
+      getItem: key => window.localStorage.getItem(key),
+      setItem: (key, value) => window.localStorage.setItem(key, value),
+      removeItem: key => window.localStorage.removeItem(key),
+    },
+    begin: async input => {
+      if (!functions) throw new Error('Inkbound billing verification is unavailable right now.');
+      const begin = httpsCallable<typeof input, { attemptId: string; accountId: string }>(functions, 'beginGooglePlayCheckout');
+      return (await begin(input)).data;
+    },
+    cancel: async input => {
+      if (!functions) throw new Error('Inkbound billing verification is unavailable right now.');
+      return httpsCallable<typeof input, { ok: boolean }>(functions, 'cancelGooglePlayCheckout')(input);
+    },
+    queryPurchases: () => PlayBilling.restore(),
+    launch: input => PlayBilling.purchase(input),
+    verify: verifyPlayPurchase,
+  });
+
   configureRuntimePremiumPurchase({
     isAvailable: () => Boolean(auth?.currentUser && functions),
     canRestore: () => Boolean(auth?.currentUser && functions),
     canShowPurchaseOptions: () => true,
-    purchase: async (plan) => {
-      const uid = auth?.currentUser?.uid;
-      if (!uid) throw new Error('Sign in before starting a Premium subscription.');
-      const purchase = await PlayBilling.purchase({
-        basePlanId: plan,
-        obfuscatedAccountId: await sha256Hex(uid),
-      });
-      if (purchase.canceled) return;
-      await verifyPlayPurchase(purchase);
+    requiresStorePrices: () => true,
+    getPrices: async () => {
+      if (!functions || !auth?.currentUser) return {};
+      const status = httpsCallable<void, { open: boolean }>(functions, 'getGooglePlayCheckoutStatus');
+      if (!(await status()).data.open) return {};
+      return PlayBilling.prices();
     },
-    restore: async () => {
-      if (!auth?.currentUser) throw new Error('Sign in before restoring Premium.');
-      const result = await PlayBilling.restore();
-      let restored = 0;
-      for (const purchase of result.purchases ?? []) {
-        if (!purchase.purchased) continue;
-        await verifyPlayPurchase(purchase);
-        restored += 1;
-      }
-      if (restored > 0) signalPremiumEntitlementRefresh();
-      return restored;
-    },
+    purchase: playCheckout.purchase,
+    restore: playCheckout.restore,
   });
 
   configureRuntimeSubscriptionManagement({
@@ -367,6 +376,35 @@ export async function initializeAndroidRuntime() {
       };
     },
   });
+
+  // Recover a store purchase whose result arrived while the app was closed.
+  // Reuse the same operation lock as manual checkout; recovery never purchases.
+  playRecoverySecurityReady = nativeAppCheckReady;
+  if (!playRecoveryRegistered && auth && functions) {
+    playRecoveryRegistered = true;
+    const recoverPlayPurchases = async () => {
+      const uid = auth?.currentUser?.uid;
+      if (!uid || playRecoveryRunning || playCheckout.isBusy()) return;
+      playRecoveryRunning = true;
+      try {
+        await playRecoverySecurityReady;
+        if (auth?.currentUser?.uid !== uid || playCheckout.isBusy()) return;
+        await playCheckout.restore();
+      } catch {
+        // Keep failed recovery retryable without logging tokens or displaying
+        // background error dialogs. Server verification governs entitlement.
+        console.info('Inkbound could not restore Google Play purchases in the background. Restore Purchases remains available.');
+      } finally {
+        playRecoveryRunning = false;
+      }
+    };
+    onAuthStateChanged(auth, user => { if (user) void recoverPlayPurchases(); });
+    void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) void recoverPlayPurchases();
+    }).catch(() => {
+      console.info('Google Play foreground recovery is unavailable. Restore Purchases remains available.');
+    });
+  }
 
   void nativeAppCheckReady.catch((error) => {
     console.error('Inkbound Android App Check could not initialize.', error);

@@ -1,5 +1,5 @@
-import { isNativeRuntime } from '../platform/runtimePlatform';
-import { WEB_SUPPORT_DEVELOPER_URL, webBillingIsOpen } from './billingReleasePolicy';
+import { getRuntimePlatform, isNativeRuntime } from '../platform/runtimePlatform';
+import { WEB_SUPPORT_DEVELOPER_URL, webBillingIsOpen, androidBillingIsSupported } from './billingReleasePolicy';
 
 export type FeatureTier = 'free' | 'premium';
 export type ProductFeature =
@@ -39,7 +39,8 @@ const featurePolicy: Record<ProductFeature, FeatureTier> = {
 // Stripe support link out of native artifacts even if local web env is reused.
 const nativeBuild = import.meta.env?.VITE_RUNTIME_TARGET === 'android' || import.meta.env?.VITE_RUNTIME_TARGET === 'ios';
 const nativeRuntime = nativeBuild || isNativeRuntime();
-const subscriptionsOpen = webBillingIsOpen(import.meta.env?.PROD === true, nativeRuntime, import.meta.env?.VITE_PREMIUM_SUBSCRIPTIONS_OPEN);
+const subscriptionsOpen = webBillingIsOpen(import.meta.env?.PROD === true, nativeRuntime, import.meta.env?.VITE_PREMIUM_SUBSCRIPTIONS_OPEN)
+  || androidBillingIsSupported(getRuntimePlatform());
 const supportDeveloperUrl = nativeBuild ? undefined : nativeRuntime ? undefined : WEB_SUPPORT_DEVELOPER_URL;
 
 export const PRODUCT_POLICY = {
