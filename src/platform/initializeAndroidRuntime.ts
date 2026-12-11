@@ -234,7 +234,12 @@ export async function initializeAndroidRuntime() {
     isAvailable: () => Boolean(auth?.currentUser && functions),
     canRestore: () => Boolean(auth?.currentUser && functions),
     canShowPurchaseOptions: () => true,
-    getPrices: () => PlayBilling.prices(),
+    getPrices: async () => {
+      if (!functions || !auth?.currentUser) return {};
+      const status = httpsCallable<void, { open: boolean }>(functions, 'getGooglePlayCheckoutStatus');
+      if (!(await status()).data.open) return {};
+      return PlayBilling.prices();
+    },
     purchase: async (plan) => {
       const uid = auth?.currentUser?.uid;
       if (!uid || !functions) throw new Error('Sign in before starting a Premium subscription.');
@@ -252,7 +257,13 @@ export async function initializeAndroidRuntime() {
       const { data } = await begin({ plan });
       if (!data.attemptId || data.accountId !== await sha256Hex(uid)) throw new Error('Inkbound checkout identity could not be verified.');
       if (auth?.currentUser?.uid !== uid) throw new Error('The signed-in account changed. Restore or contact support before retrying.');
-      const purchase = await PlayBilling.purchase({ basePlanId: plan, obfuscatedAccountId: data.accountId });
+      let purchase: PlayPurchaseResult;
+      try {
+        purchase = await PlayBilling.purchase({ basePlanId: plan, obfuscatedAccountId: data.accountId });
+      } catch (error) {
+        if (auth?.currentUser?.uid === uid && (error as { code?: string })?.code === 'PLAY_PRELAUNCH') await cancel({ attemptId: data.attemptId });
+        throw error;
+      }
       if (auth?.currentUser?.uid !== uid) throw new Error('Sign back into your original Inkbound account to restore this purchase.');
       if (purchase.canceled || purchase.notStarted) {
         await cancel({ attemptId: data.attemptId });
