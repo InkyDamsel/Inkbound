@@ -179,13 +179,20 @@ try {
         '--role=roles/pubsub.publisher', '--format=none', '--quiet'
     )
 
-    Write-Host 'Deploying the seven billing functions with Google Play checkout closed...'
+    # Firebase requires explicit confirmation when a function first enables retries.
+    # Scope --force to the notification handler; do not apply it to the callables.
+    Write-Host 'Deploying the Play notification handler with its retry policy...'
+    Invoke-BillingCommand -Command 'firebase.cmd' -Arguments @(
+        'deploy', '--project', $billingProject,
+        '--only', 'functions:googlePlaySubscriptionNotification', '--non-interactive', '--force'
+    )
+
+    Write-Host 'Deploying the six billing callables with Google Play checkout closed...'
     $billingTargets = @(
         'verifyGooglePlaySubscription',
         'beginGooglePlayCheckout',
         'cancelGooglePlayCheckout',
         'getGooglePlayCheckoutStatus',
-        'googlePlaySubscriptionNotification',
         'getMyEntitlement',
         'createStripeCheckoutSession'
     ) | ForEach-Object { "functions:$_" }
