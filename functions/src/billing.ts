@@ -1,4 +1,5 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { stripeCheckoutAllowed, subscriptionBlocksCheckout, stripeTerminal, stripePlanExpiry, stripeAccessProjection, stripeEventOwnsSubscription } from './stripeBillingPolicy.js';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { FieldValue, Timestamp, getFirestore } from 'firebase-admin/firestore';
 import { defineSecret } from 'firebase-functions/params';
@@ -17,6 +18,8 @@ interface StripeConfig {
   webhookSecret: string;
   monthlyPriceId: string;
   annualPriceId: string;
+  checkoutEnabled: boolean;
+  checkoutTestUid: string;
 }
 
 const stripeConfigSecret = defineSecret('INKBOUND_STRIPE_CONFIG');
@@ -56,6 +59,8 @@ function stripeConfigValue(): StripeConfig {
     webhookSecret: stringValue(parsed.webhookSecret),
     monthlyPriceId: stringValue(parsed.monthlyPriceId),
     annualPriceId: stringValue(parsed.annualPriceId),
+    checkoutEnabled: parsed.checkoutEnabled === true,
+    checkoutTestUid: stringValue(parsed.checkoutTestUid),
   };
 }
 
@@ -72,14 +77,6 @@ function stripeStatus(value: unknown): SubscriptionStatus {
   return 'none';
 }
 
-function stripeSubscriptionExpirySeconds(subscription: JsonRecord): number {
-  const direct = numberValue(subscription.current_period_end);
-  if (direct > 0) return direct;
-  const items = asRecord(subscription.items);
-  const data = Array.isArray(items.data) ? items.data : [];
-  return data.reduce((latest, item) => Math.max(latest, numberValue(asRecord(item).current_period_end)), 0);
-}
-
 function effectiveSource(status: SubscriptionStatus, expiresAtMillis: number): 'subscription' | 'free' {
   const now = Date.now();
   const active =
@@ -93,14 +90,17 @@ async function stripeRequest(
   method: 'GET' | 'POST',
   path: string,
   body?: URLSearchParams,
+  idempotencyKey?: string,
 ): Promise<JsonRecord> {
   const response = await fetch(`https://api.stripe.com${path}`, {
     method,
     headers: {
       Authorization: `Bearer ${config.secretKey}`,
       ...(body ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
+      ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
     },
     body: body?.toString(),
+    signal: AbortSignal.timeout(12_000),
   });
   const payload = asRecord(await response.json().catch(() => ({})));
   if (!response.ok) {
@@ -111,26 +111,57 @@ async function stripeRequest(
   return payload;
 }
 
-async function applyStripeSubscription(uid: string, subscription: JsonRecord) {
-  const status = stripeStatus(subscription.status);
-  const expirySeconds = stripeSubscriptionExpirySeconds(subscription);
-  const expiryMillis = expirySeconds > 0 ? expirySeconds * 1000 : 0;
-  const source = effectiveSource(status, expiryMillis);
-  const customer = typeof subscription.customer === 'string' ? subscription.customer : stringValue(asRecord(subscription.customer).id);
-  const subscriptionId = stringValue(subscription.id);
+const stripeLiveMode = (config: StripeConfig) => /^(sk|rk)_live_/.test(config.secretKey);
+const stripeAttemptRef = (uid: string) => db.doc(`billingSubscriptions/stripe_checkout_${sha256(uid)}`);
+const validStripeUid = (uid: string) => uid.length > 0 && uid.length <= 128 && !uid.includes('/');
 
-  await db.doc(`entitlements/${uid}`).set({
-    basePlan: source === 'subscription' ? 'premium' : 'free',
-    subscriptionStatus: status,
-    subscriptionProvider: 'stripe',
-    stripeCustomerId: customer || FieldValue.delete(),
-    stripeSubscriptionId: subscriptionId || FieldValue.delete(),
-    paidPremiumUntil: expiryMillis > 0 ? Timestamp.fromMillis(expiryMillis) : FieldValue.delete(),
-    effectiveSource: source,
-    billingVerifiedAt: FieldValue.serverTimestamp(),
-    updatedAt: FieldValue.serverTimestamp(),
-    updatedBy: 'stripe',
-  }, { merge: true });
+async function applyStripeSubscription(config: StripeConfig, uid: string, subscriptionId: string) {
+  if (!validStripeUid(uid) || !subscriptionId.startsWith('sub_')) throw new Error('Invalid Stripe identity.');
+  const entitlementRef = db.doc(`entitlements/${uid}`);
+  const attemptRef = stripeAttemptRef(uid);
+  // Read canonical Stripe state after reading the account within the transaction.
+  // A transaction retry fetches fresh Stripe state, never an older event snapshot.
+  await db.runTransaction(async transaction => {
+    const entitlementSnapshot = await transaction.get(entitlementRef);
+    const attemptSnapshot = await transaction.get(attemptRef);
+    const entitlement = entitlementSnapshot.data() ?? {};
+    const attempt = attemptSnapshot.data() ?? {};
+    if (!entitlementSnapshot.exists && !attemptSnapshot.exists) return; // no account resurrection
+    const subscription = await retrieveStripeSubscription(config, subscriptionId);
+    if (subscription.id !== subscriptionId) throw new Error('Stripe subscription identity mismatch.');
+    if (!stripeEventOwnsSubscription(entitlement, attempt, uid, subscription, stripeLiveMode(config), Date.now())) {
+      // An old event cannot replace a different current subscription. A relevant
+      // reserved attempt conflicting with paid access needs operator attention.
+      if (attempt.attemptId && asRecord(subscription.metadata).inkboundCheckoutAttempt === attempt.attemptId) {
+        throw new Error('Stripe subscription conflicts with existing billing ownership.');
+      }
+      return;
+    }
+    const status = stripeStatus(subscription.status);
+    const expiryMillis = stripePlanExpiry(subscription, [config.monthlyPriceId, config.annualPriceId]);
+    if ((status === 'active' || status === 'trialing') && !expiryMillis) {
+      throw new Error('Active Stripe subscription has no verified paid-through date.');
+    }
+    const customer = typeof subscription.customer === 'string' ? subscription.customer : stringValue(asRecord(subscription.customer).id);
+    if (!customer.startsWith('cus_')) throw new Error('Stripe subscription has no verified customer.');
+    if (stringValue(entitlement.stripeCustomerId) && entitlement.stripeCustomerId !== customer) {
+      throw new Error('Stripe customer ownership mismatch.');
+    }
+    transaction.set(entitlementRef, {
+      ...stripeAccessProjection(entitlement, status, expiryMillis, Date.now()),
+      subscriptionStatus: status,
+      subscriptionProvider: 'stripe',
+      stripeCustomerId: customer,
+      stripeSubscriptionId: subscriptionId,
+      paidPremiumUntil: expiryMillis > 0 ? Timestamp.fromMillis(expiryMillis) : FieldValue.delete(),
+      billingVerifiedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+      updatedBy: 'stripe',
+    }, { merge: true });
+    if (attemptSnapshot.exists && asRecord(subscription.metadata).inkboundCheckoutAttempt === attempt.attemptId) {
+      transaction.set(attemptRef, { subscriptionId, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    }
+  });
 }
 
 async function retrieveStripeSubscription(config: StripeConfig, subscriptionId: string): Promise<JsonRecord> {
@@ -155,45 +186,160 @@ function verifyStripeSignature(rawBody: Buffer, signatureHeader: string, secret:
   });
 }
 
+// Persist one attempt before calling Stripe. The same attempt always uses the
+// same Stripe idempotency key and immutable request fields. Never replace an
+// uncertain attempt just because a local clock expired.
+interface StripeCheckoutAttempt {
+  uid: string;
+  attemptId: string;
+  plan: 'monthly' | 'annual';
+  priceId: string;
+  customer: string;
+  email: string;
+  expiresAtSeconds: number;
+  sessionId?: string;
+  subscriptionId?: string;
+}
+
+function readCheckoutAttempt(value: JsonRecord): StripeCheckoutAttempt {
+  if (!stringValue(value.uid) || !stringValue(value.attemptId) ||
+      (value.plan !== 'monthly' && value.plan !== 'annual') ||
+      !stringValue(value.priceId) || !Number.isSafeInteger(value.expiresAtSeconds)) {
+    throw new HttpsError('failed-precondition', 'An earlier checkout needs billing support.');
+  }
+  return {
+    uid: stringValue(value.uid), attemptId: stringValue(value.attemptId),
+    plan: value.plan, priceId: stringValue(value.priceId),
+    customer: stringValue(value.customer), email: stringValue(value.email),
+    expiresAtSeconds: numberValue(value.expiresAtSeconds),
+    sessionId: stringValue(value.sessionId), subscriptionId: stringValue(value.subscriptionId),
+  };
+}
+
+function verifiedSession(session: JsonRecord, attempt: StripeCheckoutAttempt, config: StripeConfig) {
+  const meta = asRecord(session.metadata);
+  if (!stringValue(session.id).startsWith('cs_') || session.mode !== 'subscription' ||
+      session.livemode !== stripeLiveMode(config) || meta.firebaseUid !== attempt.uid ||
+      meta.inkboundCheckoutAttempt !== attempt.attemptId) {
+    throw new Error('Stripe checkout session ownership mismatch.');
+  }
+  return session;
+}
+
+async function reserveStripeCheckout(config: StripeConfig, uid: string, plan: 'monthly' | 'annual', email: string): Promise<{ attempt: StripeCheckoutAttempt; url?: string }> {
+  const entitlementRef = db.doc(`entitlements/${uid}`);
+  const attemptRef = stripeAttemptRef(uid);
+  return db.runTransaction(async transaction => {
+    const entitlement = (await transaction.get(entitlementRef)).data() ?? {};
+    const oldSnapshot = await transaction.get(attemptRef);
+    if (subscriptionBlocksCheckout(entitlement, Date.now())) {
+      throw new HttpsError('failed-precondition', 'This account already has a subscription. Manage your existing subscription first.');
+    }
+    if (oldSnapshot.exists) {
+      const old = readCheckoutAttempt(oldSnapshot.data() ?? {});
+      if (old.uid !== uid) throw new Error('Checkout reservation ownership mismatch.');
+      if (!old.sessionId) {
+        // Stripe accepts expires_at at least 30 minutes in the future. If we
+        // lost the response and cannot safely replay, require reconciliation.
+        if (old.expiresAtSeconds - Math.floor(Date.now() / 1000) <= 31 * 60 || old.plan !== plan ||
+            old.priceId !== (plan === 'monthly' ? config.monthlyPriceId : config.annualPriceId)) {
+          throw new HttpsError('failed-precondition', 'An earlier checkout is unresolved. Contact Inkbound support before trying again.');
+        }
+        return { attempt: old };
+      }
+      const session = verifiedSession(await stripeRequest(config, 'GET', `/v1/checkout/sessions/${encodeURIComponent(old.sessionId)}`), old, config);
+      if (session.status === 'open') {
+        if (old.plan !== plan) throw new HttpsError('failed-precondition', 'An existing checkout is open for a different plan. Finish or let that checkout expire first.');
+        const url = stringValue(session.url);
+        if (!url) throw new Error('Open checkout has no URL.');
+        return { attempt: old, url };
+      }
+      if (session.status === 'complete') {
+        // Do not start a second charge while the webhook is still pending.
+        const subId = typeof session.subscription === 'string' ? session.subscription : stringValue(asRecord(session.subscription).id);
+        if (!subId || entitlement.stripeSubscriptionId !== subId ||
+            !stripeTerminal((await retrieveStripeSubscription(config, subId)).status)) {
+          throw new HttpsError('failed-precondition', 'Your earlier checkout is complete. Wait for Premium to update or manage your subscription.');
+        }
+      } else if (session.status !== 'expired') {
+        throw new HttpsError('failed-precondition', 'Your earlier checkout is still being verified.');
+      }
+    }
+    const customer = stringValue(entitlement.stripeCustomerId);
+    const previousSubscription = stringValue(entitlement.stripeSubscriptionId);
+    if (previousSubscription && !stripeTerminal((await retrieveStripeSubscription(config, previousSubscription)).status)) {
+      throw new HttpsError('failed-precondition', 'An existing Stripe subscription still needs to be resolved.');
+    }
+    if (customer) {
+      const list = await stripeRequest(config, 'GET', `/v1/subscriptions?customer=${encodeURIComponent(customer)}&status=all&limit=100`);
+      const subscriptions = Array.isArray(list.data) ? list.data : [];
+      if (!Array.isArray(list.data) || list.has_more === true || subscriptions.some(item => !stripeTerminal(asRecord(item).status))) {
+        throw new HttpsError('failed-precondition', 'An existing Stripe subscription needs billing review.');
+      }
+    }
+    const attempt: StripeCheckoutAttempt = {
+      uid, attemptId: randomUUID(), plan,
+      priceId: plan === 'monthly' ? config.monthlyPriceId : config.annualPriceId,
+      customer, email: customer ? '' : email,
+      expiresAtSeconds: Math.floor(Date.now() / 1000) + 60 * 60,
+    };
+    transaction.set(attemptRef, { ...attempt, provider: 'stripe_checkout', updatedAt: FieldValue.serverTimestamp() });
+    return { attempt };
+  });
+}
+
 export const createStripeCheckoutSession = onCall(
   { invoker: 'public', enforceAppCheck: process.env.FUNCTIONS_EMULATOR !== 'true', secrets: [stripeConfigSecret] },
   async (request) => {
     const auth = requireAuthenticated(request);
-    const data = asRecord(request.data);
-    const plan = stringValue(data.plan);
+    const plan = stringValue(asRecord(request.data).plan);
     if (plan !== 'monthly' && plan !== 'annual') throw new HttpsError('invalid-argument', 'Choose a valid Premium plan.');
-
     const config = stripeConfigValue();
-    const priceId = plan === 'monthly' ? config.monthlyPriceId : config.annualPriceId;
-    if (!config.secretKey || !priceId) throw new HttpsError('failed-precondition', 'Stripe subscriptions are not configured yet.');
-
-    const entitlement = (await db.doc(`entitlements/${auth.uid}`).get()).data() ?? {};
-    const form = new URLSearchParams();
-    form.set('mode', 'subscription');
-    form.set('line_items[0][price]', priceId);
-    form.set('line_items[0][quantity]', '1');
-    form.set('success_url', `${PUBLIC_APP_URL}/?billing=success`);
-    form.set('cancel_url', `${PUBLIC_APP_URL}/?billing=canceled`);
-    form.set('client_reference_id', auth.uid);
-    form.set('metadata[firebaseUid]', auth.uid);
-    form.set('subscription_data[metadata][firebaseUid]', auth.uid);
-    form.set('allow_promotion_codes', 'true');
-
-    const existingCustomerId = stringValue(entitlement.stripeCustomerId);
-    if (existingCustomerId) form.set('customer', existingCustomerId);
-    else {
-      const email = stringValue(auth.token.email);
-      if (email) form.set('customer_email', email);
+    if (!stripeCheckoutAllowed({ ...config }, auth.uid)) {
+      throw new HttpsError('failed-precondition', 'Inkbound+ subscriptions are not open yet.');
+    }
+    if (!validStripeUid(auth.uid) || !/^(sk|rk)_(live|test)_/.test(config.secretKey) ||
+        !config.webhookSecret.startsWith('whsec_') || !config.monthlyPriceId.startsWith('price_') ||
+        !config.annualPriceId.startsWith('price_') || config.monthlyPriceId === config.annualPriceId) {
+      throw new HttpsError('failed-precondition', 'Stripe subscriptions are not configured yet.');
     }
 
     try {
-      const session = await stripeRequest(config, 'POST', '/v1/checkout/sessions', form);
-      const url = stringValue(session.url);
-      if (!url) throw new Error('Stripe did not return a checkout URL.');
-      return { url };
+      const { attempt, url } = await reserveStripeCheckout(config, auth.uid, plan, stringValue(auth.token.email));
+      if (url) return { url };
+      const form = new URLSearchParams();
+      form.set('mode', 'subscription');
+      form.set('line_items[0][price]', attempt.priceId);
+      form.set('line_items[0][quantity]', '1');
+      form.set('expires_at', String(attempt.expiresAtSeconds));
+      form.set('success_url', `${PUBLIC_APP_URL}/?billing=success`);
+      form.set('cancel_url', `${PUBLIC_APP_URL}/?billing=canceled`);
+      form.set('client_reference_id', auth.uid);
+      form.set('metadata[firebaseUid]', auth.uid);
+      form.set('metadata[inkboundCheckoutAttempt]', attempt.attemptId);
+      form.set('subscription_data[metadata][firebaseUid]', auth.uid);
+      form.set('subscription_data[metadata][inkboundCheckoutAttempt]', attempt.attemptId);
+      form.set('allow_promotion_codes', 'true');
+      if (attempt.customer) form.set('customer', attempt.customer);
+      else if (attempt.email) form.set('customer_email', attempt.email);
+
+      const session = verifiedSession(await stripeRequest(config, 'POST', '/v1/checkout/sessions', form, `inkbound-checkout-${attempt.attemptId}`), attempt, config);
+      const sessionId = stringValue(session.id);
+      const checkoutUrl = stringValue(session.url);
+      if (session.status !== 'open' || !checkoutUrl) throw new Error('Stripe checkout is not open.');
+      await db.runTransaction(async transaction => {
+        const ref = stripeAttemptRef(auth.uid);
+        const current = (await transaction.get(ref)).data() ?? {};
+        if (current.attemptId !== attempt.attemptId || (current.sessionId && current.sessionId !== sessionId)) {
+          throw new Error('Stripe checkout reservation changed.');
+        }
+        transaction.set(ref, { sessionId, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      });
+      return { url: checkoutUrl };
     } catch (error) {
-      console.error('Could not create Stripe Checkout session.', error);
-      throw new HttpsError('internal', error instanceof Error ? error.message : 'Could not start Stripe Checkout.');
+      if (error instanceof HttpsError) throw error;
+      console.error('Could not safely create Stripe Checkout session.', error instanceof Error ? error.message : 'unknown error');
+      throw new HttpsError('internal', 'Could not start Stripe Checkout. Retry the same plan or contact Inkbound support.');
     }
   },
 );
@@ -205,7 +351,7 @@ export const createStripeBillingPortalSession = onCall(
     const config = stripeConfigValue();
     const entitlement = (await db.doc(`entitlements/${auth.uid}`).get()).data() ?? {};
     const customerId = stringValue(entitlement.stripeCustomerId);
-    if (!customerId) throw new HttpsError('failed-precondition', 'This account does not have a Stripe subscription to manage.');
+    if (entitlement.subscriptionProvider !== 'stripe' || !customerId) throw new HttpsError('failed-precondition', 'This account does not have a Stripe subscription to manage.');
 
     const form = new URLSearchParams();
     form.set('customer', customerId);
@@ -244,13 +390,18 @@ export const stripeBillingWebhook = onRequest(
     const object = asRecord(asRecord(asRecord(event.data).object));
 
     try {
+      if (event.livemode !== stripeLiveMode(config)) {
+        response.status(400).send('Stripe mode mismatch');
+        return;
+      }
       if (type === 'checkout.session.completed') {
-        const uid = stringValue(asRecord(object.metadata).firebaseUid) || stringValue(object.client_reference_id);
+        const uid = stringValue(asRecord(object.metadata).firebaseUid);
+        if (uid && object.client_reference_id !== uid) throw new Error('Checkout account mismatch.');
         const subscriptionId = typeof object.subscription === 'string' ? object.subscription : stringValue(asRecord(object.subscription).id);
-        if (uid && subscriptionId) await applyStripeSubscription(uid, await retrieveStripeSubscription(config, subscriptionId));
+        if (uid && subscriptionId) await applyStripeSubscription(config, uid, subscriptionId);
       } else if (type === 'customer.subscription.created' || type === 'customer.subscription.updated' || type === 'customer.subscription.deleted') {
         const uid = stringValue(asRecord(object.metadata).firebaseUid);
-        if (uid) await applyStripeSubscription(uid, object);
+        if (uid) await applyStripeSubscription(config, uid, stringValue(object.id));
       }
       response.status(200).json({ received: true });
     } catch (error) {
