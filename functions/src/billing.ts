@@ -459,6 +459,14 @@ async function checkPlayCatalog(plan: string): Promise<void> {
   })) throw new HttpsError('failed-precondition', 'This Google Play subscription plan is not available yet.');
 }
 
+export const getGooglePlayCheckoutStatus = onCall(
+  { invoker: 'public', enforceAppCheck: process.env.FUNCTIONS_EMULATOR !== 'true' },
+  async request => {
+    requireAuthenticated(request);
+    return { open: playCheckoutEnabled.value() };
+  },
+);
+
 export const beginGooglePlayCheckout = onCall(
   { invoker: 'public', enforceAppCheck: process.env.FUNCTIONS_EMULATOR !== 'true', secrets: [stripeConfigSecret] },
   async request => {
