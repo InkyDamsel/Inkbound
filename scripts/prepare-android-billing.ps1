@@ -121,6 +121,8 @@ try {
     # Change only the new nonsecret gate; preserve all other dotenv settings.
     $billingProject = 'inkbound-app'
     $billingRegion = 'us-central1'
+    # The deployed Pub/Sub handler uses Firebase's global-trigger region.
+    $billingNotificationRegion = 'us-east1'
     $billingTopic = 'projects/inkbound-app/topics/inkbound-play-billing'
     $billingEnvPath = Join-Path $billingRoot 'functions\.env.inkbound-app'
     $billingEnvText = if (Test-Path -LiteralPath $billingEnvPath) {
@@ -211,7 +213,7 @@ try {
         }
     }
     $billingTriggerTopic = & gcloud.cmd functions describe googlePlaySubscriptionNotification `
-        --gen2 --region $billingRegion --project $billingProject `
+        --gen2 --region $billingNotificationRegion --project $billingProject `
         '--format=value(eventTrigger.pubsubTopic)'
     if ($LASTEXITCODE -ne 0 -or "$billingTriggerTopic".Trim() -ne $billingTopic) {
         throw 'The notification trigger topic was not confirmed.'
