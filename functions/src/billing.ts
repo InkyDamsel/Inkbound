@@ -430,7 +430,7 @@ async function fetchPlaySubscription(purchaseToken: string): Promise<JsonRecord>
   );
   const payload = asRecord(await response.json().catch(() => ({})));
   if (!response.ok) {
-    console.error('Google Play subscription verification failed.', { status: response.status, payload });
+    console.error('Google Play subscription verification failed.', { status: response.status });
     throw new Error(`Google Play verification failed (${response.status}).`);
   }
   return payload;
@@ -443,55 +443,94 @@ function playStatus(state: string): SubscriptionStatus {
   return 'none';
 }
 
+// Only the configured Inkbound subscription and an explicitly paid-through
+// period can grant access. Keep ownership checks inside the transaction.
 function playExpiryMillis(subscription: JsonRecord): number {
   const lineItems = Array.isArray(subscription.lineItems) ? subscription.lineItems : [];
-  return lineItems.reduce((latest, item) => {
-    const expiry = Date.parse(stringValue(asRecord(item).expiryTime));
-    return Number.isNaN(expiry) ? latest : Math.max(latest, expiry);
-  }, 0);
+  if (lineItems.length !== 1) throw new Error('Unexpected Google Play subscription items.');
+  const item = asRecord(lineItems[0]);
+  const plan = stringValue(asRecord(item.offerDetails).basePlanId);
+  if (item.productId !== PLAY_PRODUCT_ID || !['monthly', 'annual'].includes(plan) || !item.autoRenewingPlan) {
+    throw new Error('The Google Play purchase is not an approved Inkbound subscription plan.');
+  }
+  const expiry = Date.parse(stringValue(item.expiryTime));
+  return Number.isFinite(expiry) && expiry > 0 ? expiry : 0;
 }
 
-async function applyPlaySubscription(uid: string, purchaseToken: string, subscription: JsonRecord) {
-  const lineItems = Array.isArray(subscription.lineItems) ? subscription.lineItems : [];
-  const productIds = lineItems.map((item) => stringValue(asRecord(item).productId)).filter(Boolean);
-  if (!productIds.includes(PLAY_PRODUCT_ID)) throw new Error('The Google Play purchase is not an Inkbound Premium subscription.');
-
-  const expectedAccountId = sha256(uid);
-  const externalIds = asRecord(subscription.externalAccountIdentifiers);
-  const returnedAccountId = stringValue(externalIds.obfuscatedExternalAccountId);
-  if (returnedAccountId && returnedAccountId !== expectedAccountId) throw new Error('The Google Play purchase belongs to a different Inkbound account.');
-
-  const status = playStatus(stringValue(subscription.subscriptionState));
-  const expiryMillis = playExpiryMillis(subscription);
-  const source = effectiveSource(status, expiryMillis);
+async function applyPlaySubscription(uid: string, purchaseToken: string, refreshOnly = false) {
+  if (!validStripeUid(uid)) throw new Error('Invalid Inkbound account.');
   const tokenHash = sha256(purchaseToken);
-
-  await db.runTransaction(async (transaction) => {
-    transaction.set(db.doc(`billingSubscriptions/${tokenHash}`), {
-      uid,
-      provider: 'google_play',
-      packageName: PLAY_PACKAGE_NAME,
-      productId: PLAY_PRODUCT_ID,
-      purchaseToken,
-      subscriptionStatus: status,
+  const tokenRef = db.doc(`billingSubscriptions/${tokenHash}`);
+  const entitlementRef = db.doc(`entitlements/${uid}`);
+  return db.runTransaction(async transaction => {
+    const entitlementSnapshot = await transaction.get(entitlementRef);
+    const tokenSnapshot = await transaction.get(tokenRef);
+    const stripeAttemptSnapshot = await transaction.get(stripeAttemptRef(uid));
+    const entitlement = entitlementSnapshot.data() ?? {};
+    const token = tokenSnapshot.data() ?? {};
+    const stripeAttempt = stripeAttemptSnapshot.data() ?? {};
+    if (!entitlementSnapshot.exists) throw new Error('Inkbound account entitlement is not initialized.');
+    if (tokenSnapshot.exists && (token.uid !== uid || token.provider !== 'google_play')) {
+      throw new Error('The Google Play purchase belongs to a different account.');
+    }
+    if (token.supersededBy) throw new Error('This Google Play purchase has been replaced.');
+    const current = entitlement.subscriptionProvider === 'google_play' && entitlement.playPurchaseTokenHash === tokenHash;
+    if (refreshOnly && !current) return { status: 'none' as SubscriptionStatus, expiryMillis: 0, source: 'free' };
+    // Fetch the authoritative state after reading ownership. Transaction retries
+    // re-fetch it instead of applying a stale purchase snapshot.
+    const subscription = await fetchPlaySubscription(purchaseToken);
+    const state = stringValue(subscription.subscriptionState);
+    const status = playStatus(state);
+    const expiryMillis = playExpiryMillis(subscription);
+    const now = Date.now();
+    const paid = expiryMillis > now && (status === 'active' || status === 'canceled');
+    const source = paid ? 'subscription' : 'free';
+    const account = stringValue(asRecord(subscription.externalAccountIdentifiers).obfuscatedExternalAccountId);
+    const linkedToken = stringValue(subscription.linkedPurchaseToken);
+    const linkedHash = linkedToken ? sha256(linkedToken) : '';
+    if (linkedHash === tokenHash) throw new Error('Invalid linked Google Play purchase.');
+    const linkedRef = linkedHash ? db.doc(`billingSubscriptions/${linkedHash}`) : null;
+    const linked = linkedRef ? await transaction.get(linkedRef) : null;
+    if (linked?.exists && (linked.get('uid') !== uid || linked.get('provider') !== 'google_play')) {
+      throw new Error('The linked Google Play purchase belongs to a different account.');
+    }
+    const existingOwnership = tokenSnapshot.exists || linked?.exists === true;
+    if ((account && account !== sha256(uid)) || (!account && !existingOwnership)) {
+      throw new Error('The Google Play purchase could not be bound to this Inkbound account.');
+    }
+    if (!current) {
+      if (!paid) throw new Error('Google Play has not confirmed active paid access.');
+      const linkedCurrent = entitlement.subscriptionProvider === 'google_play' &&
+        Boolean(linkedHash) && entitlement.playPurchaseTokenHash === linkedHash && linked?.exists === true;
+      if (!linkedCurrent && subscriptionBlocksCheckout(entitlement, now)) {
+        throw new Error('This account already has a subscription. Manage it before subscribing again.');
+      }
+      // A Stripe checkout can be in flight even before it appears in entitlements.
+      // Fail closed on an unresolved reservation; never infer cancellation.
+      if (stripeAttemptSnapshot.exists && !(stripeAttempt.uid === uid &&
+          stripeAttempt.subscriptionId && stripeAttempt.subscriptionId === entitlement.stripeSubscriptionId &&
+          entitlement.subscriptionStatus === 'canceled' && !subscriptionBlocksCheckout(entitlement, now))) {
+        throw new Error('An earlier Stripe checkout needs billing review.');
+      }
+    }
+    transaction.set(tokenRef, {
+      uid, provider: 'google_play', packageName: PLAY_PACKAGE_NAME,
+      productId: PLAY_PRODUCT_ID, purchaseToken, subscriptionStatus: status,
       expiresAt: expiryMillis > 0 ? Timestamp.fromMillis(expiryMillis) : null,
-      lastVerifiedAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
+      lastVerifiedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
-    transaction.set(db.doc(`entitlements/${uid}`), {
-      basePlan: source === 'subscription' ? 'premium' : 'free',
-      subscriptionStatus: status,
-      subscriptionProvider: 'google_play',
+    if (linkedRef && linked?.exists && paid) {
+      transaction.set(linkedRef, { supersededBy: tokenHash, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    }
+    transaction.set(entitlementRef, {
+      ...stripeAccessProjection(entitlement, status, expiryMillis, now),
+      subscriptionStatus: status, subscriptionProvider: 'google_play',
       paidPremiumUntil: expiryMillis > 0 ? Timestamp.fromMillis(expiryMillis) : FieldValue.delete(),
-      effectiveSource: source,
-      playPurchaseTokenHash: tokenHash,
-      billingVerifiedAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
-      updatedBy: 'google_play',
+      playPurchaseTokenHash: tokenHash, billingVerifiedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(), updatedBy: 'google_play',
     }, { merge: true });
+    return { status, expiryMillis, source };
   });
-
-  return { status, expiryMillis, source };
 }
 
 export async function refreshGooglePlayEntitlementForUser(uid: string, force = false): Promise<void> {
@@ -508,7 +547,7 @@ export async function refreshGooglePlayEntitlementForUser(uid: string, force = f
   const purchaseToken = stringValue(purchaseRecord.get('purchaseToken'));
   if (!purchaseToken || purchaseRecord.get('uid') !== uid) return;
 
-  await applyPlaySubscription(uid, purchaseToken, await fetchPlaySubscription(purchaseToken));
+  await applyPlaySubscription(uid, purchaseToken, true);
 }
 
 export const verifyGooglePlaySubscription = onCall(
@@ -520,14 +559,14 @@ export const verifyGooglePlaySubscription = onCall(
     if (!purchaseToken || purchaseToken.length > 4096) throw new HttpsError('invalid-argument', 'A valid Google Play purchase token is required.');
 
     try {
-      const result = await applyPlaySubscription(auth.uid, purchaseToken, await fetchPlaySubscription(purchaseToken));
+      const result = await applyPlaySubscription(auth.uid, purchaseToken);
       return {
-        verified: true,
+        verified: result.source === 'subscription',
         subscriptionStatus: result.status,
         paidPremiumUntil: result.expiryMillis > 0 ? new Date(result.expiryMillis).toISOString() : null,
       };
     } catch (error) {
-      console.error('Could not verify Google Play subscription.', error);
+      console.error('Could not verify Google Play subscription.', error instanceof Error ? error.message : 'unknown error');
       throw new HttpsError('failed-precondition', error instanceof Error ? error.message : 'Google Play could not verify this subscription.');
     }
   },
