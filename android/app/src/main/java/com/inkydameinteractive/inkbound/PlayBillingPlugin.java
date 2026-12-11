@@ -104,15 +104,39 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
     }
 
     @PluginMethod
+    public void prices(PluginCall call) {
+        whenReady(call, () -> queryPremiumProduct(call, product -> {
+            JSObject result = new JSObject();
+            List<ProductDetails.SubscriptionOfferDetails> offers = product.getSubscriptionOfferDetails();
+            if (offers != null) {
+                for (ProductDetails.SubscriptionOfferDetails offer : offers) {
+                    String plan = offer.getBasePlanId();
+                    if (offer.getOfferId() != null || (!"monthly".equals(plan) && !"annual".equals(plan))) continue;
+                    List<ProductDetails.PricingPhase> phases = offer.getPricingPhases().getPricingPhaseList();
+                    if (phases.size() == 1) result.put(plan, phases.get(0).getFormattedPrice());
+                }
+            }
+            call.resolve(result);
+        }));
+    }
+
+    private void notStarted(PluginCall call, String message) {
+        JSObject result = new JSObject();
+        result.put("notStarted", true);
+        result.put("message", message);
+        call.resolve(result);
+    }
+
+    @PluginMethod
     public void purchase(PluginCall call) {
         String basePlanId = call.getString("basePlanId", "");
         String obfuscatedAccountId = call.getString("obfuscatedAccountId", "");
         if (!"monthly".equals(basePlanId) && !"annual".equals(basePlanId)) {
-            call.reject("Choose a valid Inkbound Premium plan.");
+            notStarted(call, "Choose a valid Inkbound Premium plan.");
             return;
         }
         if (obfuscatedAccountId.isEmpty() || obfuscatedAccountId.length() > 64) {
-            call.reject("Inkbound could not identify the signed-in account for Google Play Billing.");
+            notStarted(call, "Inkbound could not identify the signed-in account for Google Play Billing.");
             return;
         }
         if (pendingPurchaseCall != null) {
@@ -123,16 +147,16 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
         whenReady(call, () -> queryPremiumProduct(call, productDetails -> {
             List<ProductDetails.SubscriptionOfferDetails> offers = productDetails.getSubscriptionOfferDetails();
             if (offers == null || offers.isEmpty()) {
-                call.reject("Google Play did not return any eligible Inkbound Premium plans.");
+                notStarted(call, "Google Play did not return any eligible Inkbound Premium plans.");
                 return;
             }
 
             List<ProductDetails.SubscriptionOfferDetails> matches = new ArrayList<>();
             for (ProductDetails.SubscriptionOfferDetails offer : offers) {
-                if (basePlanId.equals(offer.getBasePlanId())) matches.add(offer);
+                if (basePlanId.equals(offer.getBasePlanId()) && offer.getOfferId() == null && offer.getPricingPhases().getPricingPhaseList().size() == 1) matches.add(offer);
             }
             if (matches.isEmpty()) {
-                call.reject("The selected Inkbound Premium plan is not available for this Google Play account.");
+                notStarted(call, "The selected Inkbound Premium plan is not available for this Google Play account.");
                 return;
             }
             matches.sort(Comparator.comparing(offer -> offer.getOfferId() == null ? 0 : 1));
@@ -151,7 +175,11 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
             BillingResult launchResult = billingClient.launchBillingFlow(getActivity(), flowParams);
             if (launchResult.getResponseCode() != BillingClient.BillingResponseCode.OK) {
                 pendingPurchaseCall = null;
-                call.reject("Google Play could not start the purchase: " + launchResult.getDebugMessage());
+                if (launchResult.getResponseCode() == BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED) {
+                    call.reject("A Google Play purchase already exists. Use Restore purchase.");
+                } else {
+                    notStarted(call, "Google Play could not start the purchase: " + launchResult.getDebugMessage());
+                }
             }
         }));
     }
