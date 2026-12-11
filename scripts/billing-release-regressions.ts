@@ -19,7 +19,15 @@ const now = Date.parse('2026-12-11T00:00:00Z');
 const expiry = now + 86400000;
 const approved = { productId: 'inkbound_premium', offerDetails: { basePlanId: 'monthly' }, autoRenewingPlan: {}, expiryTime: new Date(expiry).toISOString() };
 assert.equal(playExpiryMillis({ lineItems: [approved] }, 'inkbound_premium'), expiry);
-assert.equal(playExpiryMillis({ lineItems: [{ ...approved, expiryTime: '' }] }, 'inkbound_premium'), 0);
+for (const expiryTime of [undefined, null, '', 'not-a-date', 0, '1970-01-01T00:00:00Z']) {
+  assert.throws(
+    () => playExpiryMillis({ lineItems: [{ ...approved, expiryTime }] }, 'inkbound_premium'),
+    /valid paid-through date/,
+    'invalid store expiry must stop verification before an active entitlement can lose its expiry',
+  );
+}
+assert.equal(playExpiryMillis({ lineItems: [{ ...approved, expiryTime: new Date(now - 1).toISOString() }] }, 'inkbound_premium'), now - 1,
+  'a valid elapsed expiry must still be available to revoke paid access');
 assert.throws(() => playExpiryMillis({ lineItems: [{ ...approved, productId: 'other' }] }, 'inkbound_premium'));
 assert.throws(() => playExpiryMillis({ lineItems: [{ ...approved, offerDetails: { basePlanId: 'other' } }] }, 'inkbound_premium'));
 assert.throws(() => playExpiryMillis({ lineItems: [approved, approved] }, 'inkbound_premium'));
@@ -36,3 +44,5 @@ assert.equal(playAccountMatches('other', 'owner', true), false);
 assert.equal(playAccountMatches('', 'owner', false), false);
 assert.equal(playAccountMatches('', 'owner', true), true);
 console.log('PASS: Play plan allowlist, expiry, state, ownership, Android-only capability');
+
+await import('./play-checkout-regressions');

@@ -5,7 +5,6 @@ import { PRODUCT_POLICY } from '../config/productPolicy';
 import { useAccountSync } from '../context/AccountSyncContext';
 import { useUserPlan } from '../context/UserPlanContext';
 import { functions } from '../lib/firebase';
-import { isAndroidRuntime } from '../platform/runtimePlatform';
 import {
   PremiumBillingPlan,
   canPurchaseRuntimePremium,
@@ -13,6 +12,7 @@ import {
   canShowRuntimePremiumPurchaseOptions,
   getRuntimePremiumPrices,
   purchaseRuntimePremium,
+  requiresRuntimePremiumStorePrices,
   restoreRuntimePremium,
 } from '../platform/runtimePremiumPurchase';
 
@@ -25,7 +25,7 @@ export const UpgradeModal: React.FC = () => {
   const [billingError, setBillingError] = useState('');
   const [storePrices, setStorePrices] = useState<Partial<Record<PremiumBillingPlan, string>>>({});
   const [storeLoading, setStoreLoading] = useState(false);
-  const android = isAndroidRuntime();
+  const requiresStorePrices = requiresRuntimePremiumStorePrices();
 
   useEffect(() => {
     if (userPlan === 'premium' && isUpgradeModalOpen) closeUpgradeModal();
@@ -42,7 +42,7 @@ export const UpgradeModal: React.FC = () => {
     let current = true;
     setStorePrices({});
     setStoreLoading(false);
-    if (!android || !isUpgradeModalOpen || !user || userPlan === 'premium') return;
+    if (!requiresStorePrices || !isUpgradeModalOpen || !user || userPlan === 'premium') return;
     setStoreLoading(true);
     getRuntimePremiumPrices().then(prices => {
       if (current) setStorePrices(prices);
@@ -52,7 +52,7 @@ export const UpgradeModal: React.FC = () => {
       if (current) setStoreLoading(false);
     });
     return () => { current = false; };
-  }, [android, isUpgradeModalOpen, user?.uid, userPlan]);
+  }, [requiresStorePrices, isUpgradeModalOpen, user?.uid, userPlan]);
 
   if (!isUpgradeModalOpen || userPlan === 'premium') return null;
 
@@ -61,8 +61,8 @@ export const UpgradeModal: React.FC = () => {
     && PRODUCT_POLICY.premium.subscriptionsOpen
     && canPurchaseRuntimePremium();
   const restoreAvailable = canRestoreRuntimePremium();
-  const canBuy = (plan: PremiumBillingPlan) => subscriptionsAvailable && (!android || Boolean(storePrices[plan]));
-  const displayedPrice = (plan: PremiumBillingPlan) => android ? (storePrices[plan] || (storeLoading ? 'Loading…' : 'Unavailable')) : '$' + (plan === 'monthly' ? PRODUCT_POLICY.premium.plannedMonthlyPrice : PRODUCT_POLICY.premium.plannedAnnualPrice).toFixed(2);
+  const canBuy = (plan: PremiumBillingPlan) => subscriptionsAvailable && (!requiresStorePrices || Boolean(storePrices[plan]));
+  const displayedPrice = (plan: PremiumBillingPlan) => requiresStorePrices ? (storePrices[plan] || (storeLoading ? 'Loading…' : 'Unavailable')) : '$' + (plan === 'monthly' ? PRODUCT_POLICY.premium.plannedMonthlyPrice : PRODUCT_POLICY.premium.plannedAnnualPrice).toFixed(2);
 
   const beginTrial = async () => {
     if (!functions) {
@@ -160,12 +160,12 @@ export const UpgradeModal: React.FC = () => {
             <><div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col justify-between rounded-2xl border border-[var(--ink-border-subtle)] bg-[var(--ink-surface-soft)] p-5">
               <div><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)]">Monthly</span><div className="mt-1 flex flex-wrap items-baseline gap-1"><span className="font-serif text-3xl font-bold text-[var(--ink-ivory)]">{displayedPrice('monthly')}</span><span className="text-xs text-[var(--ink-muted)]">/ month</span></div><p className="mt-2 text-xs text-[var(--ink-muted)]">Flexible monthly billing. Renews automatically unless canceled.</p></div>
-              {canBuy('monthly') ? <button type="button" disabled={billingPlan !== null} onClick={() => void beginPurchase('monthly')} className="quiet-shelf-primary-action mt-4 justify-center disabled:opacity-50">{billingPlan === 'monthly' ? 'Opening checkout…' : 'Choose monthly'}</button> : <p className="mt-4 text-[11px] font-semibold text-[var(--ink-mauve)]">{android ? (storeLoading ? 'Checking availability…' : 'Not available yet') : 'Planned launch pricing'}</p>}
+              {canBuy('monthly') ? <button type="button" disabled={billingPlan !== null} onClick={() => void beginPurchase('monthly')} className="quiet-shelf-primary-action mt-4 justify-center disabled:opacity-50">{billingPlan === 'monthly' ? 'Opening checkout…' : 'Choose monthly'}</button> : <p className="mt-4 text-[11px] font-semibold text-[var(--ink-mauve)]">{requiresStorePrices ? (storeLoading ? 'Checking availability…' : 'Not available yet') : 'Planned launch pricing'}</p>}
             </div>
             <div className="relative flex flex-col justify-between rounded-2xl border-2 border-[var(--ink-mauve)] bg-[var(--ink-surface-soft)] p-5 shadow-xl">
               <span className="absolute -top-3 right-4 rounded-full bg-[var(--ink-mauve)] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--ink-surface)]">Best Value</span>
-              <div><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-mauve)]">Annual</span><div className="mt-1 flex flex-wrap items-baseline gap-1"><span className="font-serif text-3xl font-bold text-[var(--ink-ivory)]">{displayedPrice('annual')}</span><span className="text-xs text-[var(--ink-muted)]">/ year</span></div><p className="mt-2 text-xs text-[var(--ink-muted)]">{android ? 'Annual billing. Renews automatically unless canceled.' : 'About $5/month and roughly 28% less than paying monthly.'}</p></div>
-              {canBuy('annual') ? <button type="button" disabled={billingPlan !== null} onClick={() => void beginPurchase('annual')} className="quiet-shelf-primary-action mt-4 justify-center disabled:opacity-50">{billingPlan === 'annual' ? 'Opening checkout…' : 'Choose annual'}</button> : <p className="mt-4 text-[11px] font-semibold text-[var(--ink-mauve)]">{android ? (storeLoading ? 'Checking availability…' : 'Not available yet') : 'Planned launch pricing'}</p>}
+              <div><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-mauve)]">Annual</span><div className="mt-1 flex flex-wrap items-baseline gap-1"><span className="font-serif text-3xl font-bold text-[var(--ink-ivory)]">{displayedPrice('annual')}</span><span className="text-xs text-[var(--ink-muted)]">/ year</span></div><p className="mt-2 text-xs text-[var(--ink-muted)]">{requiresStorePrices ? 'Annual billing. Renews automatically unless canceled.' : 'About $5/month and roughly 28% less than paying monthly.'}</p></div>
+              {canBuy('annual') ? <button type="button" disabled={billingPlan !== null} onClick={() => void beginPurchase('annual')} className="quiet-shelf-primary-action mt-4 justify-center disabled:opacity-50">{billingPlan === 'annual' ? 'Opening checkout…' : 'Choose annual'}</button> : <p className="mt-4 text-[11px] font-semibold text-[var(--ink-mauve)]">{requiresStorePrices ? (storeLoading ? 'Checking availability…' : 'Not available yet') : 'Planned launch pricing'}</p>}
             </div>
           </div></>
           )}
@@ -193,7 +193,7 @@ export const UpgradeModal: React.FC = () => {
 
           <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="text-center text-xs text-[var(--ink-muted)] sm:text-left">Current account: <span className="font-bold uppercase text-[var(--ink-mauve)]">{userPlan} Plan</span></div>
-            <p className="text-center text-xs text-[var(--ink-muted)] sm:text-right">{android ? (storeLoading ? 'Checking Google Play availability…' : (canBuy('monthly') || canBuy('annual')) ? 'Subscriptions are billed through Google Play.' : 'Google Play subscriptions are not available for this account right now.') : PRODUCT_POLICY.premium.subscriptionsOpen ? 'Premium subscriptions are available.' : 'Premium subscriptions are not open yet. The prices above are planned launch pricing.'}</p>
+            <p className="text-center text-xs text-[var(--ink-muted)] sm:text-right">{requiresStorePrices ? (storeLoading ? 'Checking Google Play availability…' : (canBuy('monthly') || canBuy('annual')) ? 'Subscriptions are billed through Google Play.' : 'Google Play subscriptions are not available for this account right now.') : PRODUCT_POLICY.premium.subscriptionsOpen ? 'Premium subscriptions are available.' : 'Premium subscriptions are not open yet. The prices above are planned launch pricing.'}</p>
           </div>
         </div>
       </section>

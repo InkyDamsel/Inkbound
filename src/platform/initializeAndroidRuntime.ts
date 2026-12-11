@@ -8,6 +8,7 @@ import {
   EmailAuthProvider,
   GoogleAuthProvider,
   OAuthProvider,
+  onAuthStateChanged,
   reauthenticateWithCredential,
   signInWithCredential,
 } from 'firebase/auth';
@@ -18,6 +19,7 @@ import { configureRuntimeExport } from './runtimeExport';
 import { configureRuntimeLifecycle } from './runtimeLifecycle';
 import { configureRuntimeMedia } from './runtimeMedia';
 import { initializeNativeSecurityRuntime } from './runtimeNativeSecurityBootstrap';
+import { createPlayCheckout, type PlayPurchaseResult } from './playCheckout';
 import {
   PremiumBillingPlan,
   configureRuntimePremiumPurchase,
@@ -31,16 +33,6 @@ import {
   getStripeSubscriptionPortalUrl,
 } from './runtimeSubscriptionManagement';
 
-interface PlayPurchaseResult {
-  purchaseToken?: string;
-  purchased?: boolean;
-  pending?: boolean;
-  acknowledged?: boolean;
-  canceled?: boolean;
-  notStarted?: boolean;
-  message?: string;
-}
-
 interface InkboundPlayBillingPlugin {
   prices(): Promise<Partial<Record<PremiumBillingPlan, string>>>;
   purchase(options: { basePlanId: PremiumBillingPlan; obfuscatedAccountId: string }): Promise<PlayPurchaseResult>;
@@ -51,6 +43,10 @@ interface InkboundPlayBillingPlugin {
 }
 
 const PlayBilling = registerPlugin<InkboundPlayBillingPlugin>('InkboundPlayBilling');
+let nativePlayCheckout: ReturnType<typeof createPlayCheckout> | undefined;
+let playRecoveryRegistered = false;
+let playRecoveryRunning = false;
+let playRecoverySecurityReady: Promise<unknown> | undefined;
 
 const sanitizeExportFilename = (filename: string) => {
   const cleaned = filename.trim().replace(/[\\/:*?"<>|]+/g, '-').replace(/^\.+/, '');
@@ -230,62 +226,42 @@ export async function initializeAndroidRuntime() {
     },
   });
 
+  const playCheckout = nativePlayCheckout ??= createPlayCheckout({
+    currentUid: () => functions ? auth?.currentUser?.uid : undefined,
+    accountId: sha256Hex,
+    createAttemptId: () => crypto.randomUUID(),
+    storage: {
+      getItem: key => window.localStorage.getItem(key),
+      setItem: (key, value) => window.localStorage.setItem(key, value),
+      removeItem: key => window.localStorage.removeItem(key),
+    },
+    begin: async input => {
+      if (!functions) throw new Error('Inkbound billing verification is unavailable right now.');
+      const begin = httpsCallable<typeof input, { attemptId: string; accountId: string }>(functions, 'beginGooglePlayCheckout');
+      return (await begin(input)).data;
+    },
+    cancel: async input => {
+      if (!functions) throw new Error('Inkbound billing verification is unavailable right now.');
+      return httpsCallable<typeof input, { ok: boolean }>(functions, 'cancelGooglePlayCheckout')(input);
+    },
+    queryPurchases: () => PlayBilling.restore(),
+    launch: input => PlayBilling.purchase(input),
+    verify: verifyPlayPurchase,
+  });
+
   configureRuntimePremiumPurchase({
     isAvailable: () => Boolean(auth?.currentUser && functions),
     canRestore: () => Boolean(auth?.currentUser && functions),
     canShowPurchaseOptions: () => true,
+    requiresStorePrices: () => true,
     getPrices: async () => {
       if (!functions || !auth?.currentUser) return {};
       const status = httpsCallable<void, { open: boolean }>(functions, 'getGooglePlayCheckoutStatus');
       if (!(await status()).data.open) return {};
       return PlayBilling.prices();
     },
-    purchase: async (plan) => {
-      const uid = auth?.currentUser?.uid;
-      if (!uid || !functions) throw new Error('Sign in before starting a Premium subscription.');
-      const existing = await PlayBilling.restore();
-      if (auth?.currentUser?.uid !== uid) throw new Error('The signed-in account changed.');
-      for (const purchase of existing.purchases ?? []) {
-        if (purchase.pending) throw new Error('Your existing Google Play payment is pending.');
-        if (purchase.purchased) {
-          await verifyPlayPurchase(purchase);
-          return;
-        }
-      }
-      const begin = httpsCallable<{ plan: PremiumBillingPlan }, { attemptId: string; accountId: string }>(functions, 'beginGooglePlayCheckout');
-      const cancel = httpsCallable<{ attemptId: string }, { ok: boolean }>(functions, 'cancelGooglePlayCheckout');
-      const { data } = await begin({ plan });
-      if (!data.attemptId || data.accountId !== await sha256Hex(uid)) throw new Error('Inkbound checkout identity could not be verified.');
-      if (auth?.currentUser?.uid !== uid) throw new Error('The signed-in account changed. Restore or contact support before retrying.');
-      let purchase: PlayPurchaseResult;
-      try {
-        purchase = await PlayBilling.purchase({ basePlanId: plan, obfuscatedAccountId: data.accountId });
-      } catch (error) {
-        if (auth?.currentUser?.uid === uid && (error as { code?: string })?.code === 'PLAY_PRELAUNCH') await cancel({ attemptId: data.attemptId });
-        throw error;
-      }
-      if (auth?.currentUser?.uid !== uid) throw new Error('Sign back into your original Inkbound account to restore this purchase.');
-      if (purchase.canceled || purchase.notStarted) {
-        await cancel({ attemptId: data.attemptId });
-        if (purchase.notStarted) throw new Error(purchase.message || 'Google Play could not open checkout.');
-        return;
-      }
-      await verifyPlayPurchase(purchase);
-    },
-    restore: async () => {
-      const uid = auth?.currentUser?.uid;
-      if (!uid) throw new Error('Sign in before restoring Premium.');
-      const result = await PlayBilling.restore();
-      let restored = 0;
-      for (const purchase of result.purchases ?? []) {
-        if (auth?.currentUser?.uid !== uid) throw new Error('The signed-in account changed.');
-        if (!purchase.purchased) continue;
-        await verifyPlayPurchase(purchase);
-        restored += 1;
-      }
-      if (restored > 0) signalPremiumEntitlementRefresh();
-      return restored;
-    },
+    purchase: playCheckout.purchase,
+    restore: playCheckout.restore,
   });
 
   configureRuntimeSubscriptionManagement({
@@ -395,6 +371,35 @@ export async function initializeAndroidRuntime() {
       };
     },
   });
+
+  // Recover a store purchase whose result arrived while the app was closed.
+  // Reuse the same operation lock as manual checkout; recovery never purchases.
+  playRecoverySecurityReady = nativeAppCheckReady;
+  if (!playRecoveryRegistered && auth && functions) {
+    playRecoveryRegistered = true;
+    const recoverPlayPurchases = async () => {
+      const uid = auth?.currentUser?.uid;
+      if (!uid || playRecoveryRunning || playCheckout.isBusy()) return;
+      playRecoveryRunning = true;
+      try {
+        await playRecoverySecurityReady;
+        if (auth?.currentUser?.uid !== uid || playCheckout.isBusy()) return;
+        await playCheckout.restore();
+      } catch {
+        // Keep failed recovery retryable without logging tokens or displaying
+        // background error dialogs. Server verification governs entitlement.
+        console.info('Inkbound could not restore Google Play purchases in the background. Restore Purchases remains available.');
+      } finally {
+        playRecoveryRunning = false;
+      }
+    };
+    onAuthStateChanged(auth, user => { if (user) void recoverPlayPurchases(); });
+    void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) void recoverPlayPurchases();
+    }).catch(() => {
+      console.info('Google Play foreground recovery is unavailable. Restore Purchases remains available.');
+    });
+  }
 
   void nativeAppCheckReady.catch((error) => {
     console.error('Inkbound Android App Check could not initialize.', error);

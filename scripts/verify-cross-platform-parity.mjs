@@ -190,7 +190,12 @@ for (const capability of [
 const premiumRuntime = read('src/platform/runtimePremiumPurchase.ts');
 assert(premiumRuntime.includes('createStripeCheckoutSession'), 'Web Premium purchase adapter must route subscription checkout through the secure Stripe callable.');
 assert(androidRuntime.includes('verifyGooglePlaySubscription'), 'Android Premium purchases must be server-verified before entitlement is granted.');
-assert(androidRuntime.includes('PlayBilling.acknowledge'), 'Android Premium purchases must be acknowledged after secure verification.');
+const billingBackend = read('functions/src/billing.ts');
+const playVerification = billingBackend.slice(billingBackend.indexOf('export const verifyGooglePlaySubscription'));
+assert(
+  /await applyPlaySubscription\(auth\.uid, purchaseToken\)[\s\S]*?if \(result\.needsAcknowledgement\) await acknowledgePlaySubscription\(purchaseToken\)/.test(playVerification),
+  'Google Play purchases must be acknowledged on the server after canonical purchase verification.',
+);
 
 const subscriptionRuntime = read('src/platform/runtimeSubscriptionManagement.ts');
 assert(subscriptionRuntime.includes('createStripeBillingPortalSession'), 'Web subscription management must use a server-created Stripe Billing Portal session.');

@@ -8,6 +8,7 @@ export interface RuntimePremiumPurchaseAdapter {
   isAvailable(): boolean;
   canRestore(): boolean;
   canShowPurchaseOptions(): boolean;
+  requiresStorePrices?(): boolean;
   getPrices?(): Promise<Partial<Record<PremiumBillingPlan, string>>>;
   purchase(plan: PremiumBillingPlan): Promise<void>;
   restore(): Promise<number>;
@@ -52,6 +53,10 @@ export function canRestoreRuntimePremium(): boolean {
 
 export function canShowRuntimePremiumPurchaseOptions(): boolean {
   return activePremiumPurchaseAdapter.canShowPurchaseOptions();
+}
+
+export function requiresRuntimePremiumStorePrices(): boolean {
+  return activePremiumPurchaseAdapter.requiresStorePrices?.() ?? false;
 }
 
 export function getRuntimePremiumPrices(): Promise<Partial<Record<PremiumBillingPlan, string>>> {

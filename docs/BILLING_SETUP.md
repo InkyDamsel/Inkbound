@@ -99,6 +99,10 @@ This is a staged release, not authorization to deploy or charge readers.
 - Disable the server gate if checkout needs to be paused; restore and backend verification remain available for already purchased subscriptions.
 - A confirmed prelaunch failure or explicit store cancellation releases the matching checkout reservation. Ambiguous or pending outcomes must not be silently cleared or used to start another charge; recover the existing purchase first, or reconcile through support. Validate this lifecycle and notification delivery before release.
 
+The Android client saves a checkout UUID, selected plan and recovery phase before requesting a reservation. `beginGooglePlayCheckout` requires that UUID and replays only the same account, plan and UUID. A lost response before launch can therefore be retried without losing the reservation identity. Once a native launch has an uncertain outcome, the client restores and verifies the purchase before allowing another launch. A confirmed cancellation can safely retry releasing its reservation. These local markers never grant Premium and contain no purchase tokens.
+
+The billing regression command also exercises lost responses, restart recovery, cancellation retries, concurrent operations and account changes with fake store/server services. These checks do not replace the signed build and one controlled store purchase/restore check. Store responses without a valid expiry are rejected before changing the last verified entitlement.
+
 No production activation, iOS StoreKit implementation, successful store payment, or full native build is implied by the presence of this branch.
 
 ## Required release tests

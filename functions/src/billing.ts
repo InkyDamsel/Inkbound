@@ -473,19 +473,30 @@ export const beginGooglePlayCheckout = onCall(
   async request => {
     const auth = requireAuthenticated(request);
     const uid = auth.uid;
-    const plan = stringValue(asRecord(request.data).plan);
-    if (!validStripeUid(uid) || !['monthly', 'annual'].includes(plan)) throw new HttpsError('invalid-argument', 'Choose a valid Premium plan.');
+    const data = asRecord(request.data);
+    const plan = stringValue(data.plan);
+    // The app saves this identity before the request, so a lost response can
+    // retry the same reservation without creating another checkout.
+    const attemptId = stringValue(data.attemptId);
+    if (!validStripeUid(uid) || !['monthly', 'annual'].includes(plan) ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(attemptId)) {
+      throw new HttpsError('invalid-argument', 'Choose a valid Premium plan and checkout identity.');
+    }
     if (!playCheckoutEnabled.value()) throw new HttpsError('failed-precondition', 'Google Play subscriptions are not open yet.');
     await checkPlayCatalog(plan);
     const config = stripeConfigValue();
-    const attemptId = randomUUID();
     await db.runTransaction(async transaction => {
       const entitlement = (await transaction.get(db.doc(`entitlements/${uid}`))).data();
       const attempt = await transaction.get(playAttemptRef(uid));
       const stripe = await transaction.get(stripeAttemptRef(uid));
       if (!entitlement) throw new HttpsError('failed-precondition', 'Refresh your Inkbound account before subscribing.');
-      if (attempt.exists || subscriptionBlocksCheckout(entitlement, Date.now())) {
+      if (subscriptionBlocksCheckout(entitlement, Date.now())) {
         throw new HttpsError('failed-precondition', 'Manage or restore your existing subscription before subscribing.');
+      }
+      if (attempt.exists) {
+        if (attempt.get('uid') === uid && attempt.get('provider') === 'google_play_checkout' &&
+            attempt.get('attemptId') === attemptId && attempt.get('plan') === plan) return;
+        throw new HttpsError('failed-precondition', 'An earlier checkout needs to be restored or canceled before subscribing.');
       }
       if (stripe.exists) {
         const prior = readCheckoutAttempt(stripe.data() ?? {});

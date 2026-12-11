@@ -18,7 +18,12 @@ export function playExpiryMillis(subscription: RecordValue, productId: string): 
     throw new Error('The Google Play purchase is not an approved Inkbound subscription plan.');
   }
   const expiry = typeof item.expiryTime === 'string' ? Date.parse(item.expiryTime) : NaN;
-  return Number.isFinite(expiry) && expiry > 0 ? expiry : 0;
+  // Validation runs before the caller writes the entitlement. Returning zero
+  // would erase a previously verified expiry while leaving an active status.
+  if (!Number.isFinite(expiry) || expiry <= 0) {
+    throw new Error('Google Play did not return a valid paid-through date.');
+  }
+  return expiry;
 }
 export function playPaidAccess(status: PlayStatus, expiry: number, now: number): boolean {
   return Number.isFinite(expiry) && expiry > now && (status === 'active' || status === 'canceled');
