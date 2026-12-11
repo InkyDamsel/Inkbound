@@ -1,0 +1,79 @@
+name: Android billing candidate
+
+on:
+  push:
+    branches:
+      - release/android-native-billing-2026-12-11
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-billing-${{ github.ref }}
+  cancel-in-progress: true
+
+# Existing repository CI fixtures, used only to compile. This workflow cannot
+# sign, deploy, configure store billing or prove real Firebase/device access.
+env:
+  VITE_FIREBASE_API_KEY: ci-firebase-api-key
+  VITE_FIREBASE_AUTH_DOMAIN: inkbound-ci.invalid
+  VITE_FIREBASE_PROJECT_ID: inkbound-app
+  VITE_FIREBASE_STORAGE_BUCKET: inkbound-app.appspot.com
+  VITE_FIREBASE_MESSAGING_SENDER_ID: '100000000001'
+  VITE_FIREBASE_APP_ID: '1:100000000001:web:ciinkboundbuild'
+  VITE_GOOGLE_BOOKS_API_KEY: ci-google-books-key
+  VITE_FIREBASE_APP_CHECK_SITE_KEY: ci-app-check-site-key
+
+jobs:
+  compile:
+    name: Billing checks and Android debug compilation
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Parse the Windows preparation script without executing it
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $parseErrors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD 'scripts/prepare-android-billing.ps1'),
+            [ref]$tokens,
+            [ref]$parseErrors
+          )
+          if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            functions/package-lock.json
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm --prefix functions ci
+      - name: Verify billing and preserved authentication
+        run: |
+          node --import tsx scripts/billing-release-regressions.ts
+          node --import tsx scripts/android-google-signin-regressions.ts
+          npm run lint
+          npm run functions:build
+          npm run verify:source-of-truth
+          npm run verify:parity
+          npm run verify:function-security
+      - name: Build and sync Android web bundle
+        run: npm run android:release:sync
+      - name: Compile Android debug app without production credentials
+        working-directory: android
+        # The signed release still requires verify:android-native with the
+        # owner's real Firebase configuration and signing setup. No fabricated
+        # google-services.json is supplied to satisfy that separate gate.
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --stacktrace

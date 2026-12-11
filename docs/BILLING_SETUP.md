@@ -90,6 +90,21 @@ No payment details or secret keys are in the client policy. The support link is 
 
 This is a staged release, not authorization to deploy or charge readers.
 
+### Windows preparation
+
+After pulling `release/android-native-billing-2026-12-11`, run
+`./scripts/prepare-android-billing.ps1` from PowerShell. The script requires both
+the preserved authentication checkpoint and reviewed billing history. It runs
+the billing/authentication checks, uses the local Firebase/signing configuration
+to build the release AAB, and only then configures the RTDN topic and deploys the
+seven billing functions with checkout closed. Existing Stripe secret values and
+other dotenv settings are retained. A failed command stops the sequence; a
+retry uses normal Gradle incremental builds.
+
+The Android billing Actions workflow separately compiles a debug app with the
+repository's build-only fixture environment. It does not satisfy the real native
+configuration gate, sign an upload bundle, deploy Functions or test a payment.
+
 - Preserve the current Android authentication release lineage; integrate the billing branch without resetting divergent main or discarding local version metadata. Use a new unused version code for the signed candidate.
 - Run `npm run test:billing-release`, `npm run lint`, `npm run functions:build`, and the existing Android release sync/build checks in one consolidated local pass. Resolve any failures before release.
 - Use the existing Cloud runtime service account with the Android Publisher scope; do not create or distribute JSON keys.

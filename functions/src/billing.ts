@@ -683,6 +683,10 @@ export const googlePlaySubscriptionNotification = onMessagePublished(
   async event => {
     const data = asRecord(event.data.message.json);
     if (data.packageName !== PLAY_PACKAGE_NAME) return;
+    if (data.testNotification) {
+      console.info('Google Play RTDN test notification received.', { messageId: event.data.message.messageId });
+      return;
+    }
     const notice = asRecord(data.subscriptionNotification);
     const token = stringValue(notice.purchaseToken);
     if (!token || token.length > 4096) return;
