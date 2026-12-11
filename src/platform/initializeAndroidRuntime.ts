@@ -37,9 +37,12 @@ interface PlayPurchaseResult {
   pending?: boolean;
   acknowledged?: boolean;
   canceled?: boolean;
+  notStarted?: boolean;
+  message?: string;
 }
 
 interface InkboundPlayBillingPlugin {
+  prices(): Promise<Partial<Record<PremiumBillingPlan, string>>>;
   purchase(options: { basePlanId: PremiumBillingPlan; obfuscatedAccountId: string }): Promise<PlayPurchaseResult>;
   restore(): Promise<{ purchases: PlayPurchaseResult[] }>;
   acknowledge(options: { purchaseToken: string }): Promise<void>;
@@ -109,7 +112,7 @@ const verifyPlayPurchase = async (purchase: PlayPurchaseResult) => {
   const response = await verifySubscription({ purchaseToken });
   if (!response.data.verified) throw new Error('Google Play could not verify Inkbound Premium.');
 
-  if (!purchase.acknowledged) await PlayBilling.acknowledge({ purchaseToken });
+  // The callable acknowledges on the backend after canonical verification.
   signalPremiumEntitlementRefresh();
 };
 
@@ -231,21 +234,40 @@ export async function initializeAndroidRuntime() {
     isAvailable: () => Boolean(auth?.currentUser && functions),
     canRestore: () => Boolean(auth?.currentUser && functions),
     canShowPurchaseOptions: () => true,
+    getPrices: () => PlayBilling.prices(),
     purchase: async (plan) => {
       const uid = auth?.currentUser?.uid;
-      if (!uid) throw new Error('Sign in before starting a Premium subscription.');
-      const purchase = await PlayBilling.purchase({
-        basePlanId: plan,
-        obfuscatedAccountId: await sha256Hex(uid),
-      });
-      if (purchase.canceled) return;
+      if (!uid || !functions) throw new Error('Sign in before starting a Premium subscription.');
+      const existing = await PlayBilling.restore();
+      if (auth?.currentUser?.uid !== uid) throw new Error('The signed-in account changed.');
+      for (const purchase of existing.purchases ?? []) {
+        if (purchase.pending) throw new Error('Your existing Google Play payment is pending.');
+        if (purchase.purchased) {
+          await verifyPlayPurchase(purchase);
+          return;
+        }
+      }
+      const begin = httpsCallable<{ plan: PremiumBillingPlan }, { attemptId: string; accountId: string }>(functions, 'beginGooglePlayCheckout');
+      const cancel = httpsCallable<{ attemptId: string }, { ok: boolean }>(functions, 'cancelGooglePlayCheckout');
+      const { data } = await begin({ plan });
+      if (!data.attemptId || data.accountId !== await sha256Hex(uid)) throw new Error('Inkbound checkout identity could not be verified.');
+      if (auth?.currentUser?.uid !== uid) throw new Error('The signed-in account changed. Restore or contact support before retrying.');
+      const purchase = await PlayBilling.purchase({ basePlanId: plan, obfuscatedAccountId: data.accountId });
+      if (auth?.currentUser?.uid !== uid) throw new Error('Sign back into your original Inkbound account to restore this purchase.');
+      if (purchase.canceled || purchase.notStarted) {
+        await cancel({ attemptId: data.attemptId });
+        if (purchase.notStarted) throw new Error(purchase.message || 'Google Play could not open checkout.');
+        return;
+      }
       await verifyPlayPurchase(purchase);
     },
     restore: async () => {
-      if (!auth?.currentUser) throw new Error('Sign in before restoring Premium.');
+      const uid = auth?.currentUser?.uid;
+      if (!uid) throw new Error('Sign in before restoring Premium.');
       const result = await PlayBilling.restore();
       let restored = 0;
       for (const purchase of result.purchases ?? []) {
+        if (auth?.currentUser?.uid !== uid) throw new Error('The signed-in account changed.');
         if (!purchase.purchased) continue;
         await verifyPlayPurchase(purchase);
         restored += 1;
