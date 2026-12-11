@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { playStatus, playExpiryMillis, playPaidAccess, playAccountMatches } from './playBillingPolicy.js';
 import { stripeCheckoutAllowed, subscriptionBlocksCheckout, stripeTerminal, stripePlanExpiry, stripeAccessProjection, stripeEventOwnsSubscription } from './stripeBillingPolicy.js';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { FieldValue, Timestamp, getFirestore } from 'firebase-admin/firestore';
@@ -542,27 +543,6 @@ async function acknowledgePlaySubscription(token: string): Promise<void> {
   }
 }
 
-function playStatus(state: string): SubscriptionStatus {
-  if (state === 'SUBSCRIPTION_STATE_ACTIVE' || state === 'SUBSCRIPTION_STATE_IN_GRACE_PERIOD') return 'active';
-  if (state === 'SUBSCRIPTION_STATE_CANCELED') return 'canceled';
-  if (state === 'SUBSCRIPTION_STATE_ON_HOLD' || state === 'SUBSCRIPTION_STATE_PAUSED') return 'past_due';
-  return 'none';
-}
-
-// Only the configured Inkbound subscription and an explicitly paid-through
-// period can grant access. Keep ownership checks inside the transaction.
-function playExpiryMillis(subscription: JsonRecord): number {
-  const lineItems = Array.isArray(subscription.lineItems) ? subscription.lineItems : [];
-  if (lineItems.length !== 1) throw new Error('Unexpected Google Play subscription items.');
-  const item = asRecord(lineItems[0]);
-  const plan = stringValue(asRecord(item.offerDetails).basePlanId);
-  if (item.productId !== PLAY_PRODUCT_ID || !['monthly', 'annual'].includes(plan) || !item.autoRenewingPlan) {
-    throw new Error('The Google Play purchase is not an approved Inkbound subscription plan.');
-  }
-  const expiry = Date.parse(stringValue(item.expiryTime));
-  return Number.isFinite(expiry) && expiry > 0 ? expiry : 0;
-}
-
 async function applyPlaySubscription(uid: string, purchaseToken: string, refreshOnly = false) {
   if (!validStripeUid(uid)) throw new Error('Invalid Inkbound account.');
   const tokenHash = sha256(purchaseToken);
@@ -589,9 +569,9 @@ async function applyPlaySubscription(uid: string, purchaseToken: string, refresh
     const subscription = await fetchPlaySubscription(purchaseToken);
     const state = stringValue(subscription.subscriptionState);
     const status = playStatus(state);
-    const expiryMillis = playExpiryMillis(subscription);
+    const expiryMillis = playExpiryMillis(subscription, PLAY_PRODUCT_ID);
     const now = Date.now();
-    const paid = expiryMillis > now && (status === 'active' || status === 'canceled');
+    const paid = playPaidAccess(status, expiryMillis, now);
     const source = paid ? 'subscription' : 'free';
     const account = stringValue(asRecord(subscription.externalAccountIdentifiers).obfuscatedExternalAccountId);
     const linkedToken = stringValue(subscription.linkedPurchaseToken);
@@ -603,7 +583,7 @@ async function applyPlaySubscription(uid: string, purchaseToken: string, refresh
       throw new Error('The linked Google Play purchase belongs to a different account.');
     }
     const existingOwnership = tokenSnapshot.exists || linked?.exists === true;
-    if ((account && account !== sha256(uid)) || (!account && !existingOwnership)) {
+    if (!playAccountMatches(account, sha256(uid), existingOwnership)) {
       throw new Error('The Google Play purchase could not be bound to this Inkbound account.');
     }
     if (!current) {
