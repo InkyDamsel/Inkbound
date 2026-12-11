@@ -62,7 +62,7 @@ Create two auto-renewing base plans:
 - Base plan ID: `monthly` — monthly billing period, launch price matching $6.99 USD
 - Base plan ID: `annual` — yearly billing period, launch price matching $59.99 USD
 
-Activate the subscription/base plans in the closed-test-compatible configuration before testing purchases.
+Activate the subscription/base plans in Play Console before testing purchases; no separate testing track is required for a license tester.
 
 Inkbound uses Google Play Billing Library 9.1.0. Android never redirects Premium purchases to Stripe.
 
@@ -134,3 +134,15 @@ No production activation, iOS StoreKit implementation, successful store payment,
 10. VIP/courtesy Premium still works independently of paid subscriptions.
 
 Do not use a client-side plan flag as payment proof. Stripe/Google Play state must be verified by the backend before the canonical entitlement changes.
+
+### Android 30.0.15 no-test-track checkout verification (December 11, 2026)
+
+Observed: production Play Console accepted 3015 (30.0.15) as a saved, unsubmitted production change; both `monthly` and `annual` base plans are Active (175 regions each). The owner supplied signed AAB SHA256 `2DA10B851D1E45ECC75FDF27843CE4530F52C347C709ED3BAD86D8A58A4F604F`. Firebase deployed the six billing callables in `us-central1` and the Pub/Sub notification handler in `us-east1`, with a confirmed Play RTDN test receipt and retry enabled. The notification region differs from the callables; the preparation script's readback was corrected. The public checkout gate was previously confirmed false. No real subscription test or Premium entitlement verification has succeeded yet.
+
+The owner declined an internal test track. Play Billing license testers may use test purchases without real charges, but this app requires Firebase App Check via Play Integrity. The safest route avoids replacing a Play-signed existing app with a separately signed APK. Distribute 3015 through the regular Play production update while keeping checkout disabled for everyone except a single verified Firebase test account. Only that account can see localized prices and start checkout when `INKBOUND_PLAY_CHECKOUT_ENABLED=false` and `INKBOUND_PLAY_CHECKOUT_TEST_EMAIL` exactly matches its verified Firebase email. Both `getGooglePlayCheckoutStatus` and `beginGooglePlayCheckout` independently enforce the exception; restore and server verification are not gated. No debug token or signing-key bypass is required for a Play-installed build.
+
+Register the matching Google Play account under **Manage account → Play apps settings → Monetization settings → License testing**; ensure a separate non-Premium Inkbound login has the same verified email. Run `scripts/authorize-android-play-tester.ps1` from the Windows checkout once the reviewed backend changes are pulled. That script prompts locally for the account address, preserves all other Functions settings, requires the public gate to remain `false`, redeploys only the two checkout entrypoints, and verifies both backends. It does not deploy the app or enable public checkout.
+
+After the Play-installed 3015 update is available, use the Google Play test payment method to make **one monthly test purchase**, verify Premium on device and web plus purchase acknowledgement, and reopen or restore to confirm recovery. Real payment methods should not be selected for this smoke test. The test subscription may renew on an accelerated schedule; cancel it through Google Play after verifying to avoid continuing test renewals. Public checkout may only be enabled by a separate explicit owner decision after observed payment, entitlement and recovery evidence. If the test fails, leave the public gate closed, investigate billing only, and preserve the canonical entitlement and purchase audit records.
+
+This tester-only authorization is a backend-only addition after the signed AAB build: it must compile and pass the billing and project security CI gates before targeted deployment. It does not require a new Android bundle. Do not conflate a saved 3015 production draft with a published app, or a delivered RTDN test message with a successful purchase.
