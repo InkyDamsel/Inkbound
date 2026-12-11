@@ -31,3 +31,20 @@ export function playPaidAccess(status: PlayStatus, expiry: number, now: number):
 export function playAccountMatches(account: string, expected: string, knownOwnership: boolean): boolean {
   return account ? account === expected : knownOwnership;
 }
+
+/**
+ * Production checkout stays closed until a separately approved release.
+ * A single verified Firebase test account may perform a controlled Play
+ * purchase without exposing the checkout to other readers.
+ */
+export function playCheckoutAllowed(
+  publicOpen: boolean,
+  testEmail: string,
+  callerEmail: unknown,
+  emailVerified: boolean,
+): boolean {
+  if (publicOpen) return true;
+  const allowed = testEmail.trim().toLowerCase();
+  const caller = typeof callerEmail === 'string' ? callerEmail.trim().toLowerCase() : '';
+  return emailVerified && allowed.length > 3 && allowed.includes('@') && caller === allowed;
+}
