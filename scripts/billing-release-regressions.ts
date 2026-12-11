@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { playStatus, playExpiryMillis, playPaidAccess, playAccountMatches } from '../functions/src/playBillingPolicy';
+import { playStatus, playExpiryMillis, playPaidAccess, playAccountMatches, playCheckoutAllowed } from '../functions/src/playBillingPolicy';
 import { webBillingIsOpen, WEB_SUPPORT_DEVELOPER_URL, androidBillingIsSupported } from '../src/config/billingReleasePolicy';
 for (const flag of [undefined, 'false', 'true', 'invalid']) {
   assert.equal(webBillingIsOpen(true, false, flag), true, 'production web must retain checkout');
@@ -43,6 +43,19 @@ assert.equal(playAccountMatches('owner', 'owner', false), true);
 assert.equal(playAccountMatches('other', 'owner', true), false);
 assert.equal(playAccountMatches('', 'owner', false), false);
 assert.equal(playAccountMatches('', 'owner', true), true);
-console.log('PASS: Play plan allowlist, expiry, state, ownership, Android-only capability');
+for (const [publicOpen, configuredEmail, callerEmail, verified, allowed] of [
+  [false, '', 'reader@example.com', true, false],
+  [false, 'tester@example.com', 'reader@example.com', true, false],
+  [false, 'tester@example.com', 'tester@example.com', false, false],
+  [false, 'tester@example.com', undefined, true, false],
+  [false, 'TESTER@EXAMPLE.COM', 'tester@example.com', true, true],
+  [false, 'tester@example.com', ' TESTER@example.COM ', true, true],
+  [false, ' tester@example.com ', 'tester@example.com', true, true],
+  [true, '', undefined, false, true],
+] as const) {
+  assert.equal(playCheckoutAllowed(publicOpen, configuredEmail, callerEmail, verified), allowed,
+    'only globally enabled checkout or exactly one verified test email may initiate a charge');
+}
+console.log('PASS: Play plan allowlist, expiry, state, ownership, Android-only capability, verified tester gate');
 
 await import('./play-checkout-regressions');
