@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { playStatus, playExpiryMillis, playPaidAccess, playAccountMatches, playCheckoutAllowed } from '../functions/src/playBillingPolicy';
 import { webBillingIsOpen, WEB_SUPPORT_DEVELOPER_URL, androidBillingIsSupported } from '../src/config/billingReleasePolicy';
 for (const flag of [undefined, 'false', 'true', 'invalid']) {
@@ -57,5 +58,19 @@ for (const [publicOpen, configuredEmail, callerEmail, verified, allowed] of [
     'only globally enabled checkout or exactly one verified test email may initiate a charge');
 }
 console.log('PASS: Play plan allowlist, expiry, state, ownership, Android-only capability, verified tester gate');
+
+
+const upgradeSource = readFileSync(new URL('../src/components/UpgradeModal.tsx', import.meta.url), 'utf8');
+const actionLines = upgradeSource.split(/\r?\n/);
+for (const action of ["beginTrial()", "beginPurchase('monthly')", "beginPurchase('annual')"]) {
+  const button = actionLines.find(line => line.includes(`onClick={() => void ${action}}`));
+  assert.ok(button, `${action} must have an accessible purchase/trial button`);
+  assert.ok(button!.includes('style={upgradeActionStyle}'),
+    `${action} must share the full-width primary-action styling, even on narrow Android screens`);
+}
+for (const key of ['width', 'minWidth', 'maxWidth']) {
+  assert.ok(upgradeSource.includes(`${key}: '100%'`), `${key} must be 100% on premium actions`);
+}
+console.log('PASS: trial, monthly and annual Premium CTAs share full-width mobile styling');
 
 await import('./play-checkout-regressions');
