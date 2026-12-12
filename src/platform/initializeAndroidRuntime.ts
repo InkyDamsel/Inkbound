@@ -16,6 +16,7 @@ import { httpsCallable } from 'firebase/functions';
 import { auth, functions } from '../lib/firebase';
 import { configureRuntimeAuthentication } from './runtimeAuthentication';
 import { createNativeGoogleCredentialRequest } from './nativeGoogleCredentialRequest';
+import { androidGoogleAuthFailure } from './androidGoogleAuthDiagnostics';
 import { configureRuntimeExport } from './runtimeExport';
 import { configureRuntimeLifecycle } from './runtimeLifecycle';
 import { configureRuntimeMedia } from './runtimeMedia';
@@ -148,16 +149,29 @@ export async function initializeAndroidRuntime() {
     // account cannot be kept signed in.
     preparePersistence: async () => undefined,
     signInWithGoogle: async (firebaseAuth) => {
-      const result = await requestNativeGoogleCredential();
+      // Stage C: a native Google Credential Manager result, including an ID
+      // token, must arrive before Firebase JS Auth can be called.
+      let result: Awaited<ReturnType<typeof requestNativeGoogleCredential>>;
+      try {
+        result = await requestNativeGoogleCredential();
+      } catch (error) {
+        throw androidGoogleAuthFailure('credential', error);
+      }
       const idToken = result.credential?.idToken ?? '';
       const accessToken = result.credential?.accessToken ?? '';
       if (!idToken) {
-        throw new Error('Google sign-in did not return an Android identity token.');
+        throw androidGoogleAuthFailure('credential', new Error('missing identity token'));
       }
-      await signInWithCredential(
-        firebaseAuth,
-        GoogleAuthProvider.credential(idToken, accessToken || undefined),
-      );
+      // Stage F: keep the existing Firebase session authority unchanged.
+      // Error strings never include the credential, email or account ID.
+      try {
+        await signInWithCredential(
+          firebaseAuth,
+          GoogleAuthProvider.credential(idToken, accessToken || undefined),
+        );
+      } catch (error) {
+        throw androidGoogleAuthFailure('firebase', error);
+      }
     },
     signInWithApple: async (firebaseAuth) => {
       const result = await requestNativeAppleCredential();
