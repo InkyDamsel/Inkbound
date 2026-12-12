@@ -53,6 +53,9 @@ jobs:
       - name: Type check
         run: npm run lint
 
+      - name: Android Google sign-in guard and diagnostics
+        run: node --import tsx scripts/android-google-signin-regressions.ts
+
       - name: Critical reading regressions
         run: npm run test:critical
 
