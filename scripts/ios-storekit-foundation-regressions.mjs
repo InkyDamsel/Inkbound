@@ -48,7 +48,7 @@ assert.ok(!runtime.includes("registerPlugin<InkboundStoreKit"), 'iOS purchase UI
 assert.match(productPolicy, /androidBillingIsSupported\(getRuntimePlatform\(\)\)/);
 assert.ok(!android.includes('InkboundStoreKit'), 'StoreKit must not leak into Android runtime');
 assert.match(bridge, /registerPluginInstance\(InkboundStoreKitPlugin\(\)\)/);
-assert.equal(xcode.split('/* InkboundStoreKitPlugin.swift in Sources */').length - 1, 3,
+assert.equal(xcode.split('/* InkboundStoreKitPlugin.swift in Sources */').length - 1, 2,
   'Xcode must include StoreKit plugin in PBXBuildFile and Sources references');
 assert.ok(xcode.includes('InkboundStoreKitPlugin.swift */ = {isa = PBXFileReference'));
 assert.ok(xcode.includes('AB0000050000000000000005 /* InkboundStoreKitPlugin.swift */,'), 'Xcode App group must link native file');
