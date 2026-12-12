@@ -89,7 +89,7 @@ public final class InkboundStoreKitPlugin: CAPPlugin, CAPBridgedPlugin {
                         "status": "purchased",
                         "productId": transaction.productID,
                         "transactionId": String(transaction.id),
-                        "signedTransactionInfo": transaction.jwsRepresentation
+                        "signedTransactionInfo": verification.jwsRepresentation
                     ])
                 case .pending:
                     call.resolve(["status": "pending"])
@@ -122,7 +122,7 @@ public final class InkboundStoreKitPlugin: CAPPlugin, CAPBridgedPlugin {
                     transactions.append([
                         "productId": transaction.productID,
                         "transactionId": String(transaction.id),
-                        "signedTransactionInfo": transaction.jwsRepresentation
+                        "signedTransactionInfo": verification.jwsRepresentation
                     ])
                 }
                 call.resolve(["transactions": transactions])
@@ -149,7 +149,7 @@ public final class InkboundStoreKitPlugin: CAPPlugin, CAPBridgedPlugin {
                 transactions.append([
                     "productId": transaction.productID,
                     "transactionId": String(transaction.id),
-                    "signedTransactionInfo": transaction.jwsRepresentation
+                    "signedTransactionInfo": verification.jwsRepresentation
                 ])
             }
             call.resolve(["transactions": transactions])
