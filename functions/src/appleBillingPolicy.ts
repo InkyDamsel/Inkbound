@@ -111,6 +111,7 @@ export function projectVerifiedAppStorePurchase(
   serverStatus: number,
   now: number,
   autoRenewStatus?: unknown,
+  verifiedGraceUntilMillis?: number,
 ): AppStorePurchaseProjection {
   if (item.bundleId !== APP_STORE_BUNDLE_ID ||
       item.subscriptionGroupIdentifier !== APP_STORE_GROUP_ID ||
@@ -141,14 +142,17 @@ export function projectVerifiedAppStorePurchase(
       expiry <= item.purchaseDate) {
     throw new Error('Apple did not provide plausible signed subscription dates.');
   }
-  const access = appStoreStatus(serverStatus, expiry, now, autoRenewStatus);
+  const graceUntil = serverStatus === 4 && Number.isSafeInteger(verifiedGraceUntilMillis) &&
+    (verifiedGraceUntilMillis as number) > expiry ? verifiedGraceUntilMillis as number : 0;
+  const paidThrough = graceUntil || expiry;
+  const access = appStoreStatus(serverStatus, paidThrough, now, autoRenewStatus);
   return {
     plan,
     originalTransactionId: item.originalTransactionId,
     transactionId: item.transactionId,
     appAccountToken: item.appAccountToken.toLowerCase(),
     environment: expectedEnvironment,
-    expiryMillis: expiry,
+    expiryMillis: paidThrough,
     ...access,
   };
 }
