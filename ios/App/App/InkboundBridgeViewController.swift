@@ -5,5 +5,6 @@ final class InkboundBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(InkboundBarcodeScannerPlugin())
         bridge?.registerPluginInstance(LoanReminderPlugin())
         bridge?.registerPluginInstance(ReadingWidgetPlugin())
+        bridge?.registerPluginInstance(InkboundStoreKitPlugin())
     }
 }
