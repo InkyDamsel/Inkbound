@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { ReadingSession, ReadingStatus, UserBookRecord } from '../types';
 import { getBookReadingState, countCompletedReadsInPeriod } from '../features/reading/bookReadingState';
-import { getEffectivePageBreakdownForPeriod } from '../features/reading/readingPageTotals';
+import { getEffectivePagesReadForPeriod, getEffectivePageBreakdownForPeriod } from '../features/reading/readingPageTotals';
 import { getAnnualReadingGoalAudit } from '../features/reading/annualReadingGoalAudit';
 import { getAnnualReadingGoal, setAnnualReadingGoal } from '../features/reading/readingPreferences';
 import { getSessionDurationMinutes, isRecordedReadingActivity } from '../features/reading/sessionAnalytics';
@@ -69,7 +69,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const monthPrefix = `${monthKey}-`;
   const monthStart = `${monthKey}-01`;
   const monthEnd = `${monthKey}-${String(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()).padStart(2, '0')}`;
-  const yearPrefix = `${now.getFullYear()}-`;
   const [annualGoal, setAnnualGoalState] = useState(() => getAnnualReadingGoal());
   const [isEditingAnnualGoal, setIsEditingAnnualGoal] = useState(false);
   const [annualGoalDraft, setAnnualGoalDraft] = useState(() => String(getAnnualReadingGoal()));
@@ -91,9 +90,9 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   // Reading activity includes page-only and audio-progress sessions without a timer.
   // The monthly recap already uses this canonical predicate; Home must agree.
   const monthSessions = sessions.filter((session) => session.date.startsWith(monthPrefix) && isRecordedReadingActivity(session));
-  const monthFinished = finishedBooks.filter((book) => book.dateFinished?.startsWith(monthPrefix));
   const monthMinutes = monthSessions.reduce((sum, session) => sum + getSessionDurationMinutes(session), 0);
-  const monthPages = getEffectivePageBreakdownForPeriod(books, sessions, monthStart, monthEnd);
+  const monthPageTotal = getEffectivePagesReadForPeriod(books, sessions, monthStart, monthEnd);
+  const monthPages = getEffectivePageBreakdownForPeriod(books, sessions, monthStart, monthEnd, monthPageTotal);
   const goalPercent = annualGoal > 0 ? Math.min(100, Math.round((annualCompletedReads / annualGoal) * 100)) : 0;
 
   const saveAnnualGoal = () => {
@@ -187,7 +186,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               )}
             </div>
           </div>
-          <details className="mt-5 rounded-xl border border-[var(--ink-border-subtle)] bg-[var(--ink-surface-soft)] p-3">
+          <p className="mt-4 text-xs leading-5 text-[var(--ink-muted)]">
+            {annualGoalAudit.finishedTitlesAllYears} titles marked Finished across all years; {annualCompletedReads} dated completions in {now.getFullYear()}.
+            {annualGoalAudit.missingFinishDates.length > 0 && ` ${annualGoalAudit.missingFinishDates.length} Finished titles need dated history.`}
+          </p>
+          <details className="mt-3 rounded-xl border border-[var(--ink-border-subtle)] bg-[var(--ink-surface-soft)] p-3">
             <summary className="cursor-pointer text-xs font-semibold text-[var(--ink-ivory)]">Why might my {now.getFullYear()} goal differ from My Library?</summary>
             <div className="mt-3 space-y-2 text-xs leading-5 text-[var(--ink-muted)]">
               <p>Annual goals count dated finishes and dated rereads in {now.getFullYear()}. Library filters count titles, including older finishes, and are not a yearly total.</p>
