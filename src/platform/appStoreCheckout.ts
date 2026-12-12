@@ -102,9 +102,11 @@ export function createAppStoreCheckout(deps: CheckoutDeps) {
       throw new Error('Could not safely reserve an Apple subscription for this Inkbound account.');
     }
     const result = await deps.launch({ plan, appAccountToken });
-    if (result.status === 'canceled') return;
-    if (result.status === 'pending') {
-      throw new Error('Apple is processing your purchase. Premium will unlock once payment is confirmed. You can use Restore Purchases later.');
+    if (result.status !== 'purchased') {
+      if (result.status === 'pending') {
+        throw new Error('Apple is processing your purchase. Premium will unlock once payment is confirmed. You can use Restore Purchases later.');
+      }
+      return; // user canceled; no verification and no entitlement grant
     }
     if (result.productId !== APPLE_PRODUCT_IDS[plan]) {
       throw new Error('Apple returned a different subscription plan. Restore your purchase rather than paying again.');
