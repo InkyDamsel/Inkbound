@@ -151,15 +151,34 @@ export async function persistVerifiedAppleSubscription(
       return { paid: false, status: projection.status, expiryMillis: projection.expiryMillis, updated: false };
     }
     if (!appStoreMayApplyEntitlement(entitlement, proof.checkedAtMillis, projection.originalTransactionId)) {
-      throw new Error('Another active subscription must be resolved before using Apple billing.');
+      // A late refund/expiration notification for an old Apple purchase must
+      // not roll back a newer Stripe/Play subscription. Update the ORIGINAL
+      // Apple ownership record when it already belongs to this reader, while
+      // preserving the current canonical cross-provider entitlement.
+      if (!originalDoc.exists) {
+        throw new Error('Another active subscription must be resolved before using Apple billing.');
+      }
+      const observed = originalDoc.get('lastObservedAtMillis');
+      if (typeof observed !== 'number' || observed < proof.checkedAtMillis) {
+        tx.set(ownerRef, {
+          subscriptionStatus: projection.status,
+          expiresAt: Timestamp.fromMillis(projection.expiryMillis),
+          signedServerTransactionInfo: proof.signedServerTransactionInfo,
+          lastObservedAtMillis: proof.checkedAtMillis,
+          updatedAt: FieldValue.serverTimestamp(),
+        }, { merge: true });
+      }
+      return { paid: false, status: 'none', expiryMillis: 0, updated: false };
     }
     const lastObserved = originalDoc.get('lastObservedAtMillis');
     if (typeof lastObserved === 'number' && lastObserved >= proof.checkedAtMillis) {
+      const latestUntil = entitlement.paidPremiumUntil instanceof Timestamp
+        ? entitlement.paidPremiumUntil.toMillis() : 0;
       return {
-        paid: entitlement.subscriptionStatus === 'active' || entitlement.subscriptionStatus === 'canceled',
+        paid: latestUntil > proof.checkedAtMillis &&
+          (entitlement.subscriptionStatus === 'active' || entitlement.subscriptionStatus === 'canceled'),
         status: String(entitlement.subscriptionStatus ?? 'none'),
-        expiryMillis: entitlement.paidPremiumUntil instanceof Timestamp
-          ? entitlement.paidPremiumUntil.toMillis() : 0,
+        expiryMillis: latestUntil,
         updated: false,
       };
     }
