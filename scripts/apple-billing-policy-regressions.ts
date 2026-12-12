@@ -41,6 +41,8 @@ assert.deepEqual(project(), {
 });
 assert.equal(project({ productId: APP_STORE_PRODUCTS.annual }).plan, 'annual');
 assert.equal(project({}, 4).status, 'active'); // grace with future expiry
+assert.equal(projectVerifiedAppStorePurchase({ ...good, expiresDate: now - 500, purchaseDate: now - 3000 }, token, 'Sandbox', 4, now, 1, now + 5000).expiryMillis, now + 5000);
+assert.equal(projectVerifiedAppStorePurchase({ ...good, expiresDate: now - 500, purchaseDate: now - 3000 }, token, 'Sandbox', 4, now).paid, false);
 assert.equal(projectVerifiedAppStorePurchase(good, token, 'Sandbox', 1, now, 0).status, 'canceled');
 assert.equal(project({ expiresDate: now - 1 }, 2).paid, false);
 assert.equal(project({}, 3).paid, false);
