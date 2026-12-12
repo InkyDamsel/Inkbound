@@ -16,6 +16,7 @@ import {
 } from '@apple/app-store-server-library';
 import {
   APP_STORE_APPLE_ID, APP_STORE_BUNDLE_ID, APP_STORE_GROUP_ID,
+  selectCurrentAppleSubscription, type VerifiedAppleSubscriptionCandidate,
   type AppStoreEnvironment,
 } from './appleBillingPolicy.js';
 import type { AuthenticatedAppleServerProof } from './appleBillingLedger.js';
@@ -130,41 +131,67 @@ export async function authenticateAppleStorePurchase(
     throw new Error('Apple returned ambiguous or missing Inkbound subscription group.');
   }
 
-  const matches = (matchingGroups[0].lastTransactions ?? []).filter(item =>
-    item.originalTransactionId === originalId && Boolean(item.signedTransactionInfo));
-  if (matches.length !== 1) {
-    throw new Error('Apple did not return one authoritative subscription status.');
+  const lastTransactions = matchingGroups[0].lastTransactions ?? [];
+  if (!verified.transaction.appAccountToken ||
+      lastTransactions.length === 0 || lastTransactions.length > 20) {
+    throw new Error('Apple did not return authoritative subscription offerings.');
   }
-  const item = matches[0];
-  if (!item.signedTransactionInfo || typeof item.status !== 'number') {
-    throw new Error('Apple returned incomplete subscription evidence.');
-  }
-  const latest = await verified.verifier.verifyAndDecodeTransaction(item.signedTransactionInfo);
-  if (latest.originalTransactionId !== originalId ||
-      latest.subscriptionGroupIdentifier !== APP_STORE_GROUP_ID ||
-      latest.appAccountToken !== verified.transaction.appAccountToken) {
-    throw new Error('Apple server subscription does not match the device purchase.');
-  }
-  let autoRenewStatus: number | undefined;
-  let verifiedGraceUntilMillis: number | undefined;
-  if (item.signedRenewalInfo) {
-    const renewal = await verified.verifier.verifyAndDecodeRenewalInfo(item.signedRenewalInfo);
-    if (renewal.originalTransactionId !== originalId ||
-        renewal.environment !== verified.environment) {
-      throw new Error('Apple renewal information belongs to another subscription.');
+  const seenOriginals = new Set<string>();
+  const candidates: VerifiedAppleSubscriptionCandidate[] = [];
+  for (const item of lastTransactions) {
+    if (!item.signedTransactionInfo || !item.originalTransactionId ||
+        typeof item.status !== 'number') {
+      throw new Error('Apple returned incomplete subscription status.');
     }
-    if (typeof renewal.autoRenewStatus === 'number') autoRenewStatus = renewal.autoRenewStatus;
-    if (typeof renewal.gracePeriodExpiresDate === 'number') {
-      verifiedGraceUntilMillis = renewal.gracePeriodExpiresDate;
+    if (seenOriginals.has(item.originalTransactionId)) {
+      throw new Error('Apple returned ambiguous original subscription identities.');
     }
+    seenOriginals.add(item.originalTransactionId);
+    // Every candidate must carry an authenticated Apple JWS before selection.
+    const transaction = await verified.verifier.verifyAndDecodeTransaction(item.signedTransactionInfo);
+    if (transaction.originalTransactionId !== item.originalTransactionId ||
+        transaction.subscriptionGroupIdentifier !== APP_STORE_GROUP_ID) {
+      throw new Error('Apple server subscription identity mismatch.');
+    }
+    if (transaction.appAccountToken?.toLowerCase() !==
+        verified.transaction.appAccountToken.toLowerCase()) {
+      continue; // Never adopt a different in-app account's Apple subscription.
+    }
+
+    let autoRenewStatus: number | undefined;
+    let verifiedGraceUntilMillis: number | undefined;
+    if (item.signedRenewalInfo) {
+      const renewal = await verified.verifier.verifyAndDecodeRenewalInfo(item.signedRenewalInfo);
+      if (renewal.originalTransactionId !== item.originalTransactionId ||
+          renewal.environment !== verified.environment) {
+        throw new Error('Apple renewal belongs to a different subscription.');
+      }
+      if (typeof renewal.autoRenewStatus === 'number') autoRenewStatus = renewal.autoRenewStatus;
+      if (typeof renewal.gracePeriodExpiresDate === 'number') {
+        verifiedGraceUntilMillis = renewal.gracePeriodExpiresDate;
+      }
+    }
+    candidates.push({
+      transaction,
+      signedServerTransactionInfo: item.signedTransactionInfo,
+      serverStatus: item.status,
+      autoRenewStatus,
+      verifiedGraceUntilMillis,
+    });
   }
+  // Current Apple status can include two different original transaction IDs
+  // after a same-level Monthly <-> Annual crossgrade. Always choose the most
+  // current paid offering for this SAME verified App Account UUID.
+  const current = selectCurrentAppleSubscription(
+    candidates, verified.transaction.appAccountToken, verified.environment, checkedAtMillis,
+  );
 
   return {
-    verifiedTransaction: latest,
-    signedServerTransactionInfo: item.signedTransactionInfo,
-    storeStatus: item.status,
-    autoRenewStatus,
-    verifiedGraceUntilMillis,
+    verifiedTransaction: current.transaction,
+    signedServerTransactionInfo: current.signedServerTransactionInfo,
+    storeStatus: current.serverStatus,
+    autoRenewStatus: current.autoRenewStatus,
+    verifiedGraceUntilMillis: current.verifiedGraceUntilMillis,
     environment: verified.environment,
     checkedAtMillis,
     sandboxAllowedForNewPurchase: sandboxAllowed,
