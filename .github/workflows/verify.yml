@@ -53,6 +53,9 @@ jobs:
       - name: Type check
         run: npm run lint
 
+      - name: iOS StoreKit bridge remains fail-closed
+        run: npm run test:ios:storekit-foundation
+
       - name: Critical reading regressions
         run: npm run test:critical
 
