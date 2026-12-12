@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import type { ReadingSession, UserBookRecord } from '../src/types';
-import { getEffectivePagesReadForPeriod } from '../src/features/reading/readingPageTotals';
+import { getEffectivePagesReadForPeriod, getEffectivePageBreakdownForPeriod } from '../src/features/reading/readingPageTotals';
+import { getAnnualReadingGoalAudit } from '../src/features/reading/annualReadingGoalAudit';
+import { isRecordedReadingActivity } from '../src/features/reading/sessionAnalytics';
 import { hasTrustworthyFinishedHistory } from '../src/features/reading/inkboundActivity';
 import { getAverageBookRating } from '../src/features/reading/readingReportStats';
 
@@ -179,6 +181,75 @@ const pageSession = (
   const reread = withReadingStatus(withReadingStatus(corrected, 'currently-reading'), 'finished', '2026-09-01');
   assert.equal(countCompletedReadsInPeriod(reread, '2026-01-01', '2026-12-31'), 1);
   assert.equal(countCompletedReadsInPeriod(reread, '2025-01-01', '2025-12-31'), 1);
+}
+
+
+// Regression: a Finished shelf is all-time book status, not a year's completed
+// reads. Never pretend that 209 all-time finished titles are 209 finishes in 2026.
+{
+  const records = Array.from({ length: 209 }, (_, index) => book({
+    id: `all-time-${index}`,
+    dateFinished: index < 203 ? '2026-12-10' : '2025-11-10',
+  }));
+  const previous = JSON.stringify(records);
+  const audit = getAnnualReadingGoalAudit(records, 2026);
+  assert.equal(audit.finishedTitlesAllYears, 209);
+  assert.equal(audit.completedReads, 203);
+  assert.equal(audit.finishedOutsideSelectedYear, 6);
+  assert.equal(audit.missingFinishDates.length, 0);
+  assert.equal(JSON.stringify(records), previous, 'auditing cannot mutate reader records');
+}
+
+// A Finished title without a dated completion is reviewable, never silently
+// assigned to the current year. A mismatch between an explicit completion list
+// and the mirrored finished date is ambiguous and must not add a phantom reread.
+{
+  const unknown = book({ id: 'missing-finish', dateFinished: undefined });
+  const invalid = book({ id: 'invalid-finish', dateFinished: '2026-02-30' });
+  const conflict = book({
+    id: 'conflicted-history',
+    dateFinished: '2026-11-03',
+    readingCompletions: [{ id: 'original', date: '2025-11-03', source: 'manual' }],
+  });
+  const audit = getAnnualReadingGoalAudit([unknown, invalid, conflict], 2026);
+  assert.equal(audit.completedReads, 0);
+  assert.deepEqual(audit.missingFinishDates.map((item) => item.id), ['missing-finish', 'invalid-finish']);
+  assert.deepEqual(audit.conflictingFinishHistory.map((item) => item.id), ['conflicted-history']);
+  assert.equal(audit.finishedOutsideSelectedYear, 0, 'conflicting evidence must be shown separately');
+}
+
+// Dated rereads count once per recorded completion event; an undated reread
+// count cannot be assigned to this year without evidence.
+{
+  const reread = book({
+    id: 'multiple-reads',
+    dateFinished: '2026-10-02',
+    rereadCount: 3,
+    readingCompletions: [
+      { id: 'first', date: '2025-06-12', source: 'manual' },
+      { id: 'second', date: '2026-10-02', source: 'manual' },
+    ],
+  });
+  const audit = getAnnualReadingGoalAudit([reread], 2026);
+  assert.equal(audit.completedReads, 1);
+  assert.equal(audit.undatedRereads, 2);
+  assert.equal(audit.conflictingFinishHistory.length, 0);
+}
+
+// A manual page-progress activity can have zero timed minutes. Home must count
+// it as reading activity just as the monthly recap already does, without
+// inventing time or changing the historical estimate.
+{
+  const pageOnly = { ...pageSession('manual-progress', '2026-12-11', 20, 55), durationMinutes: 0 };
+  assert.equal(isRecordedReadingActivity(pageOnly), true);
+  const noActivity = { ...pageOnly, id: 'inactive', startPage: 55, endPage: 55, pagesRead: 0 };
+  assert.equal(isRecordedReadingActivity(noActivity), false);
+  const tracked = getEffectivePageBreakdownForPeriod([book({ dateFinished: undefined, status: 'currently-reading' })],
+    [pageOnly], '2026-12-01', '2026-12-31');
+  assert.deepEqual(tracked, { total: 35, tracked: 35, estimated: 0 });
+  const historical = getEffectivePageBreakdownForPeriod([book({ dateFinished: '2026-12-10' })],
+    [], '2026-12-01', '2026-12-31');
+  assert.deepEqual(historical, { total: 500, tracked: 0, estimated: 500 });
 }
 
 console.log('Inkbound reporting math regressions passed.');

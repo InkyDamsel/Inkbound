@@ -64,6 +64,7 @@ jobs:
         run: |
           node --import tsx scripts/billing-release-regressions.ts
           node --import tsx scripts/android-google-signin-regressions.ts
+          npm run test:critical:reporting
           npm run lint
           npm run functions:build
           npm run verify:source-of-truth
