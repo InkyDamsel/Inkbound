@@ -1,4 +1,4 @@
-name: Bootstrap Apple npm lock (temporary)
+name: Bootstrap verified Apple trust roots (temporary)
 on:
   pull_request:
     branches:
@@ -11,13 +11,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Resolve the official pinned Apple server library lockfile
+      - name: Download root certificates directly from official Apple PKI
         run: |
-          npm --prefix functions install --package-lock-only --ignore-scripts --no-audit --no-fund
-          echo 'INKBOUND_APPLE_LOCK_B64_START'
-          base64 -w0 functions/package-lock.json
-          echo
-          echo 'INKBOUND_APPLE_LOCK_B64_END'
+          set -euo pipefail
+          mkdir -p /tmp/inkbound-apple-trust
+          declare -A urls=(
+            [APPLE_INC]="https://www.apple.com/appleca/AppleIncRootCertificate.cer"
+            [APPLE_G2]="https://www.apple.com/certificateauthority/AppleRootCA-G2.cer"
+            [APPLE_G3]="https://www.apple.com/certificateauthority/AppleRootCA-G3.cer"
+          )
+          for name in APPLE_INC APPLE_G2 APPLE_G3; do
+            curl --fail --location --silent --show-error --retry 3 --connect-timeout 15 --max-time 45 "${urls[$name]}" -o "/tmp/inkbound-apple-trust/$name.der"
+            openssl x509 -inform DER -in "/tmp/inkbound-apple-trust/$name.der" -out "/tmp/inkbound-apple-trust/$name.pem"
+            openssl x509 -in "/tmp/inkbound-apple-trust/$name.pem" -noout -subject -issuer -fingerprint -sha256
+            echo "INKBOUND_APPLE_CERT_${name}_START"
+            base64 -w0 "/tmp/inkbound-apple-trust/$name.pem"
+            echo
+            echo "INKBOUND_APPLE_CERT_${name}_END"
+          done
