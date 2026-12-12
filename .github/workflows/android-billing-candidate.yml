@@ -35,7 +35,7 @@ jobs:
       - name: Parse the Windows billing scripts without executing them
         shell: pwsh
         run: |
-          foreach ($script in @('prepare-android-billing.ps1', 'authorize-android-play-tester.ps1', 'set-android-play-public-checkout.ps1', 'build-android-premium-ui-release.ps1')) {
+          foreach ($script in @('prepare-android-billing.ps1', 'authorize-android-play-tester.ps1', 'set-android-play-public-checkout.ps1', 'build-android-premium-ui-release.ps1', 'build-android-reading-accuracy-release.ps1')) {
             $tokens = $null
             $parseErrors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile(
