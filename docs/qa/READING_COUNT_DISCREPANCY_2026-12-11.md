@@ -1,6 +1,6 @@
-# Reader-reported reading-count discrepancy — investigation, not a fix
+# Reader-reported reading-count discrepancy — corrective implementation and remaining audit
 
-**Origin:** Inkbound / Dev Damien. **Observed:** December 11, 2026. **Status:** UNVERIFIED; read-only investigation only.
+**Origin:** Inkbound / Dev Damien. **Observed:** December 11, 2026. **Status:** Code correction and diagnostics implemented in PR #27; synthetic reporting checks pass in CI. The affected account's exact records are not inspected, and the new code is not yet released.
 
 ## Reader evidence
 
@@ -46,3 +46,17 @@ Do not infer that 209 is the number of 2026 completions: the library count is `f
 **Release guard:** No speculative database edits, no reading-history reimport, no status/date rewrite, no unrelated billing or iOS changes. Public Android billing gate is independent and should not be toggled during this investigation.
 
 **ICC:** Intentionally not contacted because the owner stated ICC is disconnected. When ICC is reconnected, first check existing Inkbound tasks to prevent duplicates before recording verified findings.
+
+
+## Implemented corrective behavior (no stored record changes)
+
+- `src/features/reading/annualReadingGoalAudit.ts`: derives actual dated completions this year alongside all-time Finished title count, out-of-year completions, missing finish dates, conflicting explicit histories and undated rereads. It never writes data.
+- Home's annual-goal card explains the two counting scopes and provides Book Details links for the reader to explicitly correct missing/ambiguous finish dates. It does **not** assign a guessed date.
+- Home now counts page-only/audio-only reading activity without requiring timer minutes, consistent with Monthly Wrapped's canonical predicate.
+- Home separates recorded pages from estimated historical page totals and fits four monthly metrics into two columns on phones.
+- Bottom navigation displays `Sessions` on narrow screens while its accessible label remains `Reading Sessions`.
+- `scripts/reporting-math-regressions.ts` includes an explicit 209 all-time vs 203 in-year synthetic fixture, undated/ambiguous finish history, reread dates and manual progress with zero timed minutes; Android billing CI now executes the reporting tests.
+
+**What this does not prove:** Whether the affected reader's 203 / 208 is wrong or right. Without the reader's actual permitted and safely handled backup, any automatic adjustment to 209 would be fabricated. The new UI makes the missing evidence diagnosable and provides a route for explicit corrections.
+
+**Release readiness:** Source checks and synthetic reporting tests are necessary but not enough. A signed Android candidate and device/web comparison are required before any claim of a live UI fix.
