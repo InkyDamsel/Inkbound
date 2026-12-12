@@ -56,6 +56,9 @@ jobs:
       - name: iOS StoreKit bridge remains fail-closed
         run: npm run test:ios:storekit-foundation
 
+      - name: Apple subscription verification rules (no credentials)
+        run: npm run test:ios:apple-billing-policy
+
       - name: Critical reading regressions
         run: npm run test:critical
 
