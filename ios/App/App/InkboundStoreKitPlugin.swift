@@ -24,6 +24,7 @@ public final class InkboundStoreKitPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "prices", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "purchase", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "restore", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "recover", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "finish", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "manage", returnType: CAPPluginReturnPromise)
     ]
@@ -127,6 +128,30 @@ public final class InkboundStoreKitPlugin: CAPPlugin, CAPBridgedPlugin {
             } catch {
                 call.reject("Apple could not restore subscriptions right now.")
             }
+        }
+    }
+
+    // Non-interactive recovery of unfinished transactions after app restart.
+    // Unlike Restore Purchases this NEVER invokes AppStore.sync(), so it cannot
+    // display an Apple Account sign-in prompt in the background.
+    @objc public func recover(_ call: CAPPluginCall) {
+        Task { @MainActor in
+            var transactions: [[String: String]] = []
+            for await verification in Transaction.unfinished {
+                guard case .verified(let transaction) = verification,
+                      productsByPlan.values.contains(transaction.productID),
+                      transaction.revocationDate == nil,
+                      let expiry = transaction.expirationDate,
+                      expiry > Date() else {
+                    continue
+                }
+                transactions.append([
+                    "productId": transaction.productID,
+                    "transactionId": String(transaction.id),
+                    "signedTransactionInfo": transaction.jwsRepresentation
+                ])
+            }
+            call.resolve(["transactions": transactions])
         }
     }
 
