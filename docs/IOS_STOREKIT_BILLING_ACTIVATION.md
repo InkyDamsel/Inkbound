@@ -14,6 +14,8 @@ The native StoreKit product IDs proposed for App Store Connect are:
 | Monthly | `com.inkydameinteractive.inkbound.premium.monthly` | 1 month | $6.99 |
 | Annual | `com.inkydameinteractive.inkbound.premium.annual` | 1 year | $59.99 |
 
+**Owner-confirmed App Store Connect evidence (December 11, 2026):** The Inkbound+ Monthly subscription is created in group **Inkbound Premium** with product ID `com.inkydameinteractive.inkbound.premium.monthly`, duration **1 month**, status **Prepare for Submission**, and displayed Apple numeric app ID **6846294294**. Availability, pricing, localizations and review submission are not yet confirmed. Screenshot evidence supplied in the Inkbound conversation; no private credentials stored.
+
 **Verify the product IDs in App Store Connect BEFORE creating products or shipping code.** IDs are not the Google Play base-plan IDs. StoreKit's localized `displayPrice`, not a hardcoded US amount, must be displayed to a reader. Both products belong in **one** auto-renewable subscription group (single level, two durations).
 
 ## Completed foundation (feature branch)
