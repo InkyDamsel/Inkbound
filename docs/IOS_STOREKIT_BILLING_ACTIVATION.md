@@ -18,6 +18,8 @@ The native StoreKit product IDs proposed for App Store Connect are:
 
 **Verify the product IDs in App Store Connect BEFORE creating products or shipping code.** IDs are not the Google Play base-plan IDs. StoreKit's localized `displayPrice`, not a hardcoded US amount, must be displayed to a reader. Both products belong in **one** auto-renewable subscription group (single level, two durations).
 
+**Owner-confirmed App Store Connect evidence (December 11, 2026):** **Inkbound+ Annual** created in the **Inkbound Premium** group with product ID `com.inkydameinteractive.inkbound.premium.annual`, duration **1 year**, state **Prepare for Submission**, and separate subscription Apple ID **`6846295364`** (not parent app ID). The screenshot shows **neither upfront annual availability nor Annual subscription pricing has been configured yet**; both remain pending. For the intended single $59.99/year charge, configure **1 Year Upfront** availability and leave **Monthly with a 12-Month Commitment** disabled. The latter is a distinct billing option, not the $6.99 month-to-month plan. Apple's help: https://developer.apple.com/help/app-store-connect/manage-subscriptions/set-availability-for-an-auto-renewable-subscription .
+
 ## Completed foundation (feature branch)
 
 - `ios/App/App/InkboundStoreKitPlugin.swift`: local Capacitor 8 bridge with StoreKit 2 `prices`, `purchase`, `restore`, `finish`, `manage`. Handles purchase success, pending, and cancellation separately. The purchase request accepts a **server-issued UUID `appAccountToken`**. Return Apple signed transaction JWS to Firebase; native StoreKit verification alone does not grant Premium.
