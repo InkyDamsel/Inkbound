@@ -176,6 +176,61 @@ export function appStoreMayApplyEntitlement(
   return !subscriptionBlocksCheckout(entitlement, now);
 }
 
+/**
+ * Apple returns status for every subscription offering in a group, not only
+ * the original ID passed to Get All Subscription Statuses. A reader who
+ * crossgrades from Monthly to Annual may have two original transaction IDs.
+ * Select the newest currently paid and verified offering for the SAME signed
+ * App Account Token; never let an expired old plan overwrite the new plan.
+ *
+ * Call with Apple cryptographically verified transaction/renewal JWS ONLY.
+ */
+export interface VerifiedAppleSubscriptionCandidate {
+  transaction: VerifiedAppStoreTransaction;
+  signedServerTransactionInfo: string;
+  serverStatus: number;
+  autoRenewStatus?: number;
+  verifiedGraceUntilMillis?: number;
+}
+
+export function selectCurrentAppleSubscription(
+  candidates: readonly VerifiedAppleSubscriptionCandidate[],
+  expectedAccountToken: string,
+  expectedEnvironment: AppStoreEnvironment,
+  now: number,
+): VerifiedAppleSubscriptionCandidate {
+  if (!uuid(expectedAccountToken) || !Number.isSafeInteger(now) ||
+      candidates.length === 0 || candidates.length > 20) {
+    throw new Error('Missing or ambiguous Apple subscription status.');
+  }
+  const rows = candidates.filter(candidate => {
+    const transaction = candidate.transaction;
+    return transaction.appAccountToken?.toLowerCase() === expectedAccountToken.toLowerCase() &&
+      transaction.bundleId === APP_STORE_BUNDLE_ID &&
+      transaction.environment === expectedEnvironment &&
+      transaction.subscriptionGroupIdentifier === APP_STORE_GROUP_ID &&
+      Object.values(APP_STORE_PRODUCTS).includes(transaction.productId as typeof APP_STORE_PRODUCTS[AppStorePlan]);
+  });
+  if (!rows.length) throw new Error('Apple reported no subscription for this Inkbound account.');
+  const scored = rows.map(candidate => {
+    const item = candidate.transaction;
+    const paidThrough = (candidate.serverStatus === 4 &&
+        typeof candidate.verifiedGraceUntilMillis === 'number' &&
+        candidate.verifiedGraceUntilMillis > (item.expiresDate ?? 0))
+      ? candidate.verifiedGraceUntilMillis : item.expiresDate ?? 0;
+    const paid = (candidate.serverStatus === 1 || candidate.serverStatus === 4) &&
+      item.revocationDate == null && item.isUpgraded !== true &&
+      Number.isSafeInteger(paidThrough) && paidThrough > now;
+    const signed = Number.isSafeInteger(item.signedDate) ? item.signedDate as number : 0;
+    const purchased = Number.isSafeInteger(item.purchaseDate) ? item.purchaseDate as number : 0;
+    return { candidate, paid: paid ? 1 : 0, purchased, signed, paidThrough };
+  });
+  scored.sort((a, b) =>
+    b.paid - a.paid || b.purchased - a.purchased ||
+    b.signed - a.signed || b.paidThrough - a.paidThrough);
+  return scored[0].candidate;
+}
+
 /** Suppress old lifecycle notifications; never apply an earlier signed state. */
 export function appStoreEventIsNewer(signedDate: unknown, prior: unknown): boolean {
   return typeof signedDate === 'number' && Number.isSafeInteger(signedDate) && signedDate > 0 &&
