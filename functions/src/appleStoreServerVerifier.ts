@@ -176,7 +176,7 @@ export async function authenticateAppleStorePurchase(
  */
 export async function authenticateAppleNotification(
   signedPayload: string,
-): Promise<{ environment: AppStoreEnvironment; signedTransactionInfo: string } | null> {
+): Promise<{ environment: AppStoreEnvironment; signedTransactionInfo: string; transaction: JWSTransactionDecodedPayload } | null> {
   if (typeof signedPayload !== 'string' || signedPayload.length < 100 ||
       signedPayload.length > 100_000 || signedPayload.split('.').length !== 3) {
     throw new Error('Invalid Apple subscription notification.');
@@ -188,8 +188,8 @@ export async function authenticateAppleNotification(
       if (notification.notificationType === 'TEST') return null;
       const signed = notification.data?.signedTransactionInfo;
       if (typeof signed !== 'string') return null; // no entitlement mutation
-      await verifier.verifyAndDecodeTransaction(signed);
-      return { environment: env, signedTransactionInfo: signed };
+      const transaction = await verifier.verifyAndDecodeTransaction(signed);
+      return { environment: env, signedTransactionInfo: signed, transaction };
     } catch {
       // Other Apple environment may validate it.
     }
