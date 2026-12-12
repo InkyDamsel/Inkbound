@@ -4,6 +4,7 @@ import { DocumentReference, FieldValue, Timestamp, getFirestore } from 'firebase
 import { getStorage } from 'firebase-admin/storage';
 import { CallableRequest, HttpsError, onCall } from 'firebase-functions/v2/https';
 import { refreshGooglePlayEntitlementForUser } from './billing.js';
+import { appleConfigSecret, refreshAppStoreEntitlementForUser } from './appleBillingServer.js';
 
 const adminApp = getApps()[0] ?? initializeApp();
 
@@ -152,7 +153,7 @@ export const syncUserDirectory = onCall({ enforceAppCheck: ENFORCE_APP_CHECK }, 
 
 // Firebase Auth remains mandatory. Android native App Check attestation can be unavailable
 // while the account session is valid; do not block entitlement reads on attestation.
-export const getMyEntitlement = onCall({ enforceAppCheck: false }, async (request) => {
+export const getMyEntitlement = onCall({ enforceAppCheck: false, secrets: [appleConfigSecret] }, async (request) => {
   const auth = requireAuthenticated(request);
   const data = request.data as Record<string, unknown> | undefined;
 
@@ -161,6 +162,7 @@ export const getMyEntitlement = onCall({ enforceAppCheck: false }, async (reques
   }
 
   await refreshGooglePlayEntitlementForUser(auth.uid).catch((error) => console.warn('Could not refresh Google Play entitlement during account refresh.', error));
+  await refreshAppStoreEntitlementForUser(auth.uid).catch(() => console.warn('Could not refresh App Store entitlement during account refresh.'));
   const entitlement = (await db.doc(`entitlements/${auth.uid}`).get()).data() ?? {};
   return {
     subscriptionStatus: typeof entitlement.subscriptionStatus === 'string' ? entitlement.subscriptionStatus : 'none',
@@ -214,6 +216,9 @@ export const addCourtesyTime = onCall({ enforceAppCheck: ENFORCE_APP_CHECK }, as
 });
 
 export { createStripeCheckoutSession, createStripeBillingPortalSession, stripeBillingWebhook, verifyGooglePlaySubscription, beginGooglePlayCheckout, cancelGooglePlayCheckout, getGooglePlayCheckoutStatus, googlePlaySubscriptionNotification } from './billing.js';
+// Deploy Apple entrypoints only after the App Store Server API secret is set;
+// the independent public checkout flag defaults to false.
+export { getAppStoreCheckoutStatus, beginAppStoreCheckout, verifyAppStoreSubscription, appStoreSubscriptionNotification } from './appleBillingServer.js';
 export {
   getAdminDashboard,
   correctAdminUserEmail,

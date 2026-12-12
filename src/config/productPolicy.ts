@@ -1,5 +1,5 @@
 import { getRuntimePlatform, isNativeRuntime } from '../platform/runtimePlatform';
-import { WEB_SUPPORT_DEVELOPER_URL, webBillingIsOpen, androidBillingIsSupported } from './billingReleasePolicy';
+import { WEB_SUPPORT_DEVELOPER_URL, webBillingIsOpen, androidBillingIsSupported, iosBillingIsSupported } from './billingReleasePolicy';
 
 export type FeatureTier = 'free' | 'premium';
 export type ProductFeature =
@@ -40,7 +40,8 @@ const featurePolicy: Record<ProductFeature, FeatureTier> = {
 const nativeBuild = import.meta.env?.VITE_RUNTIME_TARGET === 'android' || import.meta.env?.VITE_RUNTIME_TARGET === 'ios';
 const nativeRuntime = nativeBuild || isNativeRuntime();
 const subscriptionsOpen = webBillingIsOpen(import.meta.env?.PROD === true, nativeRuntime, import.meta.env?.VITE_PREMIUM_SUBSCRIPTIONS_OPEN)
-  || androidBillingIsSupported(getRuntimePlatform());
+  || androidBillingIsSupported(getRuntimePlatform())
+  || iosBillingIsSupported(getRuntimePlatform());
 const supportDeveloperUrl = nativeBuild ? undefined : nativeRuntime ? undefined : WEB_SUPPORT_DEVELOPER_URL;
 
 export const PRODUCT_POLICY = {

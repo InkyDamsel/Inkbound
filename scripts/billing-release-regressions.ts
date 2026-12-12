@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { playStatus, playExpiryMillis, playPaidAccess, playAccountMatches, playCheckoutAllowed } from '../functions/src/playBillingPolicy';
-import { webBillingIsOpen, WEB_SUPPORT_DEVELOPER_URL, androidBillingIsSupported } from '../src/config/billingReleasePolicy';
+import { webBillingIsOpen, WEB_SUPPORT_DEVELOPER_URL, androidBillingIsSupported, iosBillingIsSupported } from '../src/config/billingReleasePolicy';
 for (const flag of [undefined, 'false', 'true', 'invalid']) {
   assert.equal(webBillingIsOpen(true, false, flag), true, 'production web must retain checkout');
   assert.equal(webBillingIsOpen(true, true, flag), false, 'native production stays closed');
@@ -16,6 +16,8 @@ console.log('PASS: web billing persistence, native isolation, dev opt-in, canoni
 
 assert.equal(androidBillingIsSupported('android'), true);
 for (const platform of ['ios', 'web', 'native', 'unknown']) assert.equal(androidBillingIsSupported(platform), false);
+assert.equal(iosBillingIsSupported('ios'), true);
+for (const platform of ['android', 'web', 'native', 'unknown']) assert.equal(iosBillingIsSupported(platform), false);
 const now = Date.parse('2026-12-11T00:00:00Z');
 const expiry = now + 86400000;
 const approved = { productId: 'inkbound_premium', offerDetails: { basePlanId: 'monthly' }, autoRenewingPlan: {}, expiryTime: new Date(expiry).toISOString() };

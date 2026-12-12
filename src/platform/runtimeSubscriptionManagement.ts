@@ -2,7 +2,7 @@ import { httpsCallable } from 'firebase/functions';
 import { auth, functions } from '../lib/firebase';
 import { isNativeRuntime } from './runtimePlatform';
 
-export type SubscriptionProvider = 'stripe' | 'google_play';
+export type SubscriptionProvider = 'stripe' | 'google_play' | 'app_store';
 
 interface EntitlementProviderResponse {
   subscriptionProvider?: SubscriptionProvider | null;
@@ -13,14 +13,15 @@ export interface RuntimeSubscriptionManagementAdapter {
   open(provider: SubscriptionProvider): Promise<void>;
 }
 
-const PLAY_MANAGEMENT_URL = 'https://play.google.com/store/account/subscriptions?sku=inkbound_premium&package=com.inkydameinteractive.inkbound';
+export const APP_STORE_MANAGEMENT_URL = 'https://apps.apple.com/account/subscriptions';
+export const PLAY_MANAGEMENT_URL = 'https://play.google.com/store/account/subscriptions?sku=inkbound_premium&package=com.inkydameinteractive.inkbound';
 
 async function getSubscriptionProvider(): Promise<SubscriptionProvider> {
   if (!functions || !auth?.currentUser) throw new Error('Sign in before managing your subscription.');
   const getEntitlement = httpsCallable<undefined, EntitlementProviderResponse>(functions, 'getMyEntitlement');
   const response = await getEntitlement();
   const provider = response.data.subscriptionProvider;
-  if (provider !== 'stripe' && provider !== 'google_play') {
+  if (provider !== 'stripe' && provider !== 'google_play' && provider !== 'app_store') {
     throw new Error('Inkbound could not determine where this subscription is billed.');
   }
   return provider;
@@ -40,8 +41,8 @@ const browserSubscriptionManagementAdapter: RuntimeSubscriptionManagementAdapter
   open: async (provider) => {
     if (isNativeRuntime()) throw new Error('Subscription management is not connected to this app store build yet.');
     if (typeof window === 'undefined') throw new Error('Subscription management is unavailable in this browser.');
-    if (provider === 'google_play') {
-      window.location.assign(PLAY_MANAGEMENT_URL);
+    if (provider === 'google_play' || provider === 'app_store') {
+      window.location.assign(provider === 'google_play' ? PLAY_MANAGEMENT_URL : APP_STORE_MANAGEMENT_URL);
       return;
     }
     window.location.assign(await createStripePortalUrl());
