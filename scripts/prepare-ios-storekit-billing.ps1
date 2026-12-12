@@ -126,7 +126,10 @@ try {
 
   [System.IO.File]::WriteAllText($envFile, $body, [System.Text.UTF8Encoding]::new($false))
   $modifiedEnv = $true
-  $only = 'functions:getAppStoreCheckoutStatus,functions:beginAppStoreCheckout,functions:verifyAppStoreSubscription,functions:appStoreSubscriptionNotification,functions:getMyEntitlement'
+  # Stage ONLY new Apple Functions for sandbox. Preserve the existing
+  # live getMyEntitlement reader used by web, Android and Stripe/Play; stage
+  # its Apple periodic-refresh change separately after controlled validation.
+  $only = 'functions:getAppStoreCheckoutStatus,functions:beginAppStoreCheckout,functions:verifyAppStoreSubscription,functions:appStoreSubscriptionNotification'
   Write-Host 'Deploying the isolated Apple backend with public Apple checkout CLOSED...'
   Invoke-Checked 'firebase.cmd' @('deploy','--only',$only,'--project','inkbound-app','--non-interactive')
   foreach ($fn in @('getAppStoreCheckoutStatus','beginAppStoreCheckout')) {
@@ -145,7 +148,7 @@ try {
   }
   Write-Host 'VERIFIED: public App Store checkout CLOSED, only the verified Firebase tester may start a purchase.'
   Write-Host ('Use this URL for Apple App Store Server Notifications V2 (production and sandbox): ' + $url)
-  Write-Host 'No Android, Stripe, website, iOS binary or reader record was changed by this deployment.'
+  Write-Host 'No Android, Stripe, website, getMyEntitlement, iOS binary or reader record was changed by this deployment.'
 }
 catch {
   if ($modifiedEnv -and $null -ne $originalEnv) {
