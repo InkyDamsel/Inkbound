@@ -32,6 +32,7 @@ import { isNativeDebugBuild } from './runtimeBarcodeScanner';
 import {
   configureRuntimeSubscriptionManagement,
   getStripeSubscriptionPortalUrl,
+  APP_STORE_MANAGEMENT_URL,
 } from './runtimeSubscriptionManagement';
 
 interface InkboundPlayBillingPlugin {
@@ -274,6 +275,10 @@ export async function initializeAndroidRuntime() {
     open: async (provider) => {
       if (provider === 'google_play') {
         await PlayBilling.manage();
+        return;
+      }
+      if (provider === 'app_store') {
+        await PlayBilling.openExternal({ url: APP_STORE_MANAGEMENT_URL });
         return;
       }
       const url = await getStripeSubscriptionPortalUrl();
