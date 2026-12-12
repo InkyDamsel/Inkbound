@@ -121,9 +121,11 @@ export function projectVerifiedAppStorePurchase(
   }
   const plan = (Object.entries(APP_STORE_PRODUCTS) as [AppStorePlan, string][])
     .find(([, productId]) => productId === item.productId)?.[0];
-  if (!plan || item.isUpgraded === true || item.revocationDate != null) {
-    throw new Error('App Store subscription product was replaced or revoked.');
+  if (!plan) {
+    throw new Error('App Store subscription product is not an Inkbound+ plan.');
   }
+  // A signed revoked/refunded or superseded transaction can withdraw access
+  // from its *existing* owner; it must never grant or transfer new Premium.
   if ((item.quantity != null && item.quantity !== 1) ||
       (item.inAppOwnershipType != null && item.inAppOwnershipType !== 'PURCHASED')) {
     throw new Error('Inkbound+ does not support multiple subscription seats or shared ownership.');
@@ -145,7 +147,9 @@ export function projectVerifiedAppStorePurchase(
   const graceUntil = serverStatus === 4 && Number.isSafeInteger(verifiedGraceUntilMillis) &&
     (verifiedGraceUntilMillis as number) > expiry ? verifiedGraceUntilMillis as number : 0;
   const paidThrough = graceUntil || expiry;
-  const access = appStoreStatus(serverStatus, paidThrough, now, autoRenewStatus);
+  const access = (item.revocationDate != null || item.isUpgraded === true)
+    ? { status: 'none' as const, paid: false }
+    : appStoreStatus(serverStatus, paidThrough, now, autoRenewStatus);
   return {
     plan,
     originalTransactionId: item.originalTransactionId,
