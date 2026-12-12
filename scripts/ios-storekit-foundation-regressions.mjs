@@ -30,6 +30,15 @@ assert.match(source, /case \.userCancelled/);
 assert.match(source, /AppStore\.sync\(\)/);
 assert.match(source, /Transaction\.currentEntitlements/);
 assert.match(source, /Transaction\.unfinished/);
+assert.match(source, /override public func load\(\)/);
+assert.match(source, /for await verification in Transaction\.updates/);
+assert.match(source, /transactionUpdatesTask\?\.cancel\(\)/);
+assert.match(source, /notifyListeners\("transactionUpdated", data: \[:\], retainUntilConsumed: true\)/);
+const observer = source.split('override public func load()')[1]?.split('deinit')[0];
+assert.ok(observer, 'StoreKit must observe at native plugin load');
+assert.doesNotMatch(observer, /transaction\.finish\(|AppStore\.sync\(/);
+assert.match(source, /observedTransactions\[transaction\.id\] = verification/);
+assert.match(source, /candidates\[id\] = verification/);
 assert.match(source, /AppStore\.showManageSubscriptions/);
 
 // Client must NOT acknowledge purchases before Firebase server verification.
@@ -53,6 +62,10 @@ assert.match(checkout, /await deps\.begin\(\)/);
 assert.match(checkout, /await deps\.verify\(\{/);
 assert.match(checkout, /await deps\.finish\(\{/);
 assert.match(iosAdapter, /StoreKit\.recover\(\)/);
+assert.match(iosAdapter, /StoreKit\.addListener\('transactionUpdated'/);
+assert.match(iosAdapter, /recovery\.request\(true\)/);
+assert.equal((iosAdapter.match(/finally \{ void recovery\.resume\(\); \}/g) ?? []).length, 2);
+assert.match(iosAdapter, /window\.addEventListener\('online'/);
 assert.doesNotMatch(iosAdapter, /createStripeCheckoutSession/);
 assert.match(productPolicy, /androidBillingIsSupported\(getRuntimePlatform\(\)\)/);
 assert.match(productPolicy, /iosBillingIsSupported\(getRuntimePlatform\(\)\)/);

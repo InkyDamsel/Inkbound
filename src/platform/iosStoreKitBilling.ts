@@ -11,7 +11,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { httpsCallable } from 'firebase/functions';
 import { auth, functions } from '../lib/firebase';
 import {
-  createAppStoreCheckout, type StoreKitPlugin,
+  createAppStoreCheckout, createAppStoreRecoveryQueue, type StoreKitPlugin,
 } from './appStoreCheckout';
 import {
   configureRuntimePremiumPurchase,
@@ -27,7 +27,7 @@ import {
 const StoreKit = registerPlugin<StoreKitPlugin>('InkboundStoreKit');
 let checkout: ReturnType<typeof createAppStoreCheckout> | undefined;
 let recoveryRegistered = false;
-let recoveryRunning = false;
+let recoveryQueue: ReturnType<typeof createAppStoreRecoveryQueue> | undefined;
 
 function requireBilling() {
   if (!functions || !auth?.currentUser) {
@@ -55,6 +55,14 @@ export function initializeIOSStoreKitBilling() {
     logRecoveryFailure: message => console.warn(message),
   });
 
+  const recovery = recoveryQueue ??= createAppStoreRecoveryQueue({
+    ready: () => Boolean(functions && auth?.currentUser),
+    isBusy: nativeCheckout.isBusy,
+    recover: nativeCheckout.recover,
+    refresh: signalPremiumEntitlementRefresh,
+    logFailure: () => console.info('Apple purchase recovery will retry on sign-in, foreground, online or Restore Purchases.'),
+  });
+
   configureRuntimePremiumPurchase({
     isAvailable: () => Boolean(auth?.currentUser && functions),
     canRestore: () => Boolean(auth?.currentUser && functions),
@@ -73,8 +81,14 @@ export function initializeIOSStoreKitBilling() {
         ...(typeof prices.annual === 'string' && prices.annual.trim() ? { annual: prices.annual } : {}),
       };
     },
-    purchase: nativeCheckout.purchase,
-    restore: nativeCheckout.restore,
+    purchase: async plan => {
+      try { await nativeCheckout.purchase(plan); }
+      finally { void recovery.resume(); }
+    },
+    restore: async () => {
+      try { return await nativeCheckout.restore(); }
+      finally { void recovery.resume(); }
+    },
   });
 
   configureRuntimeSubscriptionManagement({
@@ -99,24 +113,22 @@ export function initializeIOSStoreKitBilling() {
 
   if (!recoveryRegistered && auth) {
     recoveryRegistered = true;
-    const attemptRecovery = async () => {
-      if (recoveryRunning || nativeCheckout.isBusy() || !functions || !auth?.currentUser) return;
-      recoveryRunning = true;
-      try {
-        // Unfinished transactions only; no Apple sign-in prompt, no charge.
-        await nativeCheckout.recover();
-      } catch {
-        console.info('Apple unfinished purchase verification will retry on foreground or Restore Purchases.');
-      } finally {
-        recoveryRunning = false;
-      }
-    };
-    onAuthStateChanged(auth, user => { if (user) void attemptRecovery(); });
-    void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
-      if (isActive) void attemptRecovery();
+    // Native observation begins before JS/auth. The retained event and initial
+    // auth recovery together cover purchases completed before sign-in.
+    void StoreKit.addListener('transactionUpdated', () => {
+      void recovery.request(true);
     }).catch(() => {
-      console.info('Automatic Apple purchase recovery is unavailable; manual Restore Purchases remains available.');
+      console.info('Apple live update listener unavailable; foreground and manual recovery remain available.');
     });
+    onAuthStateChanged(auth, user => { if (user) void recovery.request(); });
+    void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive) void recovery.request();
+    }).catch(() => {
+      console.info('Automatic Apple foreground recovery is unavailable; manual Restore Purchases remains available.');
+    });
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', () => { void recovery.request(); });
+    }
   }
 
   // Explicitly retain Apple's subscription management URL for cross-device

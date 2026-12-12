@@ -6,6 +6,7 @@
  * In-flight purchase recovery never calls AppStore.sync or launches a charge.
  */
 import type { PremiumBillingPlan } from './runtimePremiumPurchase';
+import type { PluginListenerHandle } from '@capacitor/core';
 
 export const APPLE_PRODUCT_IDS: Record<PremiumBillingPlan, string> = {
   monthly: 'com.inkydameinteractive.inkbound.premium.monthly',
@@ -23,6 +24,7 @@ export type ApplePurchaseResult =
   | { status: 'pending' | 'canceled' };
 
 export interface StoreKitPlugin {
+  addListener(eventName: 'transactionUpdated', listener: () => void): Promise<PluginListenerHandle>;
   prices(): Promise<{ prices: Partial<Record<PremiumBillingPlan, string>> }>;
   purchase(input: { plan: PremiumBillingPlan; appAccountToken: string }): Promise<ApplePurchaseResult>;
   restore(): Promise<{ transactions: ApplePurchaseTransaction[] }>;
@@ -143,5 +145,56 @@ export function createAppStoreCheckout(deps: CheckoutDeps) {
     purchase,
     restore: () => collect(true),
     recover: () => collect(false),
+  };
+}
+
+
+/**
+ * Coalesce StoreKit updates without losing an event while a purchase, restore,
+ * sign-in or earlier recovery is in flight. Receipts remain in StoreKit (or
+ * the native observer) until server verification; failures retry on the next
+ * sign-in, foreground, online or StoreKit update, never in a tight loop.
+ */
+export function createAppStoreRecoveryQueue(deps: {
+  ready(): boolean;
+  isBusy(): boolean;
+  recover(): Promise<number>;
+  refresh(): void;
+  logFailure(): void;
+}) {
+  let pending = false;
+  let refreshPending = false;
+  let draining = false;
+
+  const resume = async (): Promise<void> => {
+    if (draining || !deps.ready() || deps.isBusy()) return;
+    draining = true;
+    try {
+      while (pending && deps.ready() && !deps.isBusy()) {
+        pending = false;
+        const refresh = refreshPending;
+        refreshPending = false;
+        try {
+          await deps.recover();
+        } catch {
+          deps.logFailure();
+        } finally {
+          // Non-active changes (e.g. revocations) are reconciled by the
+          // authoritative Apple server notification path, not local receipts.
+          if (refresh && deps.ready()) deps.refresh();
+        }
+      }
+    } finally {
+      draining = false;
+    }
+  };
+
+  return {
+    request: (refresh = false): Promise<void> => {
+      pending = true;
+      refreshPending ||= refresh;
+      return resume();
+    },
+    resume,
   };
 }

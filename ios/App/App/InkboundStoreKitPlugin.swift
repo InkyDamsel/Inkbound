@@ -37,6 +37,47 @@ public final class InkboundStoreKitPlugin: CAPPlugin, CAPBridgedPlugin {
         "annual": "com.inkydameinteractive.inkbound.premium.annual"
     ]
 
+    // Start observing as soon as Capacitor registers the native plugin.
+    // StoreKit owns unfinished purchases across launches. Keep any additional
+    // verified active updates until the existing server-first recovery finishes.
+    private var transactionUpdatesTask: Task<Void, Never>?
+    @MainActor private var observedTransactions: [UInt64: VerificationResult<Transaction>] = [:]
+
+    override public func load() {
+        super.load()
+        guard transactionUpdatesTask == nil else { return }
+        transactionUpdatesTask = Task { @MainActor [weak self] in
+            for await verification in Transaction.updates {
+                guard !Task.isCancelled else { return }
+                guard let self,
+                      case .verified(let transaction) = verification,
+                      self.productsByPlan.values.contains(transaction.productID) else {
+                    continue
+                }
+                if self.isRecoverable(transaction) {
+                    self.observedTransactions[transaction.id] = verification
+                } else {
+                    self.observedTransactions.removeValue(forKey: transaction.id)
+                }
+                // Only signal that StoreKit changed. No receipt/account token
+                // in the event, and never grant access or finish here.
+                self.notifyListeners("transactionUpdated", data: [:], retainUntilConsumed: true)
+            }
+        }
+        NSLog("Inkbound StoreKit transaction update observer started.")
+    }
+
+    deinit {
+        transactionUpdatesTask?.cancel()
+    }
+
+    private func isRecoverable(_ transaction: Transaction) -> Bool {
+        productsByPlan.values.contains(transaction.productID) &&
+        transaction.revocationDate == nil &&
+        !transaction.isUpgraded &&
+        (transaction.expirationDate.map { $0 > Date() } ?? false)
+    }
+
     @objc public func prices(_ call: CAPPluginCall) {
         Task { @MainActor in
             do {
@@ -132,25 +173,33 @@ public final class InkboundStoreKitPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
-    // Non-interactive recovery of unfinished transactions after app restart.
-    // Unlike Restore Purchases this NEVER invokes AppStore.sync(), so it cannot
-    // display an Apple Account sign-in prompt in the background.
+    // Non-interactive recovery of unfinished transactions and observed active
+    // updates. Never invokes AppStore.sync() or opens a purchase sheet.
     @objc public func recover(_ call: CAPPluginCall) {
         Task { @MainActor in
-            var transactions: [[String: String]] = []
+            var candidates: [UInt64: VerificationResult<Transaction>] = [:]
             for await verification in Transaction.unfinished {
                 guard case .verified(let transaction) = verification,
-                      productsByPlan.values.contains(transaction.productID),
-                      transaction.revocationDate == nil,
-                      let expiry = transaction.expirationDate,
-                      expiry > Date() else {
-                    continue
-                }
-                transactions.append([
+                      isRecoverable(transaction) else { continue }
+                candidates[transaction.id] = verification
+            }
+            observedTransactions = observedTransactions.filter { entry in
+                guard case .verified(let transaction) = entry.value else { return false }
+                return isRecoverable(transaction)
+            }
+            // Merge by transaction ID so an update also present in unfinished
+            // is verified only once in this recovery pass.
+            for (id, verification) in observedTransactions {
+                candidates[id] = verification
+            }
+            let transactions: [[String: String]] = candidates.values.compactMap { verification in
+                guard case .verified(let transaction) = verification,
+                      isRecoverable(transaction) else { return nil }
+                return [
                     "productId": transaction.productID,
                     "transactionId": String(transaction.id),
                     "signedTransactionInfo": verification.jwsRepresentation
-                ])
+                ]
             }
             call.resolve(["transactions": transactions])
         }
@@ -162,7 +211,7 @@ public final class InkboundStoreKitPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("A verified transaction ID is required.")
             return
         }
-        Task {
+        Task { @MainActor in
             for await verification in Transaction.unfinished {
                 guard case .verified(let transaction) = verification,
                       transaction.id == id,
@@ -170,11 +219,13 @@ public final class InkboundStoreKitPlugin: CAPPlugin, CAPBridgedPlugin {
                     continue
                 }
                 await transaction.finish()
+                observedTransactions.removeValue(forKey: id)
                 call.resolve()
                 return
             }
             // A transaction can already be finished (e.g., after a retry).
             // Do not synthesize receipt verification or entitlement here.
+            observedTransactions.removeValue(forKey: id)
             call.resolve()
         }
     }

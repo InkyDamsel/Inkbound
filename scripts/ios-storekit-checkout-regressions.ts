@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {
-  APPLE_PRODUCT_IDS, createAppStoreCheckout,
+  APPLE_PRODUCT_IDS, createAppStoreCheckout, createAppStoreRecoveryQueue,
   type ApplePurchaseResult,
   type ApplePurchaseTransaction,
 } from '../src/platform/appStoreCheckout';
@@ -128,3 +128,79 @@ await assert.rejects(() => switched.purchase('monthly'), /account changed/);
 assert.equal(switched.isBusy(), false);
 
 console.log('PASS: Apple StoreKit client gate, dual-charge protection, verified purchase, pending, cancellation, restore and offline recovery.');
+
+
+// A delayed StoreKit approval is recovered with the existing server-first
+// sequence even if the user stays on the same screen after a pending purchase.
+reset();
+purchaseResult = { status: 'pending' };
+await assert.rejects(() => checkout.purchase('monthly'), /processing your purchase/i);
+const recovery = createAppStoreRecoveryQueue({
+  ready: () => Boolean(uid),
+  isBusy: checkout.isBusy,
+  recover: checkout.recover,
+  refresh: () => trace.push('update-refresh'),
+  logFailure: () => trace.push('recovery-failed'),
+});
+trace.length = 0;
+await recovery.request(true);
+assert.deepEqual(trace, ['unfinished-only', 'server-verify', 'entitlement-refresh', 'native-finish', 'update-refresh']);
+
+// Updates received before auth or during a purchase/restore cannot disappear.
+// Repeated signals coalesce, and a signal during recovery gets a second pass.
+let ready = false;
+let busy = true;
+let passes = 0;
+let refreshes = 0;
+let failures = 0;
+let failNext = false;
+let emitDuringRecovery = false;
+const queued = createAppStoreRecoveryQueue({
+  ready: () => ready,
+  isBusy: () => busy,
+  recover: async () => {
+    passes++;
+    if (emitDuringRecovery) {
+      emitDuringRecovery = false;
+      await queued.request(true);
+    }
+    if (failNext) {
+      failNext = false;
+      throw new Error('Offline');
+    }
+    return 0;
+  },
+  refresh: () => { refreshes++; },
+  logFailure: () => { failures++; },
+});
+await queued.request(true);
+await queued.request(true);
+assert.equal(passes, 0);
+ready = true;
+await queued.resume();
+assert.equal(passes, 0);
+busy = false;
+await queued.resume();
+assert.equal(passes, 1);
+assert.equal(refreshes, 1);
+emitDuringRecovery = true;
+await queued.request(true);
+assert.equal(passes, 3);
+assert.equal(refreshes, 3);
+failNext = true;
+await queued.request();
+assert.equal(passes, 4);
+assert.equal(failures, 1);
+await queued.resume(); // no tight retry loop
+assert.equal(passes, 4);
+await queued.request(); // next foreground/online/auth event
+assert.equal(passes, 5);
+
+// Failed server verification of an observed receipt must never finish it.
+reset(); verified = false;
+await recovery.request(true);
+assert.deepEqual(trace, ['unfinished-only', 'server-verify', 'recovery-failed', 'update-refresh']);
+reset(); await recovery.request(true);
+assert.deepEqual(trace, ['unfinished-only', 'server-verify', 'entitlement-refresh', 'native-finish', 'update-refresh']);
+
+console.log('PASS: StoreKit live update recovery, pre-auth and busy deferral, coalescing, retry and server-first finish.');
