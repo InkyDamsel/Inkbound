@@ -8,6 +8,13 @@ export function androidBillingIsSupported(platform: string): boolean {
   return platform === 'android';
 }
 
+// A native StoreKit-capable build may display Apple plans, but the Firebase
+// getAppStoreCheckoutStatus/beginAppStoreCheckout gates remain authoritative.
+// A client build flag is never permission to charge an account.
+export function iosBillingIsSupported(platform: string): boolean {
+  return platform === 'ios';
+}
+
 export function webBillingIsOpen(production: boolean, native: boolean, devOptIn: string | undefined): boolean {
   return !native && (production || devOptIn === 'true');
 }
