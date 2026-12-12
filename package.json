@@ -48,6 +48,7 @@
     "test:billing-release": "tsx scripts/billing-release-regressions.ts",
     "test:ios:storekit-foundation": "node scripts/ios-storekit-foundation-regressions.mjs",
     "test:ios:apple-billing-policy": "tsx scripts/apple-billing-policy-regressions.ts",
+    "test:ios:storekit-checkout": "tsx scripts/ios-storekit-checkout-regressions.ts",
     "test:critical:reading": "tsx scripts/critical-reading-regressions.ts && tsx scripts/daily-page-goal-regressions.ts && tsx scripts/reading-widget-regressions.ts && tsx scripts/smart-collection-regressions.ts && npm run test:book-details:layout",
     "test:critical:reporting": "tsx scripts/reporting-math-regressions.ts",
     "verify:source-boundary": "node scripts/verify-source-of-truth.mjs",
