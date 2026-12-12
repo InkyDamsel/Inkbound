@@ -29,6 +29,7 @@ export interface StoreKitPlugin {
   recover(): Promise<{ transactions: ApplePurchaseTransaction[] }>;
   finish(input: { transactionId: string }): Promise<void>;
   manage(): Promise<void>;
+  openExternal(input: { url: string }): Promise<void>;
 }
 
 interface CheckoutDeps {
