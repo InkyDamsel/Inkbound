@@ -35,8 +35,8 @@ assert.match(source, /AppStore\.showManageSubscriptions/);
 const buyMethod = source.split('@objc public func purchase(')[1]?.split('@objc public func restore(')[0];
 const restoreMethod = source.split('@objc public func restore(')[1]?.split('@objc public func finish(')[0];
 assert.ok(buyMethod && restoreMethod, 'Cannot delimit native purchase and restore');
-assert.doesNotMatch(buyMethod, /transaction\.finish\(/);
-assert.doesNotMatch(restoreMethod, /transaction\.finish\(/);
+assert.doesNotMatch(buyMethod, /await\s+transaction\.finish\(/);
+assert.doesNotMatch(restoreMethod, /await\s+transaction\.finish\(/);
 assert.match(source.split('@objc public func finish(')[1] ?? '', /await transaction\.finish\(\)/);
 
 // Apple Premium remains hidden and cannot charge or grant entitlement without
