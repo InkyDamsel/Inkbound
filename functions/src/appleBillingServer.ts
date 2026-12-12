@@ -1,6 +1,6 @@
 /**
- * STAGED App Store billing Cloud Functions — intentionally NOT re-exported
- * from index.ts until a Mac StoreKit sandbox end-to-end test is verified.
+ * Apple billing handlers are exported behind independent server-side gates.
+ * Keep public checkout CLOSED until a verified Apple sandbox release and approval.
  *
  * Public checkout gate defaults false. Sandbox only for Firebase verified
  * tester. Production transaction verification remains available to existing
@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto';
 import { getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore } from 'firebase-admin/firestore';
+import { Timestamp, getFirestore } from 'firebase-admin/firestore';
 import { defineBoolean, defineSecret, defineString } from 'firebase-functions/params';
 import { HttpsError, onCall, onRequest } from 'firebase-functions/v2/https';
 import { appStoreCheckoutAllowed, type AppStoreEnvironment } from './appleBillingPolicy.js';
@@ -21,12 +21,50 @@ const db = getFirestore(app);
 const authAdmin = getAuth(app);
 const appStoreCheckoutEnabled = defineBoolean('INKBOUND_APP_STORE_CHECKOUT_ENABLED', { default: false });
 const appStoreCheckoutTestEmail = defineString('INKBOUND_APP_STORE_CHECKOUT_TEST_EMAIL', { default: '' });
-const appleConfigSecret = defineSecret('INKBOUND_APP_STORE_CONFIG');
+export const appleConfigSecret = defineSecret('INKBOUND_APP_STORE_CONFIG');
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 
 const validUid = (uid: string) => uid.length > 0 && uid.length <= 128 && !uid.includes('/');
 const userIsTester = (email: unknown, verified: boolean) =>
   appStoreCheckoutAllowed(false, appStoreCheckoutTestEmail.value(), email, verified);
+
+const APPLE_REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * Canonical same-account refresh for Apple subscribers on every platform.
+ * Replays an existing server-verified JWS, fetching the *current* subscription
+ * status from Apple again. No additional purchase or grant occurs from a
+ * locally cached receipt. The owner record remains server-only.
+ *
+ * This function is called only from getMyEntitlement with the secret bound.
+ */
+export async function refreshAppStoreEntitlementForUser(uid: string, force = false): Promise<void> {
+  if (!validUid(uid)) throw new Error('Invalid Inkbound identity.');
+  const entitlement = await db.doc('entitlements/' + uid).get();
+  if (entitlement.get('subscriptionProvider') !== 'app_store') return;
+  const verifiedAt = entitlement.get('billingVerifiedAt');
+  const last = verifiedAt instanceof Timestamp ? verifiedAt.toMillis() : 0;
+  if (!force && last && Date.now() - last < APPLE_REFRESH_INTERVAL_MS) return;
+
+  const originalId = entitlement.get('appleOriginalTransactionId');
+  const environment = entitlement.get('appleEnvironment');
+  if (typeof originalId !== 'string' || !/^[1-9]\d{4,29}$/.test(originalId) ||
+      (environment !== 'Sandbox' && environment !== 'Production')) {
+    throw new Error('Apple subscription ownership cannot be refreshed.');
+  }
+  const owner = await db.doc('billingSubscriptions/apple_original_' + hash(environment + ':' + originalId)).get();
+  if (!owner.exists || owner.get('uid') !== uid || owner.get('provider') !== 'app_store' ||
+      owner.get('originalTransactionId') !== originalId) {
+    throw new Error('Apple original transaction ownership is not verified.');
+  }
+  const signed = owner.get('signedServerTransactionInfo');
+  if (typeof signed !== 'string') throw new Error('Apple server-signed transaction cannot be refreshed.');
+  const proof = await authenticateAppleStorePurchase(signed, appleConfigSecret.value(), environment === 'Sandbox');
+  if (proof.environment !== environment || proof.verifiedTransaction.originalTransactionId !== originalId) {
+    throw new Error('Apple entitlement refresh mismatched the original subscription.');
+  }
+  await persistVerifiedAppleSubscription(uid, proof);
+}
 
 export const getAppStoreCheckoutStatus = onCall(
   { invoker: 'public', enforceAppCheck: process.env.FUNCTIONS_EMULATOR !== 'true' },
