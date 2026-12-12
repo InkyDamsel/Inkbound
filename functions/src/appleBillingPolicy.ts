@@ -169,10 +169,16 @@ export function appStoreMayApplyEntitlement(
   entitlement: Record<string, unknown>,
   now: number,
   originalTransactionId: string,
+  verifiedSameOwnerCrossgrade = false,
 ): boolean {
   if (!transactionId(originalTransactionId)) return false;
-  if (entitlement.subscriptionProvider === 'app_store' &&
-      entitlement.appleOriginalTransactionId === originalTransactionId) return true;
+  if (entitlement.subscriptionProvider === 'app_store') {
+    if (entitlement.appleOriginalTransactionId === originalTransactionId) return true;
+    // A new Apple originalTransactionId is allowed ONLY when the caller has
+    // verified the same app-account UUID, same subscription group, same UID,
+    // and the new original transaction is currently PAID via Apple's API.
+    if (verifiedSameOwnerCrossgrade) return true;
+  }
   return !subscriptionBlocksCheckout(entitlement, now);
 }
 
