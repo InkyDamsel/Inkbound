@@ -1,0 +1,185 @@
+/**
+ * App Store billing ownership ledger — STAGED, NOT EXPORTED AS A LIVE CALLABLE.
+ *
+ * The only permitted caller is a future server function that verifies Apple's
+ * JWS certificate chain AND retrieves the authoritative current subscription
+ * status through Apple's authenticated App Store Server API.
+ *
+ * Do not call either mutating function with client-supplied JSON, decoded but
+ * UNVERIFIED JWS, or status taken from an unverified notification.
+ */
+import { createHash, randomUUID } from 'node:crypto';
+import { getApps, initializeApp } from 'firebase-admin/app';
+import { FieldValue, Timestamp, getFirestore } from 'firebase-admin/firestore';
+import {
+  appStoreEffectiveSource,
+  appStoreMayApplyEntitlement,
+  projectVerifiedAppStorePurchase,
+  type AppStoreEnvironment,
+  type VerifiedAppStoreTransaction,
+} from './appleBillingPolicy.js';
+import { subscriptionBlocksCheckout } from './stripeBillingPolicy.js';
+
+const app = getApps()[0] ?? initializeApp();
+const db = getFirestore(app);
+
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+const validUid = (value: string) => value.length > 0 && value.length <= 128 && !value.includes('/');
+
+const appleAccountRef = (uid: string) => db.doc('billingSubscriptions/apple_account_' + hash(uid));
+const appleOriginalRef = (env: AppStoreEnvironment, originalId: string) =>
+  db.doc('billingSubscriptions/apple_original_' + hash(env + ':' + originalId));
+
+/**
+ * The authenticated reader's stable, random UUID. Unlike Firebase UIDs, this
+ * does not expose an account identifier to Apple.
+ * Called only AFTER checking the independent iOS checkout server gate.
+ */
+export async function reserveAppleAccountToken(uid: string): Promise<string> {
+  if (!validUid(uid)) throw new Error('Invalid Inkbound identity.');
+
+  return db.runTransaction(async tx => {
+    const entitlementRef = db.doc('entitlements/' + uid);
+    const [entitlementDoc, accountDoc, playAttempt, stripeAttempt] = await Promise.all([
+      tx.get(entitlementRef),
+      tx.get(appleAccountRef(uid)),
+      tx.get(db.doc('billingSubscriptions/play_checkout_' + hash(uid))),
+      tx.get(db.doc('billingSubscriptions/stripe_checkout_' + hash(uid))),
+    ]);
+    if (!entitlementDoc.exists) throw new Error('Initialize your Inkbound account before subscribing.');
+    const account = accountDoc.data() ?? {};
+    if (accountDoc.exists) {
+      if (account.uid !== uid || account.provider !== 'app_store_account' ||
+          typeof account.appAccountToken !== 'string' || !/^[0-9a-f-]{36}$/i.test(account.appAccountToken)) {
+        throw new Error('Apple account token ownership could not be verified.');
+      }
+      return account.appAccountToken as string;
+    }
+    if (subscriptionBlocksCheckout(entitlementDoc.data() ?? {}, Date.now()) ||
+        playAttempt.exists || stripeAttempt.exists) {
+      throw new Error('A previous subscription or checkout must be resolved before Apple billing.');
+    }
+    const appAccountToken = randomUUID();
+    tx.create(appleAccountRef(uid), {
+      uid, provider: 'app_store_account', appAccountToken,
+      createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+    });
+    return appAccountToken;
+  });
+}
+
+/**
+ * Source MUST already be verified against Apple roots and fresh server state.
+ * checkedAtMillis is captured immediately before requesting current Apple
+ * status, not supplied by the reader or by a notification event.
+ *
+ * This ledger is never called directly from a user callable; the future
+ * trusted Apple adapter will supply the proof.
+ */
+export interface AuthenticatedAppleServerProof {
+  readonly verifiedTransaction: VerifiedAppStoreTransaction;
+  readonly storeStatus: number;
+  readonly environment: AppStoreEnvironment;
+  readonly autoRenewStatus?: number;
+  readonly checkedAtMillis: number;
+  readonly sandboxAllowedForNewPurchase: boolean;
+}
+
+export async function persistVerifiedAppleSubscription(
+  uid: string,
+  proof: AuthenticatedAppleServerProof,
+): Promise<{ paid: boolean; status: string; expiryMillis: number; updated: boolean }> {
+  if (!validUid(uid) || !Number.isSafeInteger(proof.checkedAtMillis) ||
+      proof.checkedAtMillis < Date.parse('2026-01-01T00:00:00Z') ||
+      proof.checkedAtMillis > Date.now() + 120_000) {
+    throw new Error('Invalid Apple verification context.');
+  }
+
+  const accountSnapshot = await appleAccountRef(uid).get();
+  const account = accountSnapshot.data() ?? {};
+  if (!accountSnapshot.exists || account.uid !== uid || account.provider !== 'app_store_account') {
+    throw new Error('Apple account reservation not found for the signed-in reader.');
+  }
+
+  const projection = projectVerifiedAppStorePurchase(
+    proof.verifiedTransaction,
+    typeof account.appAccountToken === 'string' ? account.appAccountToken : '',
+    proof.environment,
+    proof.storeStatus,
+    proof.checkedAtMillis,
+    proof.autoRenewStatus,
+  );
+  const ownerRef = appleOriginalRef(proof.environment, projection.originalTransactionId);
+  const entitlementRef = db.doc('entitlements/' + uid);
+
+  return db.runTransaction(async tx => {
+    const [entitlementDoc, tokenDoc, originalDoc] = await Promise.all([
+      tx.get(entitlementRef), tx.get(appleAccountRef(uid)), tx.get(ownerRef),
+    ]);
+    if (!entitlementDoc.exists) throw new Error('Account has no canonical Inkbound entitlement.');
+    if (!tokenDoc.exists || tokenDoc.get('uid') !== uid ||
+        tokenDoc.get('appAccountToken') !== account.appAccountToken) {
+      throw new Error('Apple account token reservation changed during verification.');
+    }
+
+    const entitlement = entitlementDoc.data() ?? {};
+    if (originalDoc.exists && (originalDoc.get('uid') !== uid ||
+        originalDoc.get('provider') !== 'app_store' ||
+        originalDoc.get('environment') !== proof.environment)) {
+      throw new Error('The Apple subscription belongs to another Inkbound account.');
+    }
+    if (proof.environment === 'Sandbox' && !originalDoc.exists &&
+        !proof.sandboxAllowedForNewPurchase) {
+      throw new Error('Sandbox purchases are restricted to verified test accounts.');
+    }
+
+    // An expired original purchase cannot create an ownership record by itself.
+    if (!projection.paid && !originalDoc.exists) {
+      return { paid: false, status: projection.status, expiryMillis: projection.expiryMillis, updated: false };
+    }
+    if (!appStoreMayApplyEntitlement(entitlement, proof.checkedAtMillis, projection.originalTransactionId)) {
+      throw new Error('Another active subscription must be resolved before using Apple billing.');
+    }
+    const lastObserved = originalDoc.get('lastObservedAtMillis');
+    if (typeof lastObserved === 'number' && lastObserved >= proof.checkedAtMillis) {
+      return {
+        paid: entitlement.subscriptionStatus === 'active' || entitlement.subscriptionStatus === 'canceled',
+        status: String(entitlement.subscriptionStatus ?? 'none'),
+        expiryMillis: entitlement.paidPremiumUntil instanceof Timestamp
+          ? entitlement.paidPremiumUntil.toMillis() : 0,
+        updated: false,
+      };
+    }
+
+    tx.set(ownerRef, {
+      uid, provider: 'app_store', environment: proof.environment,
+      originalTransactionId: projection.originalTransactionId,
+      transactionId: projection.transactionId,
+      productId: proof.verifiedTransaction.productId,
+      appAccountToken: projection.appAccountToken,
+      subscriptionStatus: projection.status,
+      lastObservedAtMillis: proof.checkedAtMillis,
+      expiresAt: Timestamp.fromMillis(projection.expiryMillis),
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    tx.set(entitlementRef, {
+      ...appStoreEffectiveSource(entitlement, projection.paid, proof.checkedAtMillis),
+      subscriptionProvider: 'app_store',
+      subscriptionStatus: projection.status,
+      appleOriginalTransactionId: projection.originalTransactionId,
+      appleLastTransactionId: projection.transactionId,
+      appleEnvironment: proof.environment,
+      paidPremiumUntil: Timestamp.fromMillis(projection.expiryMillis),
+      billingVerifiedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+      updatedBy: 'app_store',
+    }, { merge: true });
+
+    return {
+      paid: projection.paid,
+      status: projection.status,
+      expiryMillis: projection.expiryMillis,
+      updated: true,
+    };
+  });
+}
