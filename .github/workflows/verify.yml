@@ -59,6 +59,12 @@ jobs:
       - name: Apple subscription verification rules (no credentials)
         run: npm run test:ios:apple-billing-policy
 
+      - name: Apple StoreKit checkout and no-double-charge regression tests
+        run: npm run test:ios:storekit-checkout
+
+      - name: Premium billing release boundary tests
+        run: npm run test:billing-release
+
       - name: Critical reading regressions
         run: npm run test:critical
 
