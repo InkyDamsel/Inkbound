@@ -47,6 +47,8 @@ assert.equal(projectVerifiedAppStorePurchase(good, token, 'Sandbox', 1, now, 0).
 assert.equal(project({ expiresDate: now - 1 }, 2).paid, false);
 assert.equal(project({}, 3).paid, false);
 assert.equal(project({}, 5).paid, false);
+assert.deepEqual({ paid: project({ revocationDate: now - 1 }, 5).paid, status: project({ revocationDate: now - 1 }, 5).status }, { paid: false, status: 'none' });
+assert.deepEqual({ paid: project({ isUpgraded: true }, 1).paid, status: project({ isUpgraded: true }, 1).status }, { paid: false, status: 'none' });
 assert.equal(appStoreStatus(1, now - 1, now).paid, false);
 for (const status of [0, -1, 6, null, 1.5]) {
   assert.throws(() => appStoreStatus(status, now + 1000, now));
@@ -64,8 +66,6 @@ for (const bad of [
   { originalTransactionId: undefined },
   { quantity: 2 },
   { inAppOwnershipType: 'FAMILY_SHARED' },
-  { isUpgraded: true },
-  { revocationDate: now - 1 },
   { purchaseDate: now + period },
   { expiresDate: undefined },
   { expiresDate: (now - 1000) - 1 },
