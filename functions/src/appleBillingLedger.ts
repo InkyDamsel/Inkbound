@@ -138,7 +138,8 @@ export async function persistVerifiedAppleSubscription(
     const entitlement = entitlementDoc.data() ?? {};
     if (originalDoc.exists && (originalDoc.get('uid') !== uid ||
         originalDoc.get('provider') !== 'app_store' ||
-        originalDoc.get('environment') !== proof.environment)) {
+        originalDoc.get('environment') !== proof.environment ||
+        originalDoc.get('appAccountToken') !== projection.appAccountToken)) {
       throw new Error('The Apple subscription belongs to another Inkbound account.');
     }
     if (proof.environment === 'Sandbox' && !originalDoc.exists &&
@@ -150,7 +151,17 @@ export async function persistVerifiedAppleSubscription(
     if (!projection.paid && !originalDoc.exists) {
       return { paid: false, status: projection.status, expiryMillis: projection.expiryMillis, updated: false };
     }
-    if (!appStoreMayApplyEntitlement(entitlement, proof.checkedAtMillis, projection.originalTransactionId)) {
+    // An old known Apple offering must not replace a newer active Apple
+    // original transaction after a Monthly/Annual crossgrade. A new *paid*
+    // original is accepted only with the same server-reserved account token.
+    const otherAppleOriginal = entitlement.subscriptionProvider === 'app_store' &&
+      entitlement.appleOriginalTransactionId !== projection.originalTransactionId;
+    const staleKnownOffering = originalDoc.exists && otherAppleOriginal &&
+      subscriptionBlocksCheckout(entitlement, proof.checkedAtMillis);
+    const verifiedCrossgrade = !originalDoc.exists && otherAppleOriginal && projection.paid;
+    if (staleKnownOffering || !appStoreMayApplyEntitlement(
+      entitlement, proof.checkedAtMillis, projection.originalTransactionId, verifiedCrossgrade,
+    )) {
       // A late refund/expiration notification for an old Apple purchase must
       // not roll back a newer Stripe/Play subscription. Update the ORIGINAL
       // Apple ownership record when it already belongs to this reader, while
