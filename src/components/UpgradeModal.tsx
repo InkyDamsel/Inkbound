@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Check, HeartHandshake, RotateCcw, Sparkles, X } from 'lucide-react';
 import { httpsCallable } from 'firebase/functions';
 import { PRODUCT_POLICY } from '../config/productPolicy';
+import { isIOSRuntime } from '../platform/runtimePlatform';
 import { useAccountSync } from '../context/AccountSyncContext';
 import { useUserPlan } from '../context/UserPlanContext';
 import { functions } from '../lib/firebase';
@@ -41,6 +42,7 @@ export const UpgradeModal: React.FC = () => {
   const [storePrices, setStorePrices] = useState<Partial<Record<PremiumBillingPlan, string>>>({});
   const [storeLoading, setStoreLoading] = useState(false);
   const requiresStorePrices = requiresRuntimePremiumStorePrices();
+  const storeName = isIOSRuntime() ? 'App Store' : 'Google Play';
 
   useEffect(() => {
     if (userPlan === 'premium' && isUpgradeModalOpen) closeUpgradeModal();
@@ -62,12 +64,12 @@ export const UpgradeModal: React.FC = () => {
     getRuntimePremiumPrices().then(prices => {
       if (current) setStorePrices(prices);
     }).catch(() => {
-      if (current) setBillingError('Google Play prices could not be loaded. Close and reopen to try again.');
+      if (current) setBillingError(`${storeName} prices could not be loaded. Close and reopen to try again.`);
     }).finally(() => {
       if (current) setStoreLoading(false);
     });
     return () => { current = false; };
-  }, [requiresStorePrices, isUpgradeModalOpen, user?.uid, userPlan]);
+  }, [requiresStorePrices, isUpgradeModalOpen, user?.uid, userPlan, storeName]);
 
   if (!isUpgradeModalOpen || userPlan === 'premium') return null;
 
@@ -115,7 +117,7 @@ export const UpgradeModal: React.FC = () => {
     setBillingError('');
     try {
       const restored = await restoreRuntimePremium();
-      if (restored === 0) setBillingError('No active Inkbound Premium purchase was found for this Google Play account.');
+      if (restored === 0) setBillingError(`No active Inkbound Premium purchase was found for this ${storeName} account.`);
     } catch (error) {
       setBillingError(error instanceof Error ? error.message : 'Inkbound could not restore your Premium purchase.');
     } finally {
@@ -184,7 +186,7 @@ export const UpgradeModal: React.FC = () => {
             </div>
           </div></>
           )}
-          {restoreAvailable && <div className="flex justify-center"><button type="button" disabled={billingPlan !== null} onClick={() => void restorePurchase()} className="quiet-shelf-secondary-action justify-center disabled:opacity-50"><RotateCcw className="h-4 w-4" /> {billingPlan === 'restore' ? 'Restoring…' : 'Restore Google Play purchase'}</button></div>}
+          {restoreAvailable && <div className="flex justify-center"><button type="button" disabled={billingPlan !== null} onClick={() => void restorePurchase()} className="quiet-shelf-secondary-action justify-center disabled:opacity-50"><RotateCcw className="h-4 w-4" /> {billingPlan === 'restore' ? 'Restoring…' : `Restore ${storeName} purchase`}</button></div>}
           {billingError && <div role="alert" className="rounded-xl border border-red-400/30 bg-red-950/20 px-4 py-3 text-sm text-red-200">{billingError}</div>}
 
           {!!supportDeveloperUrl && showPurchaseOptions && (<div className="rounded-2xl border border-[var(--ink-gold)]/30 bg-[var(--ink-gold)]/5 p-5">
@@ -208,7 +210,7 @@ export const UpgradeModal: React.FC = () => {
 
           <div className="flex flex-col gap-3 pt-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="text-center text-xs text-[var(--ink-muted)] sm:text-left">Current account: <span className="font-bold uppercase text-[var(--ink-mauve)]">{userPlan} Plan</span></div>
-            <p className="text-center text-xs text-[var(--ink-muted)] sm:text-right">{requiresStorePrices ? (storeLoading ? 'Checking Google Play availability…' : (canBuy('monthly') || canBuy('annual')) ? 'Subscriptions are billed through Google Play.' : 'Google Play subscriptions are not available for this account right now.') : PRODUCT_POLICY.premium.subscriptionsOpen ? 'Premium subscriptions are available.' : 'Premium subscriptions are not open yet. The prices above are planned launch pricing.'}</p>
+            <p className="text-center text-xs text-[var(--ink-muted)] sm:text-right">{requiresStorePrices ? (storeLoading ? `Checking ${storeName} availability…` : (canBuy('monthly') || canBuy('annual')) ? `Subscriptions are billed through ${storeName}.` : `${storeName} subscriptions are not available for this account right now.`) : PRODUCT_POLICY.premium.subscriptionsOpen ? 'Premium subscriptions are available.' : 'Premium subscriptions are not open yet. The prices above are planned launch pricing.'}</p>
           </div>
         </div>
       </section>
