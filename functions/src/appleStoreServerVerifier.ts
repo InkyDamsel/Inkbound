@@ -161,6 +161,7 @@ export async function authenticateAppleStorePurchase(
 
   return {
     verifiedTransaction: latest,
+    signedServerTransactionInfo: item.signedTransactionInfo,
     storeStatus: item.status,
     autoRenewStatus,
     verifiedGraceUntilMillis,
