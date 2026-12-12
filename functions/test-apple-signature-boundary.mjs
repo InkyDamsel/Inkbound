@@ -44,6 +44,10 @@ await assert.rejects(() => productionVerifier.verifyAndDecodeTransaction(fake));
 await assert.rejects(() => sandboxVerifier.verifyAndDecodeNotification(fake));
 
 const source = readFileSync(new URL('./src/index.ts', import.meta.url), 'utf8');
-assert.doesNotMatch(source, /from ['"]\.\/appleBillingServer\.js['"]/);
-console.log('PASS: official Apple PKI roots, pinned SHA-256 certificates, JWS rejection, and no public Apple function exports.');
+assert.match(source, /from ['"]\.\/appleBillingServer\.js['"]/);
+assert.match(source, /getAppStoreCheckoutStatus, beginAppStoreCheckout, verifyAppStoreSubscription, appStoreSubscriptionNotification/);
+const appleServer = readFileSync(new URL('./src/appleBillingServer.ts', import.meta.url), 'utf8');
+assert.match(appleServer, /defineBoolean\('INKBOUND_APP_STORE_CHECKOUT_ENABLED', \{ default: false \}\)/);
+assert.match(appleServer, /authenticateAppleStorePurchase\(signed, appleConfigSecret\.value\(\), allowSandbox\)/);
+console.log('PASS: official Apple PKI roots, pinned SHA-256 certificates, JWS rejection and closed public Apple checkout gate.');
 console.log('NOTE: These tests are not a real Apple sandbox purchase.');
