@@ -14,7 +14,7 @@ export type AccessSource = 'free' | 'subscription' | 'vip' | 'courtesy' | 'trial
 
 interface EntitlementRecord {
   subscriptionStatus?: 'none' | 'active' | 'trialing' | 'past_due' | 'canceled';
-  subscriptionProvider?: 'stripe' | 'google_play' | null;
+  subscriptionProvider?: 'stripe' | 'google_play' | 'app_store' | null;
   paidPremiumUntil?: Timestamp | string | null;
   vipEnabled?: boolean;
   courtesyPremiumUntil?: Timestamp | string | null;
