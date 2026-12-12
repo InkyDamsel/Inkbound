@@ -1,0 +1,23 @@
+name: Bootstrap Apple npm lock (temporary)
+on:
+  pull_request:
+    branches:
+      - release/android-native-billing-2026-12-11
+permissions:
+  contents: read
+jobs:
+  bootstrap:
+    if: github.head_ref == 'feature/ios-storekit-premium-2026-12-11'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Resolve the official pinned Apple server library lockfile
+        run: |
+          npm --prefix functions install --package-lock-only --ignore-scripts --no-audit --no-fund
+          echo 'INKBOUND_APPLE_LOCK_B64_START'
+          base64 -w0 functions/package-lock.json
+          echo
+          echo 'INKBOUND_APPLE_LOCK_B64_END'
