@@ -105,6 +105,10 @@ assert.equal(appStoreMayApplyEntitlement({
   subscriptionStatus: 'active', subscriptionProvider: 'app_store',
   appleOriginalTransactionId: '2000000099999999',
 }, now, good.originalTransactionId!), false);
+assert.equal(appStoreMayApplyEntitlement({
+  subscriptionStatus: 'active', subscriptionProvider: 'app_store',
+  appleOriginalTransactionId: '2000000099999999',
+}, now, good.originalTransactionId!, true), true);
 assert.equal(appStoreEventIsNewer(110, 100), true);
 assert.equal(appStoreEventIsNewer(100, 100), false);
 assert.equal(appStoreEventIsNewer(90, 100), false);
