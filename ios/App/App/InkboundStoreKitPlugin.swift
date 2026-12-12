@@ -26,7 +26,8 @@ public final class InkboundStoreKitPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "restore", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recover", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "finish", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "manage", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "manage", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openExternal", returnType: CAPPluginReturnPromise)
     ]
 
     // These IDs must match the App Store Connect subscription group's products.
@@ -175,6 +176,26 @@ public final class InkboundStoreKitPlugin: CAPPlugin, CAPBridgedPlugin {
             // A transaction can already be finished (e.g., after a retry).
             // Do not synthesize receipt verification or entitlement here.
             call.resolve()
+        }
+    }
+
+    // Open the external billing provider for an existing cross-platform
+    // subscription. New native iOS digital purchases always use StoreKit.
+    @objc public func openExternal(_ call: CAPPluginCall) {
+        guard let value = call.getString("url"),
+              let url = URL(string: value),
+              url.scheme == "https",
+              let host = url.host?.lowercased(),
+              ["billing.stripe.com", "play.google.com", "apps.apple.com"].contains(host) else {
+            call.reject("Only the original verified subscription provider can manage billing.")
+            return
+        }
+
+        Task { @MainActor in
+            UIApplication.shared.open(url, options: [:]) { opened in
+                if opened { call.resolve() }
+                else { call.reject("Could not open subscription management.") }
+            }
         }
     }
 
