@@ -47,6 +47,12 @@ export async function reserveAppleAccountToken(uid: string): Promise<string> {
       tx.get(db.doc('billingSubscriptions/stripe_checkout_' + hash(uid))),
     ]);
     if (!entitlementDoc.exists) throw new Error('Initialize your Inkbound account before subscribing.');
+    // A previously issued Apple account UUID must NOT bypass current checkout
+    // conflict checks when a reader has since subscribed through another store.
+    if (subscriptionBlocksCheckout(entitlementDoc.data() ?? {}, Date.now()) ||
+        playAttempt.exists || stripeAttempt.exists) {
+      throw new Error('A previous subscription or checkout must be resolved before Apple billing.');
+    }
     const account = accountDoc.data() ?? {};
     if (accountDoc.exists) {
       if (account.uid !== uid || account.provider !== 'app_store_account' ||
@@ -54,10 +60,6 @@ export async function reserveAppleAccountToken(uid: string): Promise<string> {
         throw new Error('Apple account token ownership could not be verified.');
       }
       return account.appAccountToken as string;
-    }
-    if (subscriptionBlocksCheckout(entitlementDoc.data() ?? {}, Date.now()) ||
-        playAttempt.exists || stripeAttempt.exists) {
-      throw new Error('A previous subscription or checkout must be resolved before Apple billing.');
     }
     const appAccountToken = randomUUID();
     tx.create(appleAccountRef(uid), {
