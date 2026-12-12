@@ -18,6 +18,21 @@ import {
 
 const supportDeveloperUrl = PRODUCT_POLICY.premium.supportDeveloperUrl;
 
+// Upgrade actions must occupy the same full-width touch target on mobile.
+// The shared primary-action CSS shrinks miscellaneous toolbar actions to
+// icon-sized controls at compact widths, so payment CTAs need explicit width.
+const upgradeActionStyle: React.CSSProperties = {
+  display: 'flex',
+  width: '100%',
+  minWidth: '100%',
+  maxWidth: '100%',
+  boxSizing: 'border-box',
+  flexShrink: 0,
+  whiteSpace: 'nowrap',
+  justifyContent: 'center',
+  alignItems: 'center',
+};
+
 export const UpgradeModal: React.FC = () => {
   const { isUpgradeModalOpen, closeUpgradeModal, userPlan, trialAvailable, trialEligibilityKnown, entitlementLoading } = useUserPlan();
   const { user } = useAccountSync();
@@ -144,7 +159,7 @@ export const UpgradeModal: React.FC = () => {
                   <h3 className="mt-1 font-serif text-2xl font-bold text-[var(--ink-ivory)]">7 days of Inkbound Premium, free</h3>
                   <p className="mt-2 text-sm leading-6 text-[var(--ink-muted)]">No card. No payment information. No automatic subscription. When the trial ends, your account simply returns to Free unless you choose a plan.</p>
                 </div>
-                <button type="button" disabled={billingPlan !== null} onClick={() => void beginTrial()} className="quiet-shelf-primary-action min-h-12 px-5 py-3 text-center disabled:opacity-50" style={{ display: 'flex', width: '100%', minWidth: '100%', maxWidth: '100%', boxSizing: 'border-box', flexShrink: 0, whiteSpace: 'nowrap', justifyContent: 'center', alignItems: 'center' }}>{billingPlan === 'trial' ? 'Starting trial…' : 'Start 7-day free trial'}</button>
+                <button type="button" disabled={billingPlan !== null} onClick={() => void beginTrial()} className="quiet-shelf-primary-action min-h-12 px-5 py-3 text-center disabled:opacity-50" style={upgradeActionStyle}>{billingPlan === 'trial' ? 'Starting trial…' : 'Start 7-day free trial'}</button>
               </div>
             </div>
           )}
@@ -160,12 +175,12 @@ export const UpgradeModal: React.FC = () => {
             <><div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col justify-between rounded-2xl border border-[var(--ink-border-subtle)] bg-[var(--ink-surface-soft)] p-5">
               <div><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)]">Monthly</span><div className="mt-1 flex flex-wrap items-baseline gap-1"><span className="font-serif text-3xl font-bold text-[var(--ink-ivory)]">{displayedPrice('monthly')}</span><span className="text-xs text-[var(--ink-muted)]">/ month</span></div><p className="mt-2 text-xs text-[var(--ink-muted)]">Flexible monthly billing. Renews automatically unless canceled.</p></div>
-              {canBuy('monthly') ? <button type="button" disabled={billingPlan !== null} onClick={() => void beginPurchase('monthly')} className="quiet-shelf-primary-action mt-4 justify-center disabled:opacity-50">{billingPlan === 'monthly' ? 'Opening checkout…' : 'Choose monthly'}</button> : <p className="mt-4 text-[11px] font-semibold text-[var(--ink-mauve)]">{requiresStorePrices ? (storeLoading ? 'Checking availability…' : 'Not available yet') : 'Planned launch pricing'}</p>}
+              {canBuy('monthly') ? <button type="button" disabled={billingPlan !== null} onClick={() => void beginPurchase('monthly')} className="quiet-shelf-primary-action mt-4 min-h-12 px-5 py-3 text-center disabled:opacity-50" style={upgradeActionStyle}>{billingPlan === 'monthly' ? 'Opening checkout…' : 'Choose monthly'}</button> : <p className="mt-4 text-[11px] font-semibold text-[var(--ink-mauve)]">{requiresStorePrices ? (storeLoading ? 'Checking availability…' : 'Not available yet') : 'Planned launch pricing'}</p>}
             </div>
             <div className="relative flex flex-col justify-between rounded-2xl border-2 border-[var(--ink-mauve)] bg-[var(--ink-surface-soft)] p-5 shadow-xl">
               <span className="absolute -top-3 right-4 rounded-full bg-[var(--ink-mauve)] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--ink-surface)]">Best Value</span>
               <div><span className="text-xs font-bold uppercase tracking-wider text-[var(--ink-mauve)]">Annual</span><div className="mt-1 flex flex-wrap items-baseline gap-1"><span className="font-serif text-3xl font-bold text-[var(--ink-ivory)]">{displayedPrice('annual')}</span><span className="text-xs text-[var(--ink-muted)]">/ year</span></div><p className="mt-2 text-xs text-[var(--ink-muted)]">{requiresStorePrices ? 'Annual billing. Renews automatically unless canceled.' : 'About $5/month and roughly 28% less than paying monthly.'}</p></div>
-              {canBuy('annual') ? <button type="button" disabled={billingPlan !== null} onClick={() => void beginPurchase('annual')} className="quiet-shelf-primary-action mt-4 justify-center disabled:opacity-50">{billingPlan === 'annual' ? 'Opening checkout…' : 'Choose annual'}</button> : <p className="mt-4 text-[11px] font-semibold text-[var(--ink-mauve)]">{requiresStorePrices ? (storeLoading ? 'Checking availability…' : 'Not available yet') : 'Planned launch pricing'}</p>}
+              {canBuy('annual') ? <button type="button" disabled={billingPlan !== null} onClick={() => void beginPurchase('annual')} className="quiet-shelf-primary-action mt-4 min-h-12 px-5 py-3 text-center disabled:opacity-50" style={upgradeActionStyle}>{billingPlan === 'annual' ? 'Opening checkout…' : 'Choose annual'}</button> : <p className="mt-4 text-[11px] font-semibold text-[var(--ink-mauve)]">{requiresStorePrices ? (storeLoading ? 'Checking availability…' : 'Not available yet') : 'Planned launch pricing'}</p>}
             </div>
           </div></>
           )}
