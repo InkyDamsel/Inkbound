@@ -21,6 +21,7 @@
 		AA0000020000000000000002 /* InkboundBarcodeScannerPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000020000000000000002 /* InkboundBarcodeScannerPlugin.swift */; };
 		AA0000030000000000000003 /* LoanReminderPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000030000000000000003 /* LoanReminderPlugin.swift */; };
 		AA0000040000000000000004 /* ReadingWidgetPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000040000000000000004 /* ReadingWidgetPlugin.swift */; };
+		AA0000050000000000000005 /* InkboundStoreKitPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000050000000000000005 /* InkboundStoreKitPlugin.swift */; };
 		BA0000010000000000000001 /* InkboundReadingWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* InkboundReadingWidget.swift */; };
 		BA0000020000000000000002 /* InkboundReadingWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = BB0000040000000000000004 /* InkboundReadingWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
@@ -43,6 +44,7 @@
 		AB0000020000000000000002 /* InkboundBarcodeScannerPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkboundBarcodeScannerPlugin.swift; sourceTree = "<group>"; };
 		AB0000030000000000000003 /* LoanReminderPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoanReminderPlugin.swift; sourceTree = "<group>"; };
 		AB0000040000000000000004 /* ReadingWidgetPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingWidgetPlugin.swift; sourceTree = "<group>"; };
+		AB0000050000000000000005 /* InkboundStoreKitPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkboundStoreKitPlugin.swift; sourceTree = "<group>"; };
 		BB0000010000000000000001 /* InkboundReadingWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InkboundReadingWidget.swift; sourceTree = "<group>"; };
 		BB0000020000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB0000030000000000000003 /* InkboundReadingWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = InkboundReadingWidget.entitlements; sourceTree = "<group>"; };
@@ -123,6 +125,7 @@
 				AB0000020000000000000002 /* InkboundBarcodeScannerPlugin.swift */,
 				AB0000030000000000000003 /* LoanReminderPlugin.swift */,
 				AB0000040000000000000004 /* ReadingWidgetPlugin.swift */,
+				AB0000050000000000000005 /* InkboundStoreKitPlugin.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
@@ -264,6 +267,7 @@
 				AA0000020000000000000002 /* InkboundBarcodeScannerPlugin.swift in Sources */,
 				AA0000030000000000000003 /* LoanReminderPlugin.swift in Sources */,
 				AA0000040000000000000004 /* ReadingWidgetPlugin.swift in Sources */,
+				AA0000050000000000000005 /* InkboundStoreKitPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
