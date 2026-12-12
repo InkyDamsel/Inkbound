@@ -109,3 +109,28 @@ export function getEffectivePagesReadForPeriod(
     return total + Math.max(trackedPagesInPeriod, recordedProgress, pageCount);
   }, 0);
 }
+/**
+ * Separate actual tracked page activity from the edition-length estimates used
+ * for finished books with a known finish date but no historical page sessions.
+ * Total remains exactly the existing canonical reporting number.
+ */
+export function getEffectivePageBreakdownForPeriod(
+  books: UserBookRecord[],
+  sessions: ReadingSession[],
+  startDate: string,
+  endDate: string,
+): { total: number; tracked: number; estimated: number } {
+  const total = getEffectivePagesReadForPeriod(books, sessions, startDate, endDate);
+  const start = canonicalReadingDateKey(startDate);
+  const end = canonicalReadingDateKey(endDate);
+  if (!start || !end || start > end) return { total: 0, tracked: 0, estimated: 0 };
+
+  const knownBookIds = new Set(books.map((book) => book.id));
+  const tracked = sessions.reduce((sum, session) => {
+    if (!knownBookIds.has(session.bookId)) return sum;
+    const date = canonicalReadingDateKey(session.date);
+    return date && date >= start && date <= end
+      ? sum + getSessionPagesRead(session) : sum;
+  }, 0);
+  return { total, tracked, estimated: Math.max(0, total - tracked) };
+}
