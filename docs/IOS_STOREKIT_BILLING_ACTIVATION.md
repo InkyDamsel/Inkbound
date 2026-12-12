@@ -40,6 +40,14 @@ The native StoreKit product IDs proposed for App Store Connect are:
 8. Add negative-path tests: tampered JWS, mismatched bundle or account token, sandbox vs production, expired/revoked, already-owned original transaction, active different-provider subscription, pending purchase, offline restart, force-closed app, sandbox renewal and cancellation, stale notification, entitlement restore, same-account web/Android Premium.
 9. Keep native purchase launch disabled until Apple sandbox end-to-end test verifies purchase -> backend Premium -> web recognition -> cancel -> expiration -> Free, and the owner explicitly authorizes a public gate.
 
+## Important 2026 App Store Connect default: Multiseat purchasing
+
+As of December 2026, newly created auto-renewable subscriptions default to **Multiseat Purchases: Allowed** and availability in Apple Business and Apple School Manager, as confirmed in the owner's Annual subscription screenshot. Multiseat means a buyer can purchase several seats and allocate them to distinct users. **The current Inkbound+ Firebase entitlement model only binds a transaction to one verified user account.** It does not support multiseat invitations, assignees, multi-user entitlement reconciliation or group lifecycle events. Offering it would risk charged users without the correct Premium access.
+
+**Prelaunch App Store Connect gate for BOTH Monthly and Annual:** In **Purchase Options > Edit**, choose **No, don't allow multiseat purchases** and **App Store only**, then save. Keep Family Sharing off until separately designed, as enabling it cannot be undone. Verify in the product details that the setting reads **Multiseat Purchases: Not Allowed** and **Available for Purchase From: App Store**. This is a recommendation pending the owner's confirmation, not an action already performed.
+
+Apple primary documentation: https://developer.apple.com/help/app-store-connect/manage-subscriptions/manage-purchase-options-for-auto-renewable-subscriptions/ and https://developer.apple.com/documentation/storekit/supporting-multiseat-purchases-in-your-app.
+
 ## App Store Connect work (requires the owner)
 
 1. Verify active Apple Developer enrollment, **Paid Apps Agreement**, banking, and tax status in App Store Connect. No credentials or API private keys should be pasted into chat or committed to GitHub.
