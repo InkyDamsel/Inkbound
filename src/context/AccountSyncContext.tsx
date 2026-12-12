@@ -111,6 +111,13 @@ function friendlyAuthMessage(error: unknown, fallback: string): string {
   const rawMessage = error instanceof Error ? error.message.trim() : '';
   const normalized = `${code} ${rawMessage}`.toLowerCase();
 
+  // The Android adapter exposes only fixed, privacy-safe stage information.
+  // Do not pass raw native exceptions to the reader or turn an SDK error
+  // into a misleading generic Wi-Fi warning.
+  if (code.startsWith('inkbound/android-google-') && error instanceof Error) {
+    return error.message;
+  }
+
   if (code.includes('auth/email-already-in-use')) return 'That email already belongs to an Inkbound account. Sign in instead. If you originally used Google, sign in with Google and add an email login from your account settings.';
   if (code.includes('auth/invalid-credential') || code.includes('auth/wrong-password')) return 'The email or password is incorrect.';
   if (code.includes('auth/user-not-found')) return 'No Inkbound account was found for that email.';
