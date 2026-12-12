@@ -17,7 +17,7 @@ import { configureRuntimeExport } from './runtimeExport';
 import { configureRuntimeLifecycle } from './runtimeLifecycle';
 import { configureRuntimeMedia } from './runtimeMedia';
 import { initializeNativeSecurityRuntime } from './runtimeNativeSecurityBootstrap';
-import { configureRuntimePremiumPurchase } from './runtimePremiumPurchase';
+import { initializeIOSStoreKitBilling } from './iosStoreKitBilling';
 import { configureRuntimeReauthentication } from './runtimeReauthentication';
 import { isIOSRuntime } from './runtimePlatform';
 
@@ -73,10 +73,9 @@ const signIntoFirebaseWithApple = async () => {
  * Native iOS supplies Apple/Google identity, App Attest/DeviceCheck tokens,
  * lifecycle events, and native file/share capabilities.
  *
- * StoreKit purchasing is intentionally not enabled here until Inkbound Premium
- * subscriptions are opened on iOS and verified by the canonical entitlement
- * service. The first App Store launch therefore cannot accidentally route a
- * digital purchase through Stripe or Google Play.
+ * StoreKit purchasing routes through the server-authorized iOS adapter.
+ * The server gate remains closed until separately approved; neither Stripe
+ * nor Google Play can process an iOS digital Premium checkout.
  */
 export async function initializeIOSRuntime() {
   if (!isIOSRuntime()) return;
@@ -104,15 +103,9 @@ export async function initializeIOSRuntime() {
     },
   });
 
-  configureRuntimePremiumPurchase({
-    isAvailable: () => false,
-    canRestore: () => false,
-    canShowPurchaseOptions: () => false,
-    purchase: async () => {
-      throw new Error('Premium purchasing is not open in the iOS app yet.');
-    },
-    restore: async () => 0,
-  });
+  // Gated StoreKit adapter: prices are only actionable if the server approves
+  // this account. A new iOS build must not ship before Apple's backend is ready.
+  initializeIOSStoreKitBilling();
 
   configureRuntimeReauthentication({
     getRequirement: (user) => {
