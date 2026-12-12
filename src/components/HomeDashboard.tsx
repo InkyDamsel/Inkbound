@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { ReadingSession, ReadingStatus, UserBookRecord } from '../types';
 import { getBookReadingState, countCompletedReadsInPeriod } from '../features/reading/bookReadingState';
-import { getEffectivePageBreakdownForPeriod } from '../features/reading/readingPageTotals';
+import { getEffectivePagesReadForPeriod, getEffectivePageBreakdownForPeriod } from '../features/reading/readingPageTotals';
 import { getAnnualReadingGoalAudit } from '../features/reading/annualReadingGoalAudit';
 import { getAnnualReadingGoal, setAnnualReadingGoal } from '../features/reading/readingPreferences';
 import { getSessionDurationMinutes, isRecordedReadingActivity } from '../features/reading/sessionAnalytics';
@@ -93,7 +93,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   const monthSessions = sessions.filter((session) => session.date.startsWith(monthPrefix) && isRecordedReadingActivity(session));
   const monthFinished = finishedBooks.filter((book) => book.dateFinished?.startsWith(monthPrefix));
   const monthMinutes = monthSessions.reduce((sum, session) => sum + getSessionDurationMinutes(session), 0);
-  const monthPages = getEffectivePageBreakdownForPeriod(books, sessions, monthStart, monthEnd);
+  const monthPageTotal = getEffectivePagesReadForPeriod(books, sessions, monthStart, monthEnd);
+  const monthPages = getEffectivePageBreakdownForPeriod(books, sessions, monthStart, monthEnd, monthPageTotal);
   const goalPercent = annualGoal > 0 ? Math.min(100, Math.round((annualCompletedReads / annualGoal) * 100)) : 0;
 
   const saveAnnualGoal = () => {
