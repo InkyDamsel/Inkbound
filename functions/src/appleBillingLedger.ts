@@ -81,6 +81,7 @@ export interface AuthenticatedAppleServerProof {
   readonly storeStatus: number;
   readonly environment: AppStoreEnvironment;
   readonly autoRenewStatus?: number;
+  readonly verifiedGraceUntilMillis?: number;
   readonly checkedAtMillis: number;
   readonly sandboxAllowedForNewPurchase: boolean;
 }
@@ -108,6 +109,7 @@ export async function persistVerifiedAppleSubscription(
     proof.storeStatus,
     proof.checkedAtMillis,
     proof.autoRenewStatus,
+    proof.verifiedGraceUntilMillis,
   );
   const ownerRef = appleOriginalRef(proof.environment, projection.originalTransactionId);
   const entitlementRef = db.doc('entitlements/' + uid);
