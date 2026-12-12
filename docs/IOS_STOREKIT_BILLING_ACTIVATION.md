@@ -56,6 +56,12 @@ Apple primary documentation: https://developer.apple.com/help/app-store-connect/
 4. Create a sandbox tester in App Store Connect. Sandbox is separate from the real Apple Account. Test in TestFlight with a real iOS device, not a paid production card.
 5. Apple's **first** auto-renewable subscription submission must accompany a new iOS app version for review.
 
+## Subscription level parity and minimal manual test commitment
+
+**Owner screenshot (December 11, 2026):** Inkbound Premium subscription group shows Monthly at **Level 1** and Annual at **Level 2** even though both unlock the same Premium entitlement. **Before App Review, use Subscription Group > Subscriptions > Edit to put BOTH plans in Level 1**, rather than merely reversing their order. This keeps plan-duration switches as same-tier crossgrades rather than misleading upgrade/downgrade transitions. Apple guidance: https://developer.apple.com/help/app-store-connect/reference/in-app-purchases-and-subscriptions/auto-renewable-subscription-information/ . Owner has not yet confirmed this adjustment.
+
+**Manual test budget requested by owner — avoid repetitive 300-case testing:** Use automated tests for receipt signature, mismatched owners, expired/refunded transactions, notifications and retries. On real sandbox/TestFlight devices perform only the essential controlled smoke paths: one Monthly sandbox purchase covering canonical Premium activation and same-account web access, restore and cancellation/expiry, plus one Annual sandbox purchase covering correct product/price and activation. Do not use production payment cards. A failed path gets a focused retest, not wholesale manual replay. This is a target for test efficiency, not a waiver of security/release gates. The backend server verifier, App Store Server Notifications and iOS JS adapter are still pending, so no purchases are enabled yet.
+
 ## iOS release safety
 
 - Never change app library or reading-session storage to test billing.
