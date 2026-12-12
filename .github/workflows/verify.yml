@@ -158,3 +158,6 @@ jobs:
 
       - name: Build functions
         run: npm run build
+
+      - name: Apple server signature and pinned-root negative tests
+        run: node test-apple-signature-boundary.mjs
