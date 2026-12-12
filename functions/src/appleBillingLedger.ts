@@ -80,6 +80,8 @@ export async function reserveAppleAccountToken(uid: string): Promise<string> {
  */
 export interface AuthenticatedAppleServerProof {
   readonly verifiedTransaction: VerifiedAppStoreTransaction;
+  /** Latest Apple JWS from authenticated App Store Server API, server-only. */
+  readonly signedServerTransactionInfo: string;
   readonly storeStatus: number;
   readonly environment: AppStoreEnvironment;
   readonly autoRenewStatus?: number;
@@ -96,6 +98,13 @@ export async function persistVerifiedAppleSubscription(
       proof.checkedAtMillis < Date.parse('2026-01-01T00:00:00Z') ||
       proof.checkedAtMillis > Date.now() + 120_000) {
     throw new Error('Invalid Apple verification context.');
+  }
+
+  if (typeof proof.signedServerTransactionInfo !== 'string' ||
+      proof.signedServerTransactionInfo.length < 100 ||
+      proof.signedServerTransactionInfo.length > 100_000 ||
+      proof.signedServerTransactionInfo.split('.').length !== 3) {
+    throw new Error('A signed Apple server transaction is required to persist billing.');
   }
 
   const accountSnapshot = await appleAccountRef(uid).get();
@@ -161,6 +170,7 @@ export async function persistVerifiedAppleSubscription(
       transactionId: projection.transactionId,
       productId: proof.verifiedTransaction.productId,
       appAccountToken: projection.appAccountToken,
+      signedServerTransactionInfo: proof.signedServerTransactionInfo,
       subscriptionStatus: projection.status,
       lastObservedAtMillis: proof.checkedAtMillis,
       expiresAt: Timestamp.fromMillis(projection.expiryMillis),
