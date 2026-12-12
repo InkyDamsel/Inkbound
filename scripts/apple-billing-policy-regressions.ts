@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {
   APP_STORE_APPLE_ID, APP_STORE_BUNDLE_ID, APP_STORE_GROUP_ID, APP_STORE_PRODUCTS,
   appStoreCheckoutAllowed, appStoreEffectiveSource, appStoreEventIsNewer,
-  appStoreMayApplyEntitlement, appStoreStatus, projectVerifiedAppStorePurchase,
+  appStoreMayApplyEntitlement, appStoreStatus, projectVerifiedAppStorePurchase, selectCurrentAppleSubscription,
   type VerifiedAppStoreTransaction,
 } from '../functions/src/appleBillingPolicy';
 
@@ -13,6 +13,7 @@ assert.equal(APP_STORE_PRODUCTS.monthly, 'com.inkydameinteractive.inkbound.premi
 assert.equal(APP_STORE_PRODUCTS.annual, 'com.inkydameinteractive.inkbound.premium.annual');
 
 const now = Date.parse('2026-12-11T23:00:00.000Z');
+const signedDummy = 'test-only-synthetic-not-an-Apple-JWS';
 const token = '54e7566f-7f06-478d-ae3a-04ed9f749f87';
 const otherToken = 'eb2d42ca-6c67-463b-99df-ce814ce613dd';
 const period = 30 * 24 * 60 * 60 * 1000;
@@ -117,6 +118,48 @@ assert.deepEqual(appStoreEffectiveSource({ vipEnabled: true }, false, now),
   { basePlan: 'premium', effectiveSource: 'vip' });
 assert.deepEqual(appStoreEffectiveSource({}, false, now),
   { basePlan: 'free', effectiveSource: 'free' });
+
+
+const oldMonthly = {
+  serverStatus: 2,
+  signedServerTransactionInfo: signedDummy,
+  transaction: { ...good, signedDate: now - 2000, expiresDate: now - 1000 },
+};
+const activeAnnual = {
+  serverStatus: 1,
+  signedServerTransactionInfo: signedDummy,
+  transaction: { ...good, productId: APP_STORE_PRODUCTS.annual,
+    originalTransactionId: '2000000912345800', transactionId: '2000000912345801',
+    purchaseDate: now - 500, expiresDate: now + 365 * 86400000, signedDate: now },
+};
+const renewedMonthly = {
+  serverStatus: 1,
+  signedServerTransactionInfo: signedDummy,
+  transaction: { ...good, transactionId: '2000000912345900', expiresDate: now + period,
+    purchaseDate: now - 200 },
+};
+const wrongOwnerAnnual = {
+  ...activeAnnual,
+  transaction: { ...activeAnnual.transaction, appAccountToken: otherToken },
+};
+assert.equal(selectCurrentAppleSubscription(
+  [oldMonthly, activeAnnual], token, 'Sandbox', now,
+).transaction.originalTransactionId, activeAnnual.transaction.originalTransactionId);
+assert.equal(selectCurrentAppleSubscription(
+  [activeAnnual, wrongOwnerAnnual], token, 'Sandbox', now,
+).transaction.appAccountToken, token);
+assert.equal(selectCurrentAppleSubscription(
+  [oldMonthly, renewedMonthly], token, 'Sandbox', now,
+).transaction.transactionId, renewedMonthly.transaction.transactionId);
+assert.throws(() => selectCurrentAppleSubscription(
+  [wrongOwnerAnnual], token, 'Sandbox', now,
+), /no subscription/);
+assert.throws(() => selectCurrentAppleSubscription(
+  [activeAnnual], token, 'Production', now,
+), /no subscription/);
+assert.throws(() => selectCurrentAppleSubscription(
+  [], token, 'Sandbox', now,
+), /Missing or ambiguous/);
 
 console.log('PASS: Apple StoreKit product, account, cross-provider, status, replay and checkout gates.');
 console.log('NOTE: Synthetic policy fixtures are NOT signed Apple transactions or a live purchase.');
