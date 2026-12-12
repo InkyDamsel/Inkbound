@@ -22,7 +22,8 @@ for (const id of ['com.inkydameinteractive.inkbound.premium.monthly', 'com.inkyd
 }
 assert.match(source, /\.appAccountToken\(accountToken\)/);
 assert.match(source, /transaction\.appAccountToken == accountToken/);
-assert.match(source, /transaction\.jwsRepresentation/);
+assert.match(source, /verification\.jwsRepresentation/);
+assert.doesNotMatch(source, /transaction\.jwsRepresentation/);
 assert.match(source, /case \.verified\(let transaction\)/);
 assert.match(source, /case \.pending/);
 assert.match(source, /case \.userCancelled/);
