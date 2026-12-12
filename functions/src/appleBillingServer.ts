@@ -60,8 +60,12 @@ export async function refreshAppStoreEntitlementForUser(uid: string, force = fal
   const signed = owner.get('signedServerTransactionInfo');
   if (typeof signed !== 'string') throw new Error('Apple server-signed transaction cannot be refreshed.');
   const proof = await authenticateAppleStorePurchase(signed, appleConfigSecret.value(), environment === 'Sandbox');
-  if (proof.environment !== environment || proof.verifiedTransaction.originalTransactionId !== originalId) {
-    throw new Error('Apple entitlement refresh mismatched the original subscription.');
+  // A verified Monthly/Annual crossgrade may legitimately produce a NEW
+  // Apple originalTransactionId. Preserve the same verified server-owned
+  // App Account Token while allowing that new original to become canonical.
+  if (proof.environment !== environment ||
+      proof.verifiedTransaction.appAccountToken?.toLowerCase() !== owner.get('appAccountToken')) {
+    throw new Error('Apple entitlement refresh belongs to another account.');
   }
   await persistVerifiedAppleSubscription(uid, proof);
 }
