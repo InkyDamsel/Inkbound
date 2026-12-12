@@ -119,8 +119,9 @@ export function getEffectivePageBreakdownForPeriod(
   sessions: ReadingSession[],
   startDate: string,
   endDate: string,
+  canonicalTotal = getEffectivePagesReadForPeriod(books, sessions, startDate, endDate),
 ): { total: number; tracked: number; estimated: number } {
-  const total = getEffectivePagesReadForPeriod(books, sessions, startDate, endDate);
+  const total = canonicalTotal;
   const start = canonicalReadingDateKey(startDate);
   const end = canonicalReadingDateKey(endDate);
   if (!start || !end || start > end) return { total: 0, tracked: 0, estimated: 0 };
